@@ -2,7 +2,7 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
-import { createSession, getSessionUser } from '@/lib/serverDb';
+import { createSession, getSessionUser, getUserById } from '@/lib/serverDb';
 import {
   buildSignedSandboxWebhook,
   getSandboxCheckoutSession,
@@ -104,11 +104,18 @@ export async function POST(req: NextRequest) {
   };
 
   // Preserve authenticated user's existing cookie if already logged in;
-  // provision a fresh session cookie only for unauthenticated guest checkouts.
+  // provision a fresh session cookie only for newly created anonymous guest checkouts.
   const existingToken = req.cookies.get('ghostboard_session')?.value;
   const existingSessionUser = existingToken
     ? await getSessionUser(existingToken)
     : null;
+
+  if (existingSessionUser?.isBanned) {
+    return NextResponse.json(
+      { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
+      { status: 403 },
+    );
+  }
 
   const response = NextResponse.json({
     ok: true,
@@ -116,16 +123,24 @@ export async function POST(req: NextRequest) {
     redirectUrl: record.redirectUrl,
   });
 
-  if (!existingSessionUser && body.userId) {
+  if (!existingSessionUser && body.userId && record.userId.startsWith('guest_')) {
     try {
-      const sess = await createSession(body.userId, 'web');
-      response.cookies.set('ghostboard_session', sess.token, {
-        httpOnly: true,
-        sameSite: 'lax',
-        path: '/',
-        maxAge: 30 * 24 * 60 * 60,
-        secure: process.env.NODE_ENV === 'production',
-      });
+      const targetUser = await getUserById(body.userId);
+      if (
+        targetUser &&
+        !targetUser.passwordHash &&
+        !targetUser.isBanned &&
+        targetUser.email.startsWith('guest_')
+      ) {
+        const sess = await createSession(body.userId, 'web');
+        response.cookies.set('ghostboard_session', sess.token, {
+          httpOnly: true,
+          sameSite: 'lax',
+          path: '/',
+          maxAge: 30 * 24 * 60 * 60,
+          secure: process.env.NODE_ENV === 'production',
+        });
+      }
     } catch {
       // Non-fatal
     }

@@ -49,7 +49,7 @@ export function SetupStepsSection({ t }: Props) {
         <div className="text-center max-w-2xl mx-auto mb-12 sm:mb-14">
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] text-xs font-mono text-zinc-200 mb-4">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span>{t.setup.badge}</span>
+            <span>{t.setup.badge.replace(/^[●•]\s*/, '')}</span>
           </div>
           <h2 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white">
             {t.setup.title}
@@ -59,8 +59,13 @@ export function SetupStepsSection({ t }: Props) {
           </p>
         </div>
 
-        {/* Interactive 3-Step Grid */}
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
+        {/* Interactive 3-Step Grid with Desktop Hairline Connector */}
+        <div className="relative">
+          <div
+            aria-hidden="true"
+            className="hidden md:block pointer-events-none absolute top-[52px] left-[16%] right-[16%] h-px bg-gradient-to-r from-sky-400/20 via-violet-400/30 to-emerald-400/20"
+          />
+          <div className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-6 items-stretch">
           {steps.map((step, idx) => {
             const Icon = step.icon;
             const isSelected = activeStep === idx;
@@ -122,6 +127,7 @@ export function SetupStepsSection({ t }: Props) {
               </motion.button>
             );
           })}
+          </div>
         </div>
 
         {/* Clean Action Bar */}

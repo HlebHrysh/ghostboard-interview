@@ -16,13 +16,13 @@ import { validateOrigin, checkRateLimit, checkKeyRateLimit } from '@/lib/rateLim
  */
 export async function POST(req: NextRequest) {
   try {
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Origin mismatch', code: 'ORIGIN_MISMATCH' }, { status: 403 });
+    }
+
     const body = await req.json().catch(() => ({}));
     const { email, password } = body as { email?: unknown; password?: unknown };
     const client = body?.client === 'desktop' ? 'desktop' : 'web';
-
-    if (client === 'web' && !validateOrigin(req)) {
-      return NextResponse.json({ error: 'Origin mismatch', code: 'ORIGIN_MISMATCH' }, { status: 403 });
-    }
 
     // Brute-force protection: max 10 login attempts per minute per IP
     const rateLimit = await checkRateLimit(req, 10, 60000, 'auth_login');
@@ -33,10 +33,10 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!email || typeof email !== 'string' || !email.includes('@')) {
+    if (!email || typeof email !== 'string' || !email.includes('@') || email.length > 254) {
       return NextResponse.json({ error: 'Invalid email', code: 'INVALID_EMAIL' }, { status: 400 });
     }
-    if (!password || typeof password !== 'string') {
+    if (!password || typeof password !== 'string' || password.length > 128) {
       return NextResponse.json({ error: 'Password required', code: 'PASSWORD_REQUIRED' }, { status: 400 });
     }
 
@@ -54,6 +54,13 @@ export async function POST(req: NextRequest) {
     if (!user) {
       // The UI asks the visitor whether they want to register instead.
       return NextResponse.json({ error: 'User not found', code: 'USER_NOT_FOUND' }, { status: 404 });
+    }
+
+    if (user.isBanned) {
+      return NextResponse.json(
+        { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403 }
+      );
     }
 
     if (!user.passwordHash) {

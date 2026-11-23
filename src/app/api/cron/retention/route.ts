@@ -13,16 +13,17 @@ function timingSafeEqualStrings(a: string, b: string): boolean {
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const noStoreHeaders = { 'Cache-Control': 'no-store' };
   try {
     // 1. Verify Authorization — CRON_SECRET is mandatory
     const authHeader = req.headers.get('authorization');
     const cronSecret = process.env.CRON_SECRET;
     if (!cronSecret) {
       console.error('[Cron] CRON_SECRET env var is not set — cron endpoint locked down');
-      return NextResponse.json({ error: 'Cron not configured' }, { status: 503 });
+      return NextResponse.json({ error: 'Cron not configured' }, { status: 503, headers: noStoreHeaders });
     }
     if (!authHeader || !timingSafeEqualStrings(authHeader, `Bearer ${cronSecret}`)) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: noStoreHeaders });
     }
 
 
@@ -34,10 +35,10 @@ export async function GET(req: NextRequest) {
     const fourDaysAgo = new Date();
     fourDaysAgo.setDate(fourDaysAgo.getDate() - 4);
 
-    // This is a naive query for demo purposes. 
-    // In production with large datasets, you would want a more optimized query or a 'lastActiveAt' field in User.
+    // Query bounded to active non-banned users with a cap of 500 per run
     const usersToEmail = await prisma.user.findMany({
       where: {
+        isBanned: false,
         history: {
           some: {
             // They have a history entry in the 3-4 days window...
@@ -54,6 +55,7 @@ export async function GET(req: NextRequest) {
           }
         }
       },
+      take: 500,
       select: {
         id: true,
         email: true,
@@ -72,12 +74,18 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    return NextResponse.json({
-      success: true,
-      message: `Processed retention cron job. Sent ${sentCount} emails out of ${usersToEmail.length} candidates.`,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        message: `Processed retention cron job. Sent ${sentCount} emails out of ${usersToEmail.length} candidates.`,
+      },
+      { headers: noStoreHeaders }
+    );
   } catch (error: unknown) {
     console.error('Retention Cron Error:', error);
-    return NextResponse.json({ error: (error as { message?: string })?.message || 'Internal error' }, { status: 500 });
+    return NextResponse.json(
+      { error: (error as { message?: string })?.message || 'Internal error' },
+      { status: 500, headers: noStoreHeaders }
+    );
   }
 }

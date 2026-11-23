@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { requireAdmin } from '@/lib/adminGuard';
+import { requireAdmin, sanitizeAdminUser } from '@/lib/adminGuard';
 import {
   getUserById,
   normalizeAppRole,
@@ -73,13 +73,12 @@ export async function PATCH(
       previousRole,
       nextRole,
       ip: getClientIp(req),
-      sessionToken: req.cookies.get('ghostboard_admin_session')?.value,
     });
 
     return NextResponse.json(
       {
         success: true,
-        user: updated,
+        user: sanitizeAdminUser(updated),
         previousRole,
         role: nextRole,
       },

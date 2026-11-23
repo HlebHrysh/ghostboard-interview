@@ -604,11 +604,11 @@ function CompanionContent({ params }: PageProps) {
 
   return (
     <div
-      className={`font-sans select-none h-screen min-h-screen overflow-hidden ${containerBgClass} ${
+      className={`font-sans select-none h-[100dvh] min-h-[100dvh] overflow-hidden ${containerBgClass} ${
         isMirrorMode ? 'scale-x-[-1]' : ''
       }`}
     >
-      <div className="flex flex-col h-screen p-3 sm:p-4 justify-between relative overflow-hidden">
+      <div className="flex flex-col h-[100dvh] px-3 sm:px-4 pt-[max(0.75rem,env(safe-area-inset-top))] pb-[max(0.75rem,env(safe-area-inset-bottom))] justify-between relative overflow-hidden">
         {/* ── Top Header Controls & Eyeline Modes Bar ── */}
         <header className="flex items-center justify-between pb-2.5 border-b border-white/[0.08] shrink-0 gap-2">
           {/* Status Indicators */}

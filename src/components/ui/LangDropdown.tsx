@@ -39,7 +39,7 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
     <div className="relative" ref={ref}>
       <button
         onClick={() => setOpen((p) => !p)}
-        className={`inline-flex items-center gap-1.5 h-8 px-2.5 sm:px-3 rounded-full border text-xs font-medium backdrop-blur-md transition-all cursor-pointer active:scale-95 select-none ${
+        className={`inline-flex items-center gap-1 sm:gap-1.5 h-8 px-2 sm:px-3 rounded-full border text-xs font-medium backdrop-blur-md transition-all cursor-pointer active:scale-95 select-none ${
           open
             ? 'border-white/30 bg-white/10 text-white shadow-[0_0_15px_rgba(255,255,255,0.08)]'
             : 'border-white/10 bg-white/[0.04] hover:bg-white/[0.08] hover:border-white/20 text-zinc-300 hover:text-white'
@@ -48,7 +48,7 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
         aria-expanded={open}
         aria-haspopup="dialog"
       >
-        <Globe className="w-3.5 h-3.5 text-zinc-400" />
+        <Globe className="hidden sm:block w-3.5 h-3.5 text-zinc-400" />
         <span className="font-mono text-xs uppercase tracking-wider">{locale}</span>
         <ChevronDown
           className={`w-3 h-3 text-zinc-500 transition-transform duration-200 ${

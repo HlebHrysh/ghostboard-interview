@@ -11,11 +11,14 @@ export async function GET(req: NextRequest) {
   const stats = getDesktopFleetStats();
   const nodes = listDesktopNodes();
 
-  return NextResponse.json({
-    stats,
-    nodes,
-    timestamp: new Date().toISOString(),
-  });
+  return NextResponse.json(
+    {
+      stats,
+      nodes,
+      timestamp: new Date().toISOString(),
+    },
+    { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+  );
 }
 
 export async function POST(req: NextRequest) {

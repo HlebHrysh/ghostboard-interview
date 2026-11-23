@@ -1,7 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { callGeminiWithFallback } from '@/lib/geminiApi';
-import { checkRateLimit } from '@/lib/rateLimit';
+import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { getSessionUser } from '@/lib/serverDb';
 
 // Local heuristic fallback tech stack scanner if AI is offline
 const KNOWN_TECH_KEYWORDS: { pattern: RegExp; name: string }[] = [
@@ -123,11 +124,15 @@ const ParsedResumeSchema = z.object({
 
 export async function POST(req: NextRequest) {
   try {
-    const rateLimit = await checkRateLimit(req, 20, 60000, 'parse_resume');
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+    }
+
+    const rateLimit = await checkRateLimit(req, 10, 60000, 'parse_resume');
     if (!rateLimit.allowed) {
       return NextResponse.json(
         { error: 'Rate limit exceeded. Please wait a moment.' },
-        { status: 429 }
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
       );
     }
 
@@ -184,9 +189,24 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      if (!rawTextContent) {
-        rawTextContent = await extractTextFromPdfBuffer(buffer);
-      }
+    }
+
+    const token =
+      req.cookies.get('ghostboard_session')?.value ||
+      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+    const user = token ? await getSessionUser(token) : null;
+    if (!user) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    }
+    if (user.isBanned) {
+      return NextResponse.json(
+        { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403 }
+      );
+    }
+
+    if (buffer && !rawTextContent) {
+      rawTextContent = await extractTextFromPdfBuffer(buffer);
     }
 
     const systemPrompt = `You are an elite CTO and technical recruiter AI analyzing a candidate's resume/CV for interview copilot context.

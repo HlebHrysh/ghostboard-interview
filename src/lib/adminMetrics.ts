@@ -118,9 +118,17 @@ export async function getAdminMetrics(
     daysCount = 180;
     startTimestamp = now - 180 * ONE_DAY_MS;
   } else if (startDateParam && endDateParam) {
-    startTimestamp = new Date(startDateParam).getTime();
-    endTimestamp = new Date(endDateParam).getTime();
-    daysCount = Math.max(1, Math.ceil((endTimestamp - startTimestamp) / ONE_DAY_MS));
+    const parsedStart = new Date(startDateParam).getTime();
+    const parsedEnd = new Date(endDateParam).getTime();
+    if (Number.isFinite(parsedStart) && Number.isFinite(parsedEnd)) {
+      endTimestamp = Math.min(parsedEnd, now + ONE_DAY_MS);
+      startTimestamp = Math.min(parsedStart, endTimestamp);
+      const diffDays = Math.ceil((endTimestamp - startTimestamp) / ONE_DAY_MS);
+      daysCount = Math.max(1, Math.min(366, diffDays || 1));
+      if (diffDays > 366) {
+        startTimestamp = endTimestamp - 366 * ONE_DAY_MS;
+      }
+    }
   }
 
   const startDateObj = new Date(startTimestamp);
@@ -406,7 +414,11 @@ export async function getAdminMetrics(
     } catch {}
   }
 
-  // Cache in memory fallback
+  // Cache in memory fallback (bounded to 100 entries)
+  if (memCache.size >= 100) {
+    const oldestKey = memCache.keys().next().value;
+    if (oldestKey) memCache.delete(oldestKey);
+  }
   memCache.set(cacheKey, {
     data: response,
     expiresAt: now + CACHE_TTL_SECONDS * 1000,

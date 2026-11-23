@@ -29,6 +29,9 @@ services:
       UPSTASH_REDIS_REST_TOKEN: ${LOCAL_REDIS_REST_TOKEN:-ghostboard_local_token}
       ENABLE_PROD_SIMULATOR: ${ENABLE_PROD_SIMULATOR:-false}
       ALLOW_MEMORY_DB: "false"
+      SESSION_SECRET: ${SESSION_SECRET:-ghostboard_local_compose_session_secret_change_in_prod_32chars}
+    security_opt:
+      - no-new-privileges:true
     depends_on:
       postgres:
         condition: service_healthy

@@ -3,6 +3,7 @@
 import React, { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { Clock, X } from "lucide-react";
+import { toast } from "sonner";
 import { useLocale } from "@/contexts/LocaleContext";
 import { getModalsTranslations } from "@/lib/modalsI18n";
 
@@ -40,10 +41,12 @@ export const TrialLimitModal: React.FC<TrialLimitModalProps> = ({
       if (data.url) {
         window.location.href = data.url;
       } else {
-        onActivateDemoPro();
+        toast.error(data?.error || "Не удалось открыть оплату. Попробуйте выбрать тариф на странице Pricing.");
+        onUpgradeToPro();
       }
     } catch {
-      onActivateDemoPro();
+      toast.error("Ошибка соединения с платёжным шлюзом. Перенаправляем на страницу тарифов.");
+      onUpgradeToPro();
     } finally {
       setIsProcessing(false);
     }
@@ -59,7 +62,7 @@ export const TrialLimitModal: React.FC<TrialLimitModalProps> = ({
             initial={{ opacity: 0, y: -8 }}
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
-            transition={{ duration: 0.16, ease: "easeOut" }}
+            transition={{ type: "spring", stiffness: 350, damping: 28, mass: 0.6 }}
             className="pointer-events-auto flex w-full max-w-[760px] flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-white/[0.08] bg-[#111113] px-3.5 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
           >
             <Clock className="h-4 w-4 shrink-0 text-zinc-300" aria-hidden />
@@ -92,7 +95,7 @@ export const TrialLimitModal: React.FC<TrialLimitModalProps> = ({
               >
                 {locale === "ua" ? "Тарифи" : "Plans"}
               </button>
-              {process.env.NODE_ENV !== "production" && (
+              {process.env.NODE_ENV === "development" && (
                 <button
                   type="button"
                   onClick={onActivateDemoPro}

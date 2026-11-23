@@ -1,8 +1,11 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { requireAdmin } from '@/lib/adminGuard';
+import { requireAdmin, sanitizeAdminUser } from '@/lib/adminGuard';
 import { getUserById, updateUser, updateUserPlan, banUser, resetUserSessions } from '@/lib/serverDb';
 
 export const dynamic = 'force-dynamic';
+
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, max-age=0' };
+const VALID_PLANS = ['free', 'pro', 'lifetime', 'emergency'] as const;
 
 export async function POST(
   req: NextRequest,
@@ -72,7 +75,12 @@ export async function POST(
         break;
 
       case 'set_plan':
-        if (!plan) return NextResponse.json({ error: 'Missing plan parameter' }, { status: 400 });
+        if (!plan || !VALID_PLANS.includes(plan)) {
+          return NextResponse.json(
+            { error: 'Invalid or missing plan parameter. Allowed: free, pro, lifetime, emergency' },
+            { status: 400, headers: NO_STORE_HEADERS }
+          );
+        }
         await updateUserPlan(id, plan);
         updatedUser = await getUserById(id);
         message = `Plan updated to ${plan} for ${user.email}`;
@@ -81,20 +89,23 @@ export async function POST(
       default:
         return NextResponse.json(
           { error: `Unsupported admin action: ${action}` },
-          { status: 400 }
+          { status: 400, headers: NO_STORE_HEADERS }
         );
     }
 
-    return NextResponse.json({
-      success: true,
-      message,
-      user: updatedUser,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        message,
+        user: updatedUser ? sanitizeAdminUser(updatedUser) : null,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (error: unknown) {
     console.error('[Admin User Action Error]:', error);
     return NextResponse.json(
       { error: (error as { message?: string })?.message || 'Failed to execute administrative action' },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

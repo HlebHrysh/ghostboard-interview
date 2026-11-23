@@ -80,17 +80,24 @@ export default function SettingsPage() {
     try {
       const sl = localStorage.getItem("ghostboard_speech_language");
       const ol = localStorage.getItem("ghostboard_output_language");
-      const storedPlan = localStorage.getItem("ghostboard_plan") || "free";
       const storedAiMode = (localStorage.getItem("ghostboard_ai_mode") as "fast" | "deep") || "fast";
       const storedConcise = localStorage.getItem("ghostboard_concise_mode") !== "false";
 
       if (sl) setSpeechLang(sl);
       if (ol) setOutputLang(ol);
-      setUserPlan(storedPlan);
       setAiMode(storedAiMode);
       setConciseMode(storedConcise);
       setProfile(getStoredCandidateProfile());
     } catch {}
+
+    fetch("/api/sessions/me")
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (data?.authenticated && data?.user?.plan) {
+          setUserPlan(data.user.plan);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const handleSetAiMode = (mode: "fast" | "deep") => {

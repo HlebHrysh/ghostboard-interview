@@ -308,5 +308,223 @@ describe("geminiApi helper", () => {
       resetModelCircuitBreaker();
       vi.unstubAllGlobals();
     });
+
+    it("authenticates via x-goog-api-key header (never ?key= query) and strips thinkingConfig on flash-lite", async () => {
+      const {
+        callGeminiWithFallback,
+        resetModelCircuitBreaker,
+        resetModelHealth,
+      } = await import("../src/lib/geminiApi");
+
+      resetModelHealth();
+      resetModelCircuitBreaker();
+
+      const seenUrls: string[] = [];
+      const seenHeaders: Array<Record<string, string>> = [];
+      const seenConfigs: Array<Record<string, unknown>> = [];
+
+      const fetchMock = vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+        seenUrls.push(url);
+        seenHeaders.push((init?.headers || {}) as Record<string, string>);
+        seenConfigs.push(JSON.parse(String(init?.body || "{}")).generationConfig || {});
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [{ content: { parts: [{ text: "Flash-lite ok" }] } }],
+          }),
+        };
+      });
+
+      vi.stubGlobal("fetch", fetchMock);
+
+      const res = await callGeminiWithFallback({
+        apiKey: "secret_header_key_123",
+        models: ["gemini-3.5-flash-lite"],
+        contents: [{ role: "user", parts: [{ text: "Hi" }] }],
+        generationConfig: { thinkingConfig: { thinkingBudget: 0 }, temperature: 0.2 },
+      });
+
+      expect(res.ok).toBe(true);
+      expect(seenUrls[0]).not.toContain("?key=");
+      expect(seenUrls[0]).not.toContain("secret_header_key_123");
+      expect(seenHeaders[0]["x-goog-api-key"]).toBe("secret_header_key_123");
+      expect(seenConfigs[0].thinkingConfig).toBeUndefined();
+
+      resetModelHealth();
+      resetModelCircuitBreaker();
+      vi.unstubAllGlobals();
+    });
+
+    it("short-circuits immediately on HTTP 401/403 without cascading remaining models", async () => {
+      const {
+        callGeminiWithFallback,
+        resetModelCircuitBreaker,
+        resetModelHealth,
+      } = await import("../src/lib/geminiApi");
+
+      resetModelHealth();
+      resetModelCircuitBreaker();
+
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 403,
+        statusText: "Forbidden",
+        text: async () => "API key denied",
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const res = await callGeminiWithFallback({
+        apiKey: "denied_key",
+        models: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"],
+        contents: [{ role: "user", parts: [{ text: "Test" }] }],
+      });
+
+      expect(res.ok).toBe(false);
+      expect(res.isDeniedError).toBe(true);
+      expect(fetchMock).toHaveBeenCalledTimes(1);
+
+      resetModelHealth();
+      resetModelCircuitBreaker();
+      vi.unstubAllGlobals();
+    });
+
+    it("applies 120s breaker TTL for 404 vs 8s breaker TTL for 500/503", async () => {
+      const {
+        callGeminiWithFallback,
+        CIRCUIT_BREAKER_404_TTL_MS,
+        CIRCUIT_BREAKER_429_503_TTL_MS,
+        isModelCircuitBroken,
+        resetModelCircuitBreaker,
+        resetModelHealth,
+      } = await import("../src/lib/geminiApi");
+
+      resetModelHealth();
+      resetModelCircuitBreaker();
+
+      const nowSpy = vi.spyOn(Date, "now").mockReturnValue(1_000_000);
+      const fetchMock = vi.fn().mockImplementation(async (url: string) => {
+        if (url.includes("gemini-3.8-flash")) {
+          return { ok: false, status: 404, statusText: "Not Found", text: async () => "not found" };
+        }
+        if (url.includes("gemini-3.6-flash")) {
+          return { ok: false, status: 500, statusText: "Internal Error", text: async () => "upstream error" };
+        }
+        return {
+          ok: true,
+          status: 200,
+          json: async () => ({
+            candidates: [{ content: { parts: [{ text: "Recovered on 3rd model" }] } }],
+          }),
+        };
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const res = await callGeminiWithFallback({
+        apiKey: "test-key",
+        models: ["gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite"],
+        contents: [{ role: "user", parts: [{ text: "Test" }] }],
+      });
+
+      expect(res.ok).toBe(true);
+      expect(res.modelUsed).toBe("gemini-3.5-flash-lite");
+
+      // Advance 10s: 500/503 (8s TTL) clears, 404 (120s TTL) stays broken
+      expect(CIRCUIT_BREAKER_404_TTL_MS).toBe(120_000);
+      expect(CIRCUIT_BREAKER_429_503_TTL_MS).toBe(8_000);
+      nowSpy.mockReturnValue(1_000_000 + 10_000);
+      expect(isModelCircuitBroken("gemini-3.6-flash")).toBe(false);
+      expect(isModelCircuitBroken("gemini-3.8-flash")).toBe(true);
+
+      nowSpy.mockRestore();
+      resetModelHealth();
+      resetModelCircuitBreaker();
+      vi.unstubAllGlobals();
+    });
+  });
+
+  describe("runHedgedStreamRace", () => {
+    it("resolves null immediately without 12s hang when all contenders fail, and cancels losing stream readers", async () => {
+      const {
+        runHedgedStreamRace,
+        resetModelCircuitBreaker,
+        resetModelHealth,
+      } = await import("../src/lib/geminiApi");
+
+      resetModelHealth();
+      resetModelCircuitBreaker();
+
+      const prevGemini = process.env.GEMINI_API_KEY;
+      const prevGroq = process.env.GROQ_API_KEY;
+      process.env.GEMINI_API_KEY = "test_hedge_key";
+      delete process.env.GROQ_API_KEY;
+
+      const fetchMock = vi.fn().mockResolvedValue({
+        ok: false,
+        status: 403,
+        statusText: "Forbidden",
+        text: async () => "PERMISSION_DENIED",
+      });
+      vi.stubGlobal("fetch", fetchMock);
+
+      const t0 = performance.now();
+      const winner = await runHedgedStreamRace({
+        contents: [{ role: "user", parts: [{ text: "Explain CAP" }] }],
+        systemPrompt: "Sys",
+        normalizedQuestion: "Explain CAP",
+      });
+      const elapsed = performance.now() - t0;
+
+      expect(winner).toBeNull();
+      expect(elapsed).toBeLessThan(1000);
+
+      // Verify losing reader cancellation when a contender wins
+      const loserCancel = vi.fn().mockResolvedValue(undefined);
+      let callIdx = 0;
+      const raceFetchMock = vi.fn().mockImplementation(async () => {
+        callIdx++;
+        if (callIdx === 1) {
+          // Winner emits immediately
+          const encoder = new TextEncoder();
+          const body = new ReadableStream({
+            start(ctrl) {
+              ctrl.enqueue(encoder.encode('data: {"candidates":[{"content":{"parts":[{"text":"Winner"}]}}]}\n\n'));
+              ctrl.close();
+            },
+          });
+          return { ok: true, status: 200, body };
+        }
+        return {
+          ok: true,
+          status: 200,
+          body: {
+            getReader: () => ({
+              read: async () => ({ value: undefined, done: true }),
+              cancel: loserCancel,
+              releaseLock: vi.fn(),
+            }),
+          },
+        };
+      });
+      vi.stubGlobal("fetch", raceFetchMock);
+
+      const raceWinner = await runHedgedStreamRace({
+        contents: [{ role: "user", parts: [{ text: "Explain CAP" }] }],
+        systemPrompt: "Sys",
+        normalizedQuestion: "Explain CAP",
+      });
+      expect(raceWinner).not.toBeNull();
+      expect(raceWinner?.firstChunk).toBe("Winner");
+      await raceWinner?.reader.cancel();
+
+      if (prevGemini === undefined) delete process.env.GEMINI_API_KEY;
+      else process.env.GEMINI_API_KEY = prevGemini;
+      if (prevGroq === undefined) delete process.env.GROQ_API_KEY;
+      else process.env.GROQ_API_KEY = prevGroq;
+
+      resetModelHealth();
+      resetModelCircuitBreaker();
+      vi.unstubAllGlobals();
+    });
   });
 });

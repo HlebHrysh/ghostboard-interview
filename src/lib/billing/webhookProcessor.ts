@@ -23,10 +23,12 @@ import {
 } from './plans';
 import { lookupPendingCheckout } from './providers';
 import {
+  isSandboxAllowed,
   verifySandboxSignature,
   type SandboxWebhookPayload,
 } from './sandbox';
 import { verifyStripeWebhookSignature } from './stripe';
+import { logger } from '@/lib/logger';
 
 export function detectWebhookProvider(
   headers: Headers,
@@ -139,6 +141,15 @@ export async function processVerifiedWebhookRequest(params: {
       );
     }
   } else if (provider === 'sandbox') {
+    if (!isSandboxAllowed()) {
+      return NextResponse.json(
+        {
+          error: 'Sandbox webhook provider is disabled in production',
+          provider: 'sandbox',
+        },
+        { status: 403 },
+      );
+    }
     const check = verifySandboxSignature(
       params.rawBody,
       params.headers.get('x-sandbox-signature'),
@@ -338,17 +349,47 @@ export async function processVerifiedWebhookRequest(params: {
         'customer.subscription.deleted',
       ]);
 
-      if (revokeTypes.has(eventType)) {
+      if (eventType === 'invoice.payment_failed') {
+        const obj = (evt.data?.object || {}) as {
+          id?: string;
+          customer?: string | null;
+        };
+        logger.child({ component: 'stripeWebhook' }).warn('Stripe invoice payment failed', {
+          eventId: evt.id,
+          invoiceId: obj.id,
+          stripeCustomerId: typeof obj.customer === 'string' ? obj.customer : undefined,
+        });
+        return NextResponse.json({
+          received: true,
+          provider: 'stripe',
+          eventType,
+          paymentFailed: true,
+        });
+      }
+
+      const subUpdateObj = (evt.data?.object || {}) as { status?: string };
+      const shouldRevokeSubUpdate =
+        eventType === 'customer.subscription.updated' &&
+        typeof subUpdateObj.status === 'string' &&
+        ['canceled', 'unpaid', 'incomplete_expired', 'past_due'].includes(subUpdateObj.status);
+
+      if (revokeTypes.has(eventType) || shouldRevokeSubUpdate) {
         const obj = (evt.data?.object || {}) as {
           id?: string;
           payment_intent?: string;
+          customer?: string | null;
           customer_email?: string;
           receipt_email?: string;
           billing_details?: { email?: string };
           metadata?: Record<string, string>;
+          status?: string;
         };
+        const stripeCustomerId = typeof obj.customer === 'string' ? obj.customer : null;
         const rev = await revokePaymentByInvoiceOrUser({
           provider: 'stripe',
+          providerEventId: evt.id || null,
+          userId: obj.metadata?.userId || null,
+          stripeCustomerId,
           invoiceId: obj.id || obj.payment_intent || obj.metadata?.reference || null,
           email:
             obj.customer_email ||
@@ -356,7 +397,9 @@ export async function processVerifiedWebhookRequest(params: {
             obj.billing_details?.email ||
             obj.metadata?.userEmail ||
             null,
-          reason: `stripe_${eventType}`,
+          reason: shouldRevokeSubUpdate
+            ? `stripe_subscription_${obj.status}`
+            : `stripe_${eventType}`,
         });
         return NextResponse.json({
           received: true,
@@ -379,13 +422,31 @@ export async function processVerifiedWebhookRequest(params: {
       const obj = (evt.data?.object || {}) as {
         id?: string;
         client_reference_id?: string;
+        customer?: string | null;
         customer_email?: string;
         customer_details?: { email?: string };
+        payment_status?: string;
         amount_total?: number;
         amount_paid?: number;
         currency?: string;
         metadata?: Record<string, string>;
       };
+
+      if (
+        eventType === 'checkout.session.completed' &&
+        typeof obj.payment_status === 'string' &&
+        obj.payment_status !== 'paid' &&
+        obj.payment_status !== 'no_payment_required'
+      ) {
+        return NextResponse.json({
+          received: true,
+          ignored: true,
+          provider: 'stripe',
+          eventType,
+          reason: `unpaid_status:${obj.payment_status}`,
+        });
+      }
+
       const meta = obj.metadata || {};
       const invoiceId = obj.id || evt.id || `stripe_${Date.now()}`;
       const pending = await lookupPendingCheckout({
@@ -401,6 +462,7 @@ export async function processVerifiedWebhookRequest(params: {
         provider: 'stripe',
         providerEventId: evt.id || `stripe:${invoiceId}`,
         invoiceId,
+        stripeCustomerId: typeof obj.customer === 'string' ? obj.customer : null,
         userId: obj.client_reference_id || meta.userId || pending?.userId || null,
         email:
           obj.customer_email ||

@@ -1163,6 +1163,25 @@ html[data-theme="light"] .status-dot { background: #0a0a0c; }
 html[data-theme="light"] input, html[data-theme="light"] textarea, html[data-theme="light"] select { color: #0a0a0c; }
 /* Keep the two inversely-coloured toggles legible: selected pill text */
 html[data-theme="light"] .bg-white .text-white, html[data-theme="light"] .bg-white + * .text-white { color: #f4f4f2 !important; }
+html[data-theme="light"] .bg-white.text-zinc-950,
+html[data-theme="light"] .bg-white .text-zinc-950,
+html[data-theme="light"] .bg-white .text-zinc-900,
+html[data-theme="light"] .bg-white + *,
+html[data-theme="light"] .bg-white + * *,
+html[data-theme="light"] :has(> .bg-white).text-zinc-950 {
+  color: #f4f4f2 !important;
+}
+html[data-theme="light"] .bg-white .text-zinc-600,
+html[data-theme="light"] .bg-white .text-zinc-700,
+html[data-theme="light"] :has(> .bg-white) .text-zinc-600 {
+  color: #d4d4d8 !important;
+}
+html[data-theme="light"] .bg-white .border-zinc-200 {
+  border-color: rgba(255, 255, 255, 0.18) !important;
+}
+html[data-theme="light"] .bg-white .hover\:bg-zinc-100:hover {
+  background-color: rgba(255, 255, 255, 0.12) !important;
+}
 html[data-theme="light"] .gp-progress { filter: invert(1); }
 
 /* Smooth, GPU-cheap theme crossfade (colour props only, 200ms, skipped for reduced motion) */
@@ -1286,4 +1305,109 @@ body:has(nav) .sg-float-theme { display: none; }
 
 @media (prefers-reduced-motion: reduce) {
   .gb-beam::before { animation: none; }
+}
+
+/* =========================================================================
+   CINEMA VIDEO STAGE, ACCESSIBLE TABS & NATIVE <DETAILS> ACCORDION
+   ========================================================================= */
+
+.cinema-stage {
+  background-color: #05070c;
+  color: #f5f7fa;
+  border-color: rgba(255, 255, 255, 0.14);
+}
+
+/* Lock dark cinema viewport & player controls even when global Paper light theme is active */
+html[data-theme="light"] .cinema-stage {
+  background-color: #05070c !important;
+  color: #f5f7fa !important;
+  border-color: rgba(15, 23, 42, 0.22) !important;
+}
+
+html[data-theme="light"] .cinema-stage .cinema-stage-ink,
+html[data-theme="light"] .cinema-stage .text-white,
+html[data-theme="light"] .cinema-stage .text-zinc-100,
+html[data-theme="light"] .cinema-stage .text-zinc-200 {
+  color: #f5f7fa !important;
+}
+
+html[data-theme="light"] .cinema-stage .text-zinc-300,
+html[data-theme="light"] .cinema-stage .text-zinc-400 {
+  color: #cbd5e1 !important;
+}
+
+html[data-theme="light"] .cinema-stage .text-zinc-950,
+html[data-theme="light"] .cinema-stage .bg-white.text-zinc-950,
+html[data-theme="light"] .cinema-stage .bg-white .text-zinc-950 {
+  color: #05070c !important;
+}
+
+html[data-theme="light"] .cinema-stage .bg-white {
+  background-color: #ffffff !important;
+}
+
+html[data-theme="light"] .cinema-stage [class*="bg-white/"] {
+  background-color: rgba(255, 255, 255, 0.08) !important;
+}
+
+html[data-theme="light"] .cinema-stage [class*="bg-black/"],
+html[data-theme="light"] .cinema-stage [class*="bg-[#0"] {
+  background-color: rgba(5, 7, 12, 0.84) !important;
+}
+
+html[data-theme="light"] .cinema-stage [class*="border-white/"] {
+  border-color: rgba(255, 255, 255, 0.14) !important;
+}
+
+/* Accessible Tablist Indicator (WCAG 1.4.1 non-color-only border underline) */
+.gb-tab-trigger {
+  position: relative;
+}
+
+.gb-tab-trigger[aria-selected="true"]::after {
+  content: "";
+  position: absolute;
+  inset-inline: 1rem;
+  inset-block-end: 0;
+  border-block-end: 2px solid currentColor;
+  border-radius: 9999px;
+  pointer-events: none;
+}
+
+/* Native <details> Accordion: marker reset & intrinsic block-size animation */
+details.gb-faq-details > summary {
+  list-style: none;
+}
+
+details.gb-faq-details > summary::-webkit-details-marker {
+  display: none;
+}
+
+details.gb-faq-details[open] > summary .gb-faq-chevron {
+  rotate: 180deg;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.gb-faq-details > summary .gb-faq-chevron {
+    transition: rotate 0.24s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+}
+
+details.gb-faq-details::details-content {
+  interpolate-size: allow-keywords;
+  overflow: clip;
+  contain: layout;
+}
+
+details.gb-faq-details:not([open])::details-content {
+  block-size: 0;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  details.gb-faq-details::details-content {
+    transition: block-size, content-visibility, display;
+    transition-duration: 0.28s;
+    transition-timing-function: cubic-bezier(0.22, 1, 0.36, 1);
+    transition-behavior: allow-discrete;
+  }
 }

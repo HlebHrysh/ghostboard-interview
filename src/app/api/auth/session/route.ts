@@ -14,24 +14,40 @@ export async function GET(req: NextRequest) {
     }
 
     if (!sessionToken) {
-      return NextResponse.json({ authenticated: false });
+      return NextResponse.json(
+        { authenticated: false },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
     }
 
     const user = await getSessionUser(sessionToken);
     if (!user) {
-      return NextResponse.json({ authenticated: false });
+      return NextResponse.json(
+        { authenticated: false },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
     }
 
-    return NextResponse.json({
-      authenticated: true,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name ?? null,
-        plan: user.plan,
-        role: user.role ?? null,
+    if (user.isBanned) {
+      return NextResponse.json(
+        { authenticated: false, code: 'ACCOUNT_SUSPENDED' },
+        { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        authenticated: true,
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name ?? null,
+          plan: user.plan,
+          role: user.role ?? null,
+        },
       },
-    });
+      { headers: { 'Cache-Control': 'private, no-store' } }
+    );
   } catch (err) {
     console.error('[/api/auth/session] GET Error:', err);
     return NextResponse.json({ authenticated: false }, { status: 500 });
@@ -44,12 +60,12 @@ export async function GET(req: NextRequest) {
  */
 export async function POST(req: NextRequest) {
   try {
-    const body = await req.json().catch(() => ({}));
-    const client = body?.client === 'desktop' ? 'desktop' : 'web';
-
-    if (client === 'web' && !validateOrigin(req)) {
+    if (!validateOrigin(req)) {
       return NextResponse.json({ error: 'Origin mismatch', code: 'ORIGIN_MISMATCH' }, { status: 403 });
     }
+
+    const body = await req.json().catch(() => ({}));
+    const client = body?.client === 'desktop' ? 'desktop' : 'web';
 
     // P0-4: Strict rate limit on minting guest sessions (max 5 guest sessions per 15 mins per IP)
     const rateLimit = await checkRateLimit(req, 5, 15 * 60 * 1000, 'auth_guest_session');

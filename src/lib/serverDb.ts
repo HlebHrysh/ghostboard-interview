@@ -73,6 +73,51 @@ export function resetDbCircuitBreaker(): void {
   }
 }
 
+const DB_CONNECTIVITY_ERROR_CODES = new Set([
+  'DB_TIMEOUT',
+  'P1001',
+  'P1002',
+  'P1008',
+  'P1017',
+  'P2024',
+  'ECONNREFUSED',
+  'ETIMEDOUT',
+  'ECONNRESET',
+  'ENOTFOUND',
+  'CIRCUIT_BREAKER_ACTIVE',
+]);
+
+const DB_CONNECTIVITY_ERROR_NAMES = new Set([
+  'PrismaClientInitializationError',
+  'PrismaClientRustPanicError',
+]);
+
+/**
+ * Distinguishes true infrastructure/connectivity failures from application-level errors
+ * (e.g. P2025 record not found, P2002 unique constraint, validation errors).
+ */
+export function isDatabaseConnectivityError(err: unknown): boolean {
+  if (!err || typeof err !== 'object') return false;
+  const record = err as { code?: unknown; name?: unknown; message?: unknown };
+  if (typeof record.code === 'string' && DB_CONNECTIVITY_ERROR_CODES.has(record.code)) {
+    return true;
+  }
+  if (typeof record.name === 'string' && DB_CONNECTIVITY_ERROR_NAMES.has(record.name)) {
+    return true;
+  }
+  if (typeof record.message === 'string') {
+    const msg = record.message.toLowerCase();
+    if (
+      /can't reach database server|connection refused|connection reset|connection closed|timed out|db_timeout|too many connections|server has closed the connection|socket hang up/.test(
+        msg
+      )
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 function createPrismaCircuitBreakerProxy(rawClient: PrismaClient): PrismaClient {
   return new Proxy(rawClient, {
     get(target, prop, receiver) {
@@ -114,12 +159,14 @@ function createPrismaCircuitBreakerProxy(rawClient: PrismaClient): PrismaClient 
               }),
             ])
               .catch((err: unknown) => {
-                tripDbCircuitBreaker();
-                log.warn(
-                  `Prisma query failed. Tripping circuit breaker for ${getDbCircuitBreakerTtl()}ms.`,
-                  { model: String(prop), action: String(action) },
-                  err
-                );
+                if (isDatabaseConnectivityError(err)) {
+                  tripDbCircuitBreaker();
+                  log.warn(
+                    `Prisma connectivity failure. Tripping circuit breaker for ${getDbCircuitBreakerTtl()}ms.`,
+                    { model: String(prop), action: String(action) },
+                    err
+                  );
+                }
                 throw err;
               })
               .finally(() => {
@@ -256,6 +303,7 @@ export function generateToken(): string {
 export async function setUserPassword(userId: string, password: string): Promise<void> {
   if (isMemoryDbAllowed()) await loadUsersFromDisk();
   const passwordHash = await hashPassword(password);
+  invalidateSessionUserCache(undefined, userId);
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
       await prisma.user.update({ where: { id: userId }, data: { passwordHash } });
@@ -656,11 +704,17 @@ export async function deleteUser(userId: string): Promise<boolean> {
   removeCachedUser(userId);
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
-      await prisma.history.deleteMany({ where: { userId } });
-      await prisma.session.deleteMany({ where: { userId } });
-      await prisma.user.delete({ where: { id: userId } });
+      await rawPrisma.$transaction(async (tx) => {
+        await tx.payment.deleteMany({ where: { userId } });
+        await tx.history.deleteMany({ where: { userId } });
+        await tx.session.deleteMany({ where: { userId } });
+        await tx.user.delete({ where: { id: userId } });
+      });
       return true;
     } catch (dbErr) {
+      if (isDatabaseConnectivityError(dbErr)) {
+        tripDbCircuitBreaker();
+      }
       failDbInProduction(dbErr);
       if (!isMemoryDbAllowed()) return false;
       // Fallback
@@ -674,6 +728,19 @@ export async function deleteUser(userId: string): Promise<boolean> {
     memUsersByEmail.delete(user.email);
     memUsersById.delete(userId);
     memHistory.delete(userId);
+    for (const [token, session] of memSessions.entries()) {
+      if (session.userId === userId) {
+        memSessions.delete(token);
+      }
+    }
+    for (const [histId, entry] of memHistoryById.entries()) {
+      if (entry.userId === userId) {
+        memHistoryById.delete(histId);
+        if (entry.publicSlug) {
+          memPublicScorecards.delete(entry.publicSlug);
+        }
+      }
+    }
     return true;
   }
   return false;
@@ -967,9 +1034,20 @@ export async function saveInterviewSession(
   return entry;
 }
 
-export async function makeSessionPublic(historyId: string, slug: string): Promise<boolean> {
+export async function makeSessionPublic(
+  historyId: string,
+  slug: string,
+  ownerUserId?: string
+): Promise<boolean> {
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
+      if (ownerUserId) {
+        const res = await prisma.history.updateMany({
+          where: { id: historyId, userId: ownerUserId },
+          data: { isPublic: true, publicSlug: slug },
+        });
+        return res.count > 0;
+      }
       await prisma.history.update({
         where: { id: historyId },
         data: { isPublic: true, publicSlug: slug },
@@ -985,7 +1063,7 @@ export async function makeSessionPublic(historyId: string, slug: string): Promis
   assertProdDbReady('makeSessionPublic');
 
   const mem = memHistoryById.get(historyId);
-  if (mem) {
+  if (mem && (!ownerUserId || mem.userId === ownerUserId)) {
     mem.isPublic = true;
     mem.publicSlug = slug;
     memPublicScorecards.set(slug, mem);
@@ -1042,9 +1120,18 @@ export async function getUserInterviewSessions(userId: string): Promise<DbSavedS
 
 export const getUserSessions = getUserInterviewSessions;
 
-export async function deleteSavedSession(sessionId: string): Promise<boolean> {
+export async function deleteSavedSession(
+  sessionId: string,
+  ownerUserId?: string
+): Promise<boolean> {
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
+      if (ownerUserId) {
+        const res = await prisma.history.deleteMany({
+          where: { id: sessionId, userId: ownerUserId },
+        });
+        return res.count > 0;
+      }
       await prisma.history.delete({ where: { id: sessionId } });
       return true;
     } catch (dbErr) {
@@ -1057,7 +1144,7 @@ export async function deleteSavedSession(sessionId: string): Promise<boolean> {
   assertProdDbReady('deleteSavedSession');
 
   const session = memHistoryById.get(sessionId);
-  if (session) {
+  if (session && (!ownerUserId || session.userId === ownerUserId)) {
     memHistoryById.delete(sessionId);
     if (session.publicSlug) {
       memPublicScorecards.delete(session.publicSlug);
@@ -1168,16 +1255,58 @@ export async function getAllPayments(): Promise<DbPayment[]> {
   return Array.from(memPayments.values()).sort((a: DbPayment, b: DbPayment) => b.timestamp - a.timestamp);
 }
 
+const RESERVED_PROFILE_KEYS = new Set(['_billing', '__proto__', 'constructor', 'prototype']);
+
+function sanitizeCandidateProfileInput(input: unknown): Record<string, unknown> {
+  if (!input || typeof input !== 'object' || Array.isArray(input)) {
+    return {};
+  }
+  const clean: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(input as Record<string, unknown>)) {
+    if (!RESERVED_PROFILE_KEYS.has(k)) {
+      clean[k] = v;
+    }
+  }
+  return clean;
+}
+
+function extractExistingBillingMeta(profile: unknown): unknown {
+  if (profile && typeof profile === 'object' && !Array.isArray(profile)) {
+    const billing = (profile as Record<string, unknown>)._billing;
+    if (billing && typeof billing === 'object' && !Array.isArray(billing)) {
+      return billing;
+    }
+  }
+  return undefined;
+}
+
 export async function updateUserCandidateProfile(
   userId: string,
   candidateProfile: Prisma.InputJsonValue | Record<string, unknown>
 ): Promise<void> {
+  invalidateSessionUserCache(undefined, userId);
+  const sanitized = sanitizeCandidateProfileInput(candidateProfile);
+
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
+      const existing = await prisma.user.findUnique({
+        where: { id: userId },
+        select: { candidateProfile: true },
+      });
+      const existingBilling = extractExistingBillingMeta(existing?.candidateProfile);
+      const mergedProfile: Record<string, unknown> = {
+        ...sanitized,
+        ...(existingBilling !== undefined ? { _billing: existingBilling } : {}),
+      };
       await prisma.user.update({
         where: { id: userId },
-        data: { candidateProfile: candidateProfile as Prisma.InputJsonValue },
+        data: { candidateProfile: mergedProfile as Prisma.InputJsonValue },
       });
+      const cached = getCachedUserById(userId);
+      if (cached) {
+        cached.candidateProfile = mergedProfile as Prisma.JsonValue;
+        setCachedUser(cached);
+      }
       return;
     } catch (err: unknown) {
       failDbInProduction(err);
@@ -1190,8 +1319,20 @@ export async function updateUserCandidateProfile(
   }
   assertProdDbReady('updateUserCandidateProfile');
   const memUser = memUsersById.get(userId);
+  const cached = getCachedUserById(userId);
+  const existingBilling = extractExistingBillingMeta(
+    memUser?.candidateProfile ?? cached?.candidateProfile
+  );
+  const mergedProfile: Record<string, unknown> = {
+    ...sanitized,
+    ...(existingBilling !== undefined ? { _billing: existingBilling } : {}),
+  };
   if (memUser) {
-    memUser.candidateProfile = candidateProfile as Prisma.JsonValue;
+    memUser.candidateProfile = mergedProfile as Prisma.JsonValue;
+  }
+  if (cached) {
+    cached.candidateProfile = mergedProfile as Prisma.JsonValue;
+    setCachedUser(cached);
   }
 }
 
@@ -1249,12 +1390,18 @@ export async function incrementUserTrialQuestions(userId: string): Promise<numbe
 }
 
 export async function updateUserResumeContext(userId: string, context: string): Promise<void> {
+  invalidateSessionUserCache(undefined, userId);
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
       await prisma.user.update({
         where: { id: userId },
         data: { resumeContext: context },
       });
+      const cached = getCachedUserById(userId);
+      if (cached) {
+        cached.resumeContext = context;
+        setCachedUser(cached);
+      }
       return;
     } catch (dbErr) {
       failDbInProduction(dbErr);
@@ -1267,6 +1414,11 @@ export async function updateUserResumeContext(userId: string, context: string): 
   const memUser = memUsersById.get(userId);
   if (memUser) {
     memUser.resumeContext = context;
+  }
+  const cached = getCachedUserById(userId);
+  if (cached) {
+    cached.resumeContext = context;
+    setCachedUser(cached);
   }
 }
 

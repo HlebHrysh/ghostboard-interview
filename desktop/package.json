@@ -29,6 +29,9 @@
   "author": "Ghostboard Team <team@ghostboard.ai>",
   "license": "MIT",
   "dependencies": {
+    "@fontsource/inter": "^5.3.0",
+    "@fontsource/jetbrains-mono": "^5.3.0",
+    "@fontsource/manrope": "^5.3.0",
     "@tauri-apps/api": "^2.0.0",
     "qrcode": "^1.5.4"
   },

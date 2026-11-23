@@ -1,18 +1,18 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { checkRateLimit } from '@/lib/rateLimit';
+import { checkRateLimit, validateStrictSameOrigin } from '@/lib/rateLimit';
 const ADMIN_TOKEN_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const encoder = new TextEncoder();
 
 export function getAdminSecret(): string {
-  const secret = process.env.ADMIN_PASSWORD || process.env.ADMIN_SECRET;
-  if (secret && secret.trim().length >= 16) {
-    return secret.trim();
-  }
-  if (secret && secret.trim().length > 0) {
-    return secret.trim();
-  }
+  const secret = (process.env.ADMIN_PASSWORD || process.env.ADMIN_SECRET || '').trim();
   if (process.env.NODE_ENV === 'production') {
+    if (secret.length >= 16) {
+      return secret;
+    }
     throw new Error('[SECURITY FATAL] ADMIN_PASSWORD or ADMIN_SECRET must be configured with at least 16 characters in production.');
+  }
+  if (secret.length > 0) {
+    return secret;
   }
   if (process.env.NODE_ENV === 'test' || process.env.VITEST) {
     return 'ghostboard_test_environment_ephemeral_secret_key_32_chars!';
@@ -84,19 +84,43 @@ export async function verifyAdminToken(token?: string | null): Promise<boolean> 
 }
 
 /**
+ * Strips sensitive fields (such as passwordHash) before returning user records in admin responses.
+ */
+export function sanitizeAdminUser<T extends object>(
+  user: T
+): Omit<T, 'passwordHash'> {
+  const { passwordHash: _omitted, ...safeUser } = user as T & { passwordHash?: unknown };
+  return safeUser as Omit<T, 'passwordHash'>;
+}
+
+/**
  * Centralized admin authentication guard.
- * Verifies the ghostboard_admin_session cookie and enforces rate limiting.
+ * Verifies Origin on mutating methods, enforces rate limiting, and verifies the ghostboard_admin_session cookie.
  *
- * @returns NextResponse with 401/429 if unauthorized, null if authorized.
+ * @returns NextResponse with 401/403/429 if unauthorized, null if authorized.
  */
 export async function requireAdmin(req: NextRequest): Promise<NextResponse | null> {
+  const method = req.method.toUpperCase();
+  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !validateStrictSameOrigin(req)) {
+    return NextResponse.json(
+      { error: 'Forbidden: Origin mismatch' },
+      { status: 403, headers: { 'Cache-Control': 'no-store' } }
+    );
+  }
+
   // Rate limit admin endpoint access: 30 requests per minute per IP (3000 in test mode)
   const limit = (process.env.NODE_ENV === 'test' || process.env.VITEST) ? 3000 : 30;
   const rateLimit = await checkRateLimit(req, limit, 60000, 'admin_access');
   if (!rateLimit.allowed) {
     return NextResponse.json(
       { error: `Занадто багато запитів. Зачекайте ${rateLimit.retryAfterSec} сек.` },
-      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+      {
+        status: 429,
+        headers: {
+          'Retry-After': String(rateLimit.retryAfterSec),
+          'Cache-Control': 'no-store',
+        },
+      }
     );
   }
 
@@ -105,7 +129,7 @@ export async function requireAdmin(req: NextRequest): Promise<NextResponse | nul
   if (!isValid) {
     return NextResponse.json(
       { error: 'Unauthorized: Admin access required.' },
-      { status: 401 }
+      { status: 401, headers: { 'Cache-Control': 'no-store' } }
     );
   }
 

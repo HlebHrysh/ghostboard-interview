@@ -120,4 +120,25 @@ describe('RequestQueueWithBackpressure', () => {
     const res2 = await queue.enqueue(2);
     expect(res2).toBe(20);
   });
+
+  it('recovers from a stalled worker via taskTimeoutMs without wedging subsequent tasks', async () => {
+    const worker = vi.fn().mockImplementation(async (id: number) => {
+      if (id === 1) {
+        return await new Promise<number>(() => {}); // Never resolves
+      }
+      return id * 2;
+    });
+
+    const queue = new RequestQueueWithBackpressure<number, number>({
+      concurrency: 1,
+      maxQueueSize: 2,
+      taskTimeoutMs: 40,
+      worker,
+    });
+
+    await expect(queue.enqueue(1)).rejects.toThrow(/timed out/i);
+    const nextResult = await queue.enqueue(5);
+    expect(nextResult).toBe(10);
+    expect(queue.isBusy).toBe(false);
+  });
 });

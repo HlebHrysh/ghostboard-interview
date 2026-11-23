@@ -34,27 +34,18 @@ export function TransparentPricingSection({ t }: Props) {
       data: t.pricing.sandbox,
       popular: false,
       url: '/interview',
-      quotaPills: isUa
-        ? ['15 хв бойова сесія', '5 AI-відповідей', 'Без картки']
-        : ['15m session', '5 AI answers', 'Zero card'],
     },
     {
       id: 'offerPack',
       data: t.pricing.offerPack,
       popular: true,
       url: '/pricing',
-      quotaPills: isUa
-        ? ['Безлімітні сесії', 'WDA Kernel Stealth', 'Sub-450ms TTFT']
-        : ['Unlimited sessions', 'WDA Kernel Stealth', 'Sub-450ms TTFT'],
     },
     {
       id: 'unlimited',
       data: t.pricing.unlimited,
       popular: false,
       url: '/pricing',
-      quotaPills: isUa
-        ? ['Усі можливості', 'Priority Gemini 3.8', 'До отримання оффера']
-        : ['All features', 'Priority Gemini 3.8', 'Zero recurring fees'],
     },
   ];
 
@@ -64,19 +55,19 @@ export function TransparentPricingSection({ t }: Props) {
       className="relative py-16 sm:py-24 px-4 sm:px-6 border-t border-white/[0.06] scroll-mt-24"
     >
       <div className="max-w-6xl mx-auto">
-        {/* Centered Header + Sleek 3D Money Squircle Emblem */}
+        {/* Centered Header + Compact 3D Money Squircle Emblem */}
         <div className="text-center max-w-2xl mx-auto mb-14">
           <SpatialSquircleBadge
             src="/videos/money.mp4"
             accent="emerald"
-            size="hero"
+            size="md"
             centered
             className="mb-6"
           />
 
           <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/25 text-xs font-mono text-emerald-300 mb-4">
             <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span>{t.pricing.badge}</span>
+            <span>{t.pricing.badge.replace(/^[●•]\s*/, '')}</span>
           </div>
           <h2 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white">
             {t.pricing.title}
@@ -147,20 +138,11 @@ export function TransparentPricingSection({ t }: Props) {
           </motion.div>
         )}
 
-        {/* 3 Apple Spatial Glass Cards */}
+        {/* 3 Spatial Glass Pricing Cards */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
           {plans.map((p, idx) => {
-            const previewHighlights = [
-              isUa
-                ? '15 хв бойової сесії · 5 AI-відповідей · Без кредитної картки'
-                : '15-min trial session · 5 AI answers · No credit card required',
-              isUa
-                ? 'Безлімітні співбесіди · 100% стелс ядра ОС · Нульова затримка'
-                : 'Unlimited interviews · 100% kernel stealth · Sub-450ms TTFT',
-              isUa
-                ? 'Разовий платіж до отримання оффера · Без підписок та списань'
-                : 'One-off pass until you land the offer · Zero recurring fees',
-            ];
+            const cleanCta = p.data.cta.replace(/\s*→\s*$/, '');
+            const cardFeatures = p.data.features.slice(0, 4);
 
             return (
               <motion.div
@@ -176,18 +158,18 @@ export function TransparentPricingSection({ t }: Props) {
                     : 'bg-white/[0.03] border border-white/[0.1] hover:border-white/[0.2]'
                 }`}
               >
-                {p.popular && p.data.popularTag && (
-                  <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 px-4 py-1 rounded-full bg-emerald-400 text-zinc-950 font-mono text-xs font-bold uppercase tracking-wider shadow-md whitespace-nowrap">
-                    {p.data.popularTag}
-                  </div>
-                )}
-
                 <div>
-                  <div className="flex items-center justify-between mb-3">
+                  {/* Header Badge Row (unclipped inside card padding) */}
+                  <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                     <span className="text-xs font-mono uppercase tracking-wider text-zinc-200 font-semibold px-3 py-1 rounded-full bg-white/[0.06] border border-white/[0.1]">
                       {p.data.badge}
                     </span>
-                    {p.popular && <Zap className="w-4 h-4 text-emerald-400" />}
+                    {p.popular && p.data.popularTag ? (
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-400 text-zinc-950 font-mono text-[11px] font-bold uppercase tracking-wider shadow-sm whitespace-nowrap">
+                        <Zap className="w-3 h-3 fill-current" />
+                        <span>{p.data.popularTag}</span>
+                      </span>
+                    ) : null}
                   </div>
 
                   <h3 className="font-display text-xl sm:text-2xl font-bold text-white tracking-tight mb-1">
@@ -202,24 +184,24 @@ export function TransparentPricingSection({ t }: Props) {
                     <span className="text-xs font-mono text-zinc-300">{p.data.period}</span>
                   </div>
 
-                  {/* Essence Highlight */}
+                  {/* Accurate Tier Description */}
                   <p className="text-xs sm:text-sm text-zinc-300 font-medium leading-relaxed mb-5">
-                    {previewHighlights[idx]}
+                    {p.data.desc}
                   </p>
 
-                  {/* Quota Pills */}
+                  {/* Accurate Tier Feature Pills */}
                   <div className="space-y-2 mb-6">
-                    {p.quotaPills.map((item) => (
+                    {cardFeatures.map((item) => (
                       <div
                         key={item}
-                        className="flex items-center gap-2 text-xs text-zinc-200 font-mono bg-white/[0.03] border border-white/[0.07] rounded-xl px-3 py-2"
+                        className="flex items-start gap-2.5 text-xs text-zinc-200 font-mono bg-white/[0.03] border border-white/[0.07] rounded-xl px-3 py-2"
                       >
                         <Check
-                          className={`w-3.5 h-3.5 shrink-0 ${
+                          className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
                             p.popular ? 'text-emerald-400' : 'text-zinc-300'
                           }`}
                         />
-                        <span>{item}</span>
+                        <span className="leading-snug">{item}</span>
                       </div>
                     ))}
                   </div>
@@ -235,7 +217,7 @@ export function TransparentPricingSection({ t }: Props) {
                       : 'bg-white/[0.07] hover:bg-white/[0.13] text-white border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
                   }`}
                 >
-                  <span>{p.data.cta}</span>
+                  <span>{cleanCta}</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
               </motion.div>

@@ -72,6 +72,21 @@ describe("techSpeechNormalizer", () => {
       expect(normalizeTechnicalSpeech("використовуй ордерд дікт")).toContain("OrderedDict");
       expect(normalizeTechnicalSpeech("написано на пайтон")).toContain("Python");
     });
+
+    it("normalizes Kubernetes, Postgres, NGINX, Next.js and Node.js variants without corrupting TCP/UDP protocols or distributed locks", () => {
+      expect(normalizeTechnicalSpeech("постгрес кюель та енжинікс")).toContain("PostgreSQL");
+      expect(normalizeTechnicalSpeech("постгрес кюель та енжинікс")).toContain("Nginx");
+      expect(normalizeTechnicalSpeech("настроить энжиникс и кубернетис в к8с")).toContain("Nginx");
+      expect(normalizeTechnicalSpeech("настроить энжиникс и кубернетис в к8с")).toContain("Kubernetes");
+      expect(normalizeTechnicalSpeech("робота з некстом і нодою")).toContain("Next.js");
+      expect(normalizeTechnicalSpeech("робота з некстом і нодою")).toContain("Node.js");
+
+      // Must NOT corrupt ordinary networking or locking terms
+      expect(normalizeTechnicalSpeech("протоколи TCP та UDP")).toBe("протоколи TCP та UDP");
+      expect(normalizeTechnicalSpeech("How does distributed lock work in Redis?")).toBe(
+        "How does distributed lock work in Redis (In-memory Data Store & Cache)?"
+      );
+    });
   });
 
   describe("detectQuestionLanguage", () => {

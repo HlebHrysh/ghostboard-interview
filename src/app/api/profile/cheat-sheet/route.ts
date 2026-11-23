@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/serverDb';
-import { checkRateLimit } from '@/lib/rateLimit';
+import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+
+const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store' };
+const MAX_CHEAT_SHEET_CACHE = 500;
 
 export const dynamic = 'force-dynamic';
 
@@ -58,50 +61,88 @@ const cheatSheetCache = new Map<string, BattleCheatSheetData>();
 
 export async function GET(req: NextRequest) {
   try {
+    const rateLimit = await checkRateLimit(req, 60, 60000, 'cheat_sheet_read');
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Rate limit exceeded' },
+        { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(rateLimit.retryAfterSec) } }
+      );
+    }
+
     const token =
-      req.nextUrl.searchParams.get('token') ||
       req.cookies.get('ghostboard_session')?.value ||
       req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
 
     const user = token ? await getSessionUser(token) : null;
+    if (!user && process.env.NODE_ENV === 'production') {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401, headers: NO_STORE_HEADERS });
+    }
+    if (user?.isBanned) {
+      return NextResponse.json(
+        { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
     const cacheKey = user ? user.id : 'guest_cheat_sheet';
 
     const cached = cheatSheetCache.get(cacheKey);
     if (cached) {
-      return NextResponse.json({ success: true, cheatSheet: cached });
+      return NextResponse.json({ success: true, cheatSheet: cached }, { headers: NO_STORE_HEADERS });
     }
 
-    return NextResponse.json({ success: true, cheatSheet: null });
+    return NextResponse.json({ success: true, cheatSheet: null }, { headers: NO_STORE_HEADERS });
   } catch (err: unknown) {
     return NextResponse.json(
       { success: false, error: (err as { message?: string })?.message || 'Failed to fetch cheat sheet' },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Forbidden origin' }, { status: 403, headers: NO_STORE_HEADERS });
+    }
+
     // Rate limit: 20 per minute
     const rateLimit = await checkRateLimit(req, 20, 60000, 'cheat_sheet_gen');
     if (!rateLimit.allowed) {
-      return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
+      return NextResponse.json(
+        { error: 'Rate limit exceeded' },
+        { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(rateLimit.retryAfterSec) } }
+      );
     }
 
     const token =
-      req.nextUrl.searchParams.get('token') ||
       req.cookies.get('ghostboard_session')?.value ||
       req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
 
     const user = token ? await getSessionUser(token) : null;
+    if (!user && process.env.NODE_ENV === 'production') {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401, headers: NO_STORE_HEADERS });
+    }
+    if (user?.isBanned) {
+      return NextResponse.json(
+        { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
+    }
     const body = await req.json().catch(() => ({}));
 
-    const role = (body.role || user?.role || 'Senior Software Engineer').trim();
-    const level = (body.level || 'senior').trim().toLowerCase();
-    const techStack: string[] = Array.isArray(body.techStack) && body.techStack.length > 0
+    const role = String(body.role || user?.role || 'Senior Software Engineer').trim().slice(0, 120);
+    const level = String(body.level || 'senior').trim().toLowerCase().slice(0, 40);
+    const rawTechStack = Array.isArray(body.techStack)
       ? body.techStack
-      : ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'Docker', 'Redis'];
-    const resumeContext = (body.resumeContext || user?.resumeContext || '').trim();
+          .slice(0, 30)
+          .map((t: unknown) => String(t ?? '').trim().slice(0, 60))
+          .filter(Boolean)
+      : [];
+    const techStack: string[] =
+      rawTechStack.length > 0
+        ? rawTechStack
+        : ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'Docker', 'Redis'];
+    const resumeContext = String(body.resumeContext || user?.resumeContext || '').trim().slice(0, 8000);
     const isUa = body.locale === 'ua' || !body.locale;
 
     const stackLower = techStack.map((t) => t.toLowerCase());
@@ -539,19 +580,26 @@ export async function POST(req: NextRequest) {
       reverseQuestions,
     };
 
-    // Cache result
+    // Cache result (bounded LRU-style eviction at MAX_CHEAT_SHEET_CACHE)
     const cacheKey = user ? user.id : 'guest_cheat_sheet';
+    if (cheatSheetCache.size >= MAX_CHEAT_SHEET_CACHE) {
+      const oldestKey = cheatSheetCache.keys().next().value;
+      if (oldestKey) cheatSheetCache.delete(oldestKey);
+    }
     cheatSheetCache.set(cacheKey, cheatSheetData);
 
-    return NextResponse.json({
-      success: true,
-      cheatSheet: cheatSheetData,
-    });
+    return NextResponse.json(
+      {
+        success: true,
+        cheatSheet: cheatSheetData,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   } catch (err: unknown) {
     console.error('Cheat-sheet API error:', err);
     return NextResponse.json(
       { success: false, error: (err as { message?: string })?.message || 'Failed to generate cheat-sheet' },
-      { status: 500 }
+      { status: 500, headers: NO_STORE_HEADERS }
     );
   }
 }

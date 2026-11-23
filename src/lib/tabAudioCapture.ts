@@ -70,6 +70,7 @@ export class TabAudioCapture {
   private interviewerGainNode: GainNode | null = null;
   private candidateGainNode: GainNode | null = null;
   private masterMixNode: GainNode | null = null;
+  private silentGainNode: GainNode | null = null;
 
   private mediaRecorder: MediaRecorder | null = null;
   private mixedDestination: MediaStreamAudioDestinationNode | null = null;
@@ -82,8 +83,10 @@ export class TabAudioCapture {
   private candidateSpeechRecognition: SpeechRecognitionLike | null = null;
   private webSpeechRecognition: SpeechRecognitionLike | null = null;
 
+  private captureEpoch = 0;
   private isCapturing = false;
   private isMicActive = false;
+  private micConnectedToInterviewer = false;
   private isDeepgramConfigured = false;
   private currentOptions: TabCaptureOptions | null = null;
   private chunkTimeout: ReturnType<typeof setTimeout> | null = null;
@@ -109,12 +112,32 @@ export class TabAudioCapture {
 
   public reconnect(): void {
     if (this.deepgramClient) {
-      console.log('[TabCapture] Manual reconnect called');
-      this.deepgramClient.reconnect();
+      console.log('[TabCapture] Manual reconnect called (interviewer)');
+      void this.deepgramClient.reconnect().catch((err) => {
+        console.warn('[TabCapture] Interviewer reconnect failed:', err);
+      });
+    }
+    if (this.candidateDeepgramClient) {
+      console.log('[TabCapture] Manual reconnect called (candidate)');
+      void this.candidateDeepgramClient.reconnect().catch((err) => {
+        console.warn('[TabCapture] Candidate reconnect failed:', err);
+      });
     }
   }
 
   public async startCapture(options?: TabCaptureOptions): Promise<TabCaptureResult> {
+    if (
+      this.isCapturing ||
+      this.stream ||
+      this.micStream ||
+      this.audioContext ||
+      this.deepgramClient ||
+      this.candidateDeepgramClient
+    ) {
+      this.stopCapture();
+    }
+
+    const myEpoch = ++this.captureEpoch;
     this.currentOptions = options || null;
     const requestedSource = options?.source || 'mic';
 
@@ -129,12 +152,20 @@ export class TabAudioCapture {
       }
     }
 
+    const emptyAbortResult = (): TabCaptureResult => ({
+      stream: (typeof MediaStream !== 'undefined' ? new MediaStream() : null) as unknown as MediaStream,
+      tabTitle: '',
+      isMicIncluded: false,
+      hasTabAudio: false,
+    });
+
     try {
+      let acquiredDisplayStream: MediaStream | null = null;
       // If user explicitly requests tab audio (e.g. from soundcheck or default start), prompt getDisplayMedia
       if (requestedSource === 'tab') {
         try {
           // Tier 1: Modern Chromium on Windows, macOS, Linux
-          this.stream = await navigator.mediaDevices.getDisplayMedia({
+          acquiredDisplayStream = await navigator.mediaDevices.getDisplayMedia({
             video: {
               displaySurface: 'browser',
               width: { ideal: 640, max: 1280 },
@@ -156,7 +187,7 @@ export class TabAudioCapture {
           const dErr = displayErr as { name?: string; message?: string };
           if (dErr.name === 'NotAllowedError' || dErr.name === 'AbortError') {
             console.warn('[TabCapture] User dismissed getDisplayMedia dialog. Falling back to default microphone.');
-            if (typeof window !== 'undefined') {
+            if (this.captureEpoch === myEpoch && typeof window !== 'undefined') {
               window.dispatchEvent(
                 new CustomEvent('ghostboard:audio_toast', {
                   detail: { type: 'info', message: 'Вкладку не вибрано. Автоматично підключаємо ваш мікрофон.' },
@@ -166,13 +197,13 @@ export class TabAudioCapture {
           } else {
             // Tier 2: Simpler constraints if browser rejected displaySurface or suppressLocalAudioPlayback
             try {
-              this.stream = await navigator.mediaDevices.getDisplayMedia({
+              acquiredDisplayStream = await navigator.mediaDevices.getDisplayMedia({
                 video: true,
                 audio: true,
               });
             } catch (retryErr: unknown) {
               console.warn('[TabCapture] Fallback getDisplayMedia cancelled or failed. Using mic instead.', retryErr);
-              if (typeof window !== 'undefined') {
+              if (this.captureEpoch === myEpoch && typeof window !== 'undefined') {
                 window.dispatchEvent(
                   new CustomEvent('ghostboard:audio_toast', {
                     detail: { type: 'info', message: 'Перемкнулися на системний мікрофон.' },
@@ -183,6 +214,12 @@ export class TabAudioCapture {
           }
         }
       }
+
+      if (this.captureEpoch !== myEpoch) {
+        acquiredDisplayStream?.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+        return emptyAbortResult();
+      }
+      this.stream = acquiredDisplayStream;
 
       const audioTracks = this.stream ? this.stream.getAudioTracks() : [];
       const hasTabAudio = audioTracks.length > 0;
@@ -226,10 +263,17 @@ export class TabAudioCapture {
               autoGainControl: false,
             },
           });
+          if (this.captureEpoch !== myEpoch) {
+            micAudio.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+            return emptyAbortResult();
+          }
           this.micStream = micAudio;
           this.isMicActive = true;
           console.log('[TabCapture] Attached default microphone stream.');
         } catch (micErr) {
+          if (this.captureEpoch !== myEpoch) {
+            return emptyAbortResult();
+          }
           console.warn('[TabCapture] Could not get default microphone audio:', micErr);
           if (!this.stream) {
             throw new Error('Не вдалося отримати доступ до мікрофона за замовчуванням. Перевірте дозволи браузера.');
@@ -264,10 +308,13 @@ export class TabAudioCapture {
         }
         if (this.audioContext.state === 'suspended') {
           await this.audioContext.resume().catch((err) => console.warn('AudioContext resume deferred:', err));
+          if (this.captureEpoch !== myEpoch) {
+            return emptyAbortResult();
+          }
         }
 
         this.mixedDestination = this.audioContext.createMediaStreamDestination();
-        
+
         // 1. General master analyser
         this.analyser = this.audioContext.createAnalyser();
         this.analyser.fftSize = 64;
@@ -286,6 +333,13 @@ export class TabAudioCapture {
         this.candidateGainNode.gain.value = 1.0;
         this.candidateGainNode.connect(this.candidateAnalyser);
 
+        // Silent destination pump (gain 0.0) keeps Web Audio pull active without speaker echo
+        this.silentGainNode = this.audioContext.createGain();
+        this.silentGainNode.gain.value = 0.0;
+        this.silentGainNode.connect(this.audioContext.destination);
+        this.interviewerGainNode.connect(this.silentGainNode);
+        this.candidateGainNode.connect(this.silentGainNode);
+
         // Master mixing node that aggregates audio for MediaRecorder recording
         const masterMixNode = this.audioContext.createGain();
         masterMixNode.gain.value = 1.0;
@@ -299,14 +353,16 @@ export class TabAudioCapture {
         }
 
         // Route mic audio (Candidate) strictly to candidateGainNode
+        this.micConnectedToInterviewer = false;
         if (this.micStream && this.isMicActive) {
           this.micSourceNode = this.audioContext.createMediaStreamSource(this.micStream);
           this.micSourceNode.connect(this.candidateGainNode);
-          
+
           // In Acoustic / Room Mic Mode (when user chose mic or tab lacked audio track):
           // Connect mic to interviewerGainNode so the AI captures speech from laptop speakers!
           if (requestedSource === 'mic' || !hasTabAudio) {
             this.micSourceNode.connect(this.interviewerGainNode);
+            this.micConnectedToInterviewer = true;
           }
           this.micSourceNode.connect(masterMixNode);
         }
@@ -321,7 +377,7 @@ export class TabAudioCapture {
         let lastDispatched = 0;
 
         const checkVolume = () => {
-          if (!this.isCapturing) return;
+          if (!this.isCapturing || this.captureEpoch !== myEpoch) return;
 
           let interviewerVol = 0;
           if (this.interviewerAnalyser && (hasTabAudio || requestedSource === 'mic' || !this.stream)) {
@@ -378,9 +434,10 @@ export class TabAudioCapture {
         if (hasKey && options?.onLiveTranscript && this.interviewerGainNode) {
           this.isDeepgramConfigured = true;
           try {
-            this.deepgramClient = new DeepgramLiveClient();
+            const client = new DeepgramLiveClient();
+            this.deepgramClient = client;
             const getApiKeyProvider = options.getDeepgramApiKey || (async () => options.deepgramApiKey || '');
-            await this.deepgramClient.startWithNode(this.audioContext, this.interviewerGainNode, {
+            await client.startWithNode(this.audioContext, this.interviewerGainNode, {
               getApiKey: getApiKeyProvider,
               language: options.speechLanguage || 'uk',
               customStackOrCv: options.customStackOrCv,
@@ -397,7 +454,15 @@ export class TabAudioCapture {
                 console.warn('[TabAudioCapture] Deepgram interviewer stream warning:', err);
               },
             });
+            if (this.captureEpoch !== myEpoch) {
+              client.stop();
+              if (this.deepgramClient === client) this.deepgramClient = null;
+              return emptyAbortResult();
+            }
           } catch (dgErr: unknown) {
+            if (this.captureEpoch !== myEpoch) {
+              return emptyAbortResult();
+            }
             const errObj = dgErr as { message?: string };
             const errMsg = errObj?.message || 'Помилка підключення до Deepgram';
             console.error('[TabAudioCapture] Could not start Deepgram interviewer client:', dgErr);
@@ -429,6 +494,9 @@ export class TabAudioCapture {
           this.candidateGainNode
         ) {
           await this.startCandidateSpeechRecognition(options);
+          if (this.captureEpoch !== myEpoch) {
+            return emptyAbortResult();
+          }
         }
       }
 
@@ -533,11 +601,23 @@ export class TabAudioCapture {
         startChunkSession();
       }
 
-      // Handle user stopping share via browser native banner
+      // Handle user stopping share via browser native banner or device disconnect
+      const dispatchDisconnect = (reason: 'tab' | 'mic') => {
+        if (typeof window !== 'undefined' && this.isCapturing) {
+          window.dispatchEvent(
+            new CustomEvent('ghostboard:audio_disconnected', { detail: { reason } })
+          );
+        }
+        this.stopCapture();
+      };
+
       if (this.stream.getVideoTracks()[0]) {
-        this.stream.getVideoTracks()[0].onended = () => {
-          this.stopCapture();
-        };
+        this.stream.getVideoTracks()[0].onended = () => dispatchDisconnect('tab');
+      }
+      if (this.micStream && this.micStream.getAudioTracks()[0]) {
+        this.micStream.getAudioTracks()[0].onended = () => dispatchDisconnect('mic');
+      } else if (this.stream.getAudioTracks()[0] && requestedSource === 'mic') {
+        this.stream.getAudioTracks()[0].onended = () => dispatchDisconnect('mic');
       }
 
       return {
@@ -603,6 +683,20 @@ export class TabAudioCapture {
   }
 
   public disableMicrophone(): void {
+    if (this.candidateDeepgramClient) {
+      try {
+        this.candidateDeepgramClient.stop();
+      } catch {}
+      this.candidateDeepgramClient = null;
+    }
+    if (this.candidateSpeechRecognition) {
+      const rec = this.candidateSpeechRecognition;
+      this.candidateSpeechRecognition = null;
+      try {
+        rec.onend = null;
+        rec.stop();
+      } catch {}
+    }
     if (this.micStream) {
       this.micStream.getAudioTracks().forEach((track) => {
         track.stop();
@@ -615,12 +709,16 @@ export class TabAudioCapture {
       } catch {}
       this.micSourceNode = null;
     }
+    this.micConnectedToInterviewer = false;
     this.isMicActive = false;
   }
 
   public stopCapture(): void {
+    this.captureEpoch++;
     this.isCapturing = false;
     this.isLoopActive = false;
+    this.isMicActive = false;
+    this.micConnectedToInterviewer = false;
 
     if (this.volumeInterval) {
       clearInterval(this.volumeInterval);
@@ -646,35 +744,57 @@ export class TabAudioCapture {
       this.chunkTimeout = null;
     }
 
-    if (this.mediaRecorder && this.mediaRecorder.state !== 'inactive') {
+    if (this.mediaRecorder) {
       try {
-        this.mediaRecorder.stop();
+        this.mediaRecorder.ondataavailable = null;
+        this.mediaRecorder.onstop = null;
+        if (this.mediaRecorder.state !== 'inactive') {
+          this.mediaRecorder.stop();
+        }
       } catch {}
       this.mediaRecorder = null;
     }
 
     if (this.stream) {
-      this.stream.getTracks().forEach((track) => track.stop());
+      this.stream.getTracks().forEach((track) => {
+        try { track.stop(); } catch {}
+      });
       this.stream = null;
     }
 
     if (this.micStream) {
-      this.micStream.getTracks().forEach((track) => track.stop());
+      this.micStream.getTracks().forEach((track) => {
+        try { track.stop(); } catch {}
+      });
       this.micStream = null;
     }
 
     if (this.webSpeechRecognition) {
-      try {
-        this.webSpeechRecognition.stop();
-      } catch {}
+      const rec = this.webSpeechRecognition;
       this.webSpeechRecognition = null;
+      try {
+        rec.onend = null;
+        rec.stop();
+      } catch {}
     }
 
     if (this.candidateSpeechRecognition) {
-      try {
-        this.candidateSpeechRecognition.stop();
-      } catch {}
+      const rec = this.candidateSpeechRecognition;
       this.candidateSpeechRecognition = null;
+      try {
+        rec.onend = null;
+        rec.stop();
+      } catch {}
+    }
+
+    if (this.tabSourceNode) {
+      try { this.tabSourceNode.disconnect(); } catch {}
+      this.tabSourceNode = null;
+    }
+
+    if (this.micSourceNode) {
+      try { this.micSourceNode.disconnect(); } catch {}
+      this.micSourceNode = null;
     }
 
     if (this.interviewerGainNode) {
@@ -687,25 +807,49 @@ export class TabAudioCapture {
       this.candidateGainNode = null;
     }
 
-    if (this.audioContext && this.audioContext.state !== 'closed') {
-      try {
-        this.audioContext.close();
-      } catch {}
-      this.audioContext = null;
+    if (this.masterMixNode) {
+      try { this.masterMixNode.disconnect(); } catch {}
+      this.masterMixNode = null;
     }
 
-    this.mixedDestination = null;
-    this.tabSourceNode = null;
-    this.micSourceNode = null;
-    this.analyser = null;
-    this.interviewerAnalyser = null;
-    this.candidateAnalyser = null;
+    if (this.silentGainNode) {
+      try { this.silentGainNode.disconnect(); } catch {}
+      this.silentGainNode = null;
+    }
+
+    if (this.analyser) {
+      try { this.analyser.disconnect(); } catch {}
+      this.analyser = null;
+    }
+
+    if (this.interviewerAnalyser) {
+      try { this.interviewerAnalyser.disconnect(); } catch {}
+      this.interviewerAnalyser = null;
+    }
+
+    if (this.candidateAnalyser) {
+      try { this.candidateAnalyser.disconnect(); } catch {}
+      this.candidateAnalyser = null;
+    }
+
+    if (this.mixedDestination) {
+      try { this.mixedDestination.disconnect(); } catch {}
+      this.mixedDestination = null;
+    }
+
+    if (this.audioContext && this.audioContext.state !== 'closed') {
+      try {
+        void this.audioContext.close().catch(() => {});
+      } catch {}
+    }
+    this.audioContext = null;
   }
 
   public async repickTabAudio(): Promise<boolean> {
     if (!this.audioContext || this.audioContext.state === 'closed') {
       return false;
     }
+    const startEpoch = this.captureEpoch;
     try {
       const newDisplayStream = await navigator.mediaDevices.getDisplayMedia({
         video: {
@@ -726,8 +870,14 @@ export class TabAudioCapture {
         surfaceSwitching: 'include',
       } as unknown as DisplayMediaStreamOptions);
 
+      if (this.captureEpoch !== startEpoch || !this.isCapturing || !this.audioContext || (this.audioContext.state as AudioContextState) === 'closed') {
+        newDisplayStream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
+        return false;
+      }
+
       const tracks = newDisplayStream.getAudioTracks();
       if (tracks.length === 0) {
+        newDisplayStream.getTracks().forEach((t) => { try { t.stop(); } catch {} });
         if (typeof window !== 'undefined') {
           window.dispatchEvent(
             new CustomEvent('ghostboard:audio_toast', {
@@ -747,6 +897,14 @@ export class TabAudioCapture {
       }
       this.stream = newDisplayStream;
 
+      // Disconnect candidate mic from interviewer branch if it had been bridged while tab lacked audio
+      if (this.micConnectedToInterviewer && this.micSourceNode && this.interviewerGainNode) {
+        try {
+          this.micSourceNode.disconnect(this.interviewerGainNode);
+        } catch {}
+        this.micConnectedToInterviewer = false;
+      }
+
       if (this.tabSourceNode) {
         try { this.tabSourceNode.disconnect(); } catch {}
       }
@@ -757,6 +915,12 @@ export class TabAudioCapture {
       }
       if (this.masterMixNode) {
         this.tabSourceNode.connect(this.masterMixNode);
+      }
+
+      if (newDisplayStream.getVideoTracks()[0]) {
+        newDisplayStream.getVideoTracks()[0].onended = () => {
+          this.stopCapture();
+        };
       }
 
       if (typeof window !== 'undefined') {
@@ -783,30 +947,60 @@ export class TabAudioCapture {
 
   private async startCandidateSpeechRecognition(options?: TabCaptureOptions) {
     if (typeof window === 'undefined' || this.candidateDeepgramClient || this.candidateSpeechRecognition) return;
+    const myEpoch = this.captureEpoch;
 
     // 1. Primary: Dedicated Deepgram Nova-3 WebSocket for Candidate mic (works 100% reliably on Linux)
     const hasKey = Boolean(options?.getDeepgramApiKey || options?.deepgramApiKey);
     if (hasKey && this.audioContext && this.candidateGainNode) {
       try {
         console.log('[TabAudioCapture] Launching dedicated Deepgram Live client for Candidate microphone...');
-        this.candidateDeepgramClient = new DeepgramLiveClient();
+        const candClient = new DeepgramLiveClient();
+        this.candidateDeepgramClient = candClient;
         const getApiKeyProvider = options?.getDeepgramApiKey || (async () => options?.deepgramApiKey || '');
-        await this.candidateDeepgramClient.startWithNode(this.audioContext, this.candidateGainNode, {
+        await candClient.startWithNode(this.audioContext, this.candidateGainNode, {
           getApiKey: getApiKeyProvider,
           language: options?.speechLanguage || 'uk',
           customStackOrCv: options?.customStackOrCv,
           onTranscript: (res: DeepgramTranscriptResult) => {
             options?.onLiveTranscript?.(res.text, res.isFinal, res.speechFinal, 'candidate');
           },
+          onStateChange: (state) => {
+            if (this.captureEpoch !== myEpoch || !this.isCapturing) return;
+            if (state === 'connected' && this.candidateSpeechRecognition) {
+              const rec = this.candidateSpeechRecognition;
+              this.candidateSpeechRecognition = null;
+              try {
+                rec.onend = null;
+                rec.stop();
+              } catch {}
+            } else if (state === 'disconnected' && this.isCapturing) {
+              if (this.candidateDeepgramClient === candClient) {
+                this.candidateDeepgramClient = null;
+              }
+              try { candClient.stop(); } catch {}
+              this.startCandidateWebSpeechFallback(options);
+            }
+          },
           onError: (err) => {
-            console.warn('[TabAudioCapture] Candidate Deepgram client warning, falling back to Web Speech:', err);
-            this.startCandidateWebSpeechFallback(options);
+            console.warn('[TabAudioCapture] Candidate Deepgram client warning:', err);
           },
         });
+        if (this.captureEpoch !== myEpoch) {
+          candClient.stop();
+          if (this.candidateDeepgramClient === candClient) {
+            this.candidateDeepgramClient = null;
+          }
+        }
         return;
       } catch (err) {
         console.warn('[TabAudioCapture] Candidate Deepgram client start error:', err);
+        if (this.candidateDeepgramClient) {
+          try { this.candidateDeepgramClient.stop(); } catch {}
+          this.candidateDeepgramClient = null;
+        }
+        if (this.captureEpoch !== myEpoch || !this.isCapturing) return;
         this.startCandidateWebSpeechFallback(options);
+        return;
       }
     }
 
@@ -815,7 +1009,7 @@ export class TabAudioCapture {
   }
 
   private startCandidateWebSpeechFallback(options?: TabCaptureOptions) {
-    if (typeof window === 'undefined' || this.candidateSpeechRecognition) return;
+    if (typeof window === 'undefined' || this.candidateSpeechRecognition || !this.isCapturing) return;
     const SpeechRec = (window as unknown as { SpeechRecognition?: new () => SpeechRecognitionLike; webkitSpeechRecognition?: new () => SpeechRecognitionLike }).SpeechRecognition ||
       (window as unknown as { webkitSpeechRecognition?: new () => SpeechRecognitionLike }).webkitSpeechRecognition;
     if (!SpeechRec) return;
@@ -841,6 +1035,7 @@ export class TabAudioCapture {
       recognition.lang = langMap[options?.speechLanguage || 'uk'] || 'uk-UA';
 
       recognition.onresult = (event: SpeechRecognitionEventLike) => {
+        if (!this.isCapturing) return;
         let interim = '';
         let finalStr = '';
         for (let i = event.resultIndex; i < event.results.length; i++) {
@@ -864,7 +1059,7 @@ export class TabAudioCapture {
       };
 
       recognition.onend = () => {
-        if (this.isCapturing && this.candidateSpeechRecognition) {
+        if (this.isCapturing && this.candidateSpeechRecognition === recognition) {
           try {
             recognition.start();
           } catch {}

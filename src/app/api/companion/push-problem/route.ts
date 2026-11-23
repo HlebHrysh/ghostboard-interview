@@ -3,22 +3,17 @@ import { syncStore, SyncQAItem } from '@/lib/interviewSyncStore';
 import { generateFastTextWithGemini } from '@/lib/geminiApi';
 import { parseStructuredGhostboardOutput } from '@/lib/aiPromptCore';
 import { getSessionUser } from '@/lib/serverDb';
+import { checkRateLimit, checkKeyRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
 import { logger } from '@/lib/logger';
 
 const log = logger.child({ component: 'push-problem' });
 
 export const dynamic = 'force-dynamic';
 
-const corsHeaders = {
-  'Access-Control-Allow-Origin': '*',
-  'Access-Control-Allow-Methods': 'POST, OPTIONS',
-  'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ghostboard-client',
-};
-
-export async function OPTIONS() {
+export async function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {
     status: 204,
-    headers: corsHeaders,
+    headers: getSafeCorsHeaders(req, 'POST, OPTIONS'),
   });
 }
 
@@ -29,39 +24,70 @@ function extractCodeSnippet(text: string): string {
 }
 
 export async function POST(req: NextRequest) {
+  const corsHeaders = getSafeCorsHeaders(req, 'POST, OPTIONS');
   try {
-    const body = await req.json().catch(() => ({}));
-    const {
-      title = 'Coding Challenge',
-      description = '',
-      language = 'TypeScript',
-      starterCode = '',
-      url = '',
-      userId: explicitUserId,
-      outputLanguage = 'en',
-    } = body;
+    if (!validateOrigin(req)) {
+      return NextResponse.json(
+        { ok: false, error: 'Forbidden origin' },
+        { status: 403, headers: corsHeaders }
+      );
+    }
 
-    if (!title && !description) {
+    const ipRate = await checkRateLimit(req, 15, 60000, 'companion_push_problem_ip');
+    if (!ipRate.allowed) {
+      return NextResponse.json(
+        { ok: false, error: 'Rate limit exceeded' },
+        { status: 429, headers: { ...corsHeaders, 'Retry-After': String(ipRate.retryAfterSec) } }
+      );
+    }
+
+    const token =
+      req.cookies.get('ghostboard_session')?.value ||
+      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+    const user = token ? await getSessionUser(token) : null;
+    if (!user) {
+      return NextResponse.json(
+        { ok: false, error: 'Authentication required' },
+        { status: 401, headers: corsHeaders }
+      );
+    }
+    if (user.isBanned) {
+      return NextResponse.json(
+        { ok: false, error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403, headers: corsHeaders }
+      );
+    }
+
+    const userRate = await checkKeyRateLimit(user.id, 15, 60000, 'companion_push_problem_user');
+    if (!userRate.allowed) {
+      return NextResponse.json(
+        { ok: false, error: 'Rate limit exceeded' },
+        { status: 429, headers: { ...corsHeaders, 'Retry-After': String(userRate.retryAfterSec) } }
+      );
+    }
+
+    const body = await req.json().catch(() => ({}));
+    const rawTitle = body?.title === undefined ? 'Coding Challenge' : String(body.title ?? '');
+    const rawDescription = typeof body?.description === 'string' ? body.description : '';
+    if (!rawTitle.trim() && !rawDescription.trim()) {
       return NextResponse.json(
         { ok: false, error: 'Problem title or description is required' },
         { status: 400, headers: corsHeaders }
       );
     }
 
-    // Resolve user context
-    let targetUserId = explicitUserId;
-    if (!targetUserId) {
-      const token =
-        req.cookies.get('ghostboard_session')?.value ||
-        req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-      if (token) {
-        try {
-          const user = await getSessionUser(token);
-          if (user?.id) targetUserId = user.id;
-        } catch {}
-      }
-    }
-    targetUserId = targetUserId || 'default';
+    const title = (rawTitle.trim() || 'Coding Challenge').slice(0, 300);
+    const description = rawDescription.slice(0, 8000);
+    const language =
+      typeof body?.language === 'string' && body.language.trim()
+        ? body.language.trim().slice(0, 40)
+        : 'TypeScript';
+    const starterCode =
+      typeof body?.starterCode === 'string' ? body.starterCode.slice(0, 8000) : '';
+    const url = typeof body?.url === 'string' ? body.url.slice(0, 500) : '';
+    const outputLanguage = body?.outputLanguage === 'uk' ? 'uk' : 'en';
+
+    const targetUserId = user.id;
 
     const prompt = `You are Ghostboard Live-Coding Copilot, an elite FAANG Principal Engineer assisting a candidate in a real-time coding interview.
 Generate an optimal, instant solution and explanation for the following problem.

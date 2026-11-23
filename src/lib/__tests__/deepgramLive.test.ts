@@ -246,4 +246,102 @@ describe('DeepgramLiveClient: Resilient Audio Pipeline & Reconnect Suite', () =>
       client.stop();
     });
   });
+
+  describe('e) Watchdog, Async Teardown & Auth Token Rotation', () => {
+    it('does NOT reconnect during silent PCM frames, but DOES reconnect when active voiced speech receives 0 messages for >15s', async () => {
+      vi.useFakeTimers();
+      try {
+        vi.setSystemTime(new Date('2026-01-01T00:00:00.000Z'));
+        const client = new DeepgramLiveClient();
+        await client.connect({ apiKey: 'valid-token' });
+
+        const socket1 = MockWebSocket.instances[0];
+        socket1.simulateOpen();
+
+        // Send silent PCM (zeros) repeatedly over 18s -> watchdog must NOT reconnect
+        const silentPcm = new Int16Array(2048).buffer;
+        for (let sec = 0; sec < 18; sec += 2) {
+          vi.advanceTimersByTime(2000);
+          client.sendAudio(silentPcm);
+        }
+        expect(MockWebSocket.instances).toHaveLength(1);
+
+        // Now send voiced PCM (amplitude > 400) with 0 incoming Deepgram frames
+        const voicedSamples = new Int16Array(2048);
+        voicedSamples.fill(3000);
+        client.sendAudio(voicedSamples.buffer);
+        await vi.advanceTimersByTimeAsync(2000);
+
+        expect(MockWebSocket.instances).toHaveLength(2);
+        client.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it('cancels cleanly when stop() is called while getApiKey() is in-flight and drops late sendAudio()', async () => {
+      let resolveKey!: (val: string) => void;
+      const getApiKey = vi.fn().mockImplementation(
+        () => new Promise<string>((resolve) => { resolveKey = resolve; })
+      );
+
+      const client = new DeepgramLiveClient();
+      const connectPromise = client.connect({ getApiKey });
+
+      // Stop before async key provider resolves
+      client.stop();
+      resolveKey('late-token');
+      await connectPromise;
+
+      expect(MockWebSocket.instances).toHaveLength(0);
+
+      // Stopped client must ignore late sendAudio chunks
+      client.sendAudio(new Uint8Array([1, 2, 3, 4]).buffer);
+      expect(client.getPendingQueueLength()).toBe(0);
+    });
+
+    it('closes CONNECTING socket on stop() without calling zero-arg sourceNode.disconnect() for borrowed nodes', async () => {
+      const client = new DeepgramLiveClient();
+      const mockCtx = createMockAudioContext();
+      const mockNode = createMockSourceNode();
+
+      await client.startWithNode(mockCtx, mockNode, { apiKey: 'valid-token' });
+      const socket = MockWebSocket.instances[0];
+      expect(socket.readyState).toBe(MockWebSocket.CONNECTING);
+
+      client.stop();
+      expect(socket.close).toHaveBeenCalledTimes(1);
+      expect((mockNode.disconnect as ReturnType<typeof vi.fn>)).not.toHaveBeenCalled();
+    });
+
+    it('rotates dynamic token once on 4001 close and stops permanently if rotated token also fails 4001', async () => {
+      vi.useFakeTimers();
+      try {
+        let count = 0;
+        const getApiKey = vi.fn().mockImplementation(async () => `rotated-${++count}`);
+        const onStateChange = vi.fn();
+        const onError = vi.fn();
+
+        const client = new DeepgramLiveClient();
+        await client.connect({ getApiKey, onStateChange, onError });
+
+        // First socket closes with 4001 -> schedules 1 retry
+        MockWebSocket.instances[0].simulateClose(4001, 'Token expired');
+        expect(onStateChange).toHaveBeenCalledWith('reconnecting');
+
+        await vi.advanceTimersByTimeAsync(2000);
+        expect(getApiKey).toHaveBeenCalledTimes(2);
+        expect(MockWebSocket.instances).toHaveLength(2);
+        expect(MockWebSocket.instances[1].protocols).toEqual(['token', 'rotated-2']);
+
+        // Second 4001 stops permanently
+        MockWebSocket.instances[1].simulateClose(4001, 'Still unauthorized');
+        expect(onStateChange).toHaveBeenCalledWith('disconnected');
+        expect(onError).toHaveBeenCalled();
+        client.stop();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+  });
 });

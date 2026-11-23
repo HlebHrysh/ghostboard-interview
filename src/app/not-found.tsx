@@ -3,7 +3,7 @@
 import React, { useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Radio, Terminal, Play } from "lucide-react";
+import { Radio, Terminal, Play, ArrowLeft } from "lucide-react";
 import { SubpageStripesContainer } from "@/components/ui/SubpageStripesContainer";
 import { SpacetimeRift } from "@/components/singularity/SpacetimeRift";
 import { BlackHoleButton } from "@/components/singularity/BlackHoleButton";
@@ -60,11 +60,19 @@ export default function NotFound() {
         </div>
 
         {/* Primary Rescue Action */}
-        <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
+        <div className="pt-4 flex flex-wrap items-center justify-center gap-3">
           <BlackHoleButton href="/interview" size="lg">
             <Play className="w-3.5 h-3.5 fill-current" />
             <span>Телепорт в суфлер [Enter]</span>
           </BlackHoleButton>
+          <button
+            type="button"
+            onClick={() => router.back()}
+            className="btn-resend-glass !py-3 !px-5 text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-zinc-400" />
+            <span>Вернуться назад</span>
+          </button>
           <Link
             href="/settings"
             className="btn-resend-glass !py-3 !px-5 text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-1.5 cursor-pointer"

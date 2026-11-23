@@ -16,7 +16,7 @@ const PHONETIC_RULES: Array<[RegExp, string]> = [
   [/(?<![\p{L}\p{N}])(декоратор[иів]*|декораторы)(?![\p{L}\p{N}])/giu, 'Decorators (functools.wraps)'],
   [/(?<![\p{L}\p{N}])(контекстний[\s-]*менеджер|контекстный[\s-]*менеджер)(?![\p{L}\p{N}])/giu, 'Context Manager (__enter__, __exit__)'],
   [/(?<![\p{L}\p{N}])(метаклас[иів]*|метаклассы)(?![\p{L}\p{N}])/giu, 'Metaclasses (type.__new__)'],
-  [/(?<![\p{L}\p{N}])(тайп[\s-]*хінти|тайп[\s-]*хинты|тайпінг|тайпинг|протокол[иів]*)(?![\p{L}\p{N}])/giu, 'Type Hints (typing, Protocol)'],
+  [/(?<![\p{L}\p{N}])(тайп[\s-]*хінти|тайп[\s-]*хинты|тайпінг|тайпинг|typing[\s.]*protocol)(?![\p{L}\p{N}])/giu, 'Type Hints (typing, Protocol)'],
   [/(?<![\p{L}\p{N}])(датаклас[иів]*|датаклассы|dataclass)(?![\p{L}\p{N}])/giu, 'dataclass'],
   [/(?<![\p{L}\p{N}])(мультипроцесінг|мультипроцессинг)(?![\p{L}\p{N}])/giu, 'Multiprocessing (ProcessPoolExecutor)'],
   [/(?<![\p{L}\p{N}])(тредінг|трединг|многопоточность|багатопотоковість)(?![\p{L}\p{N}])/giu, 'Threading (ThreadPoolExecutor)'],
@@ -32,7 +32,7 @@ const PHONETIC_RULES: Array<[RegExp, string]> = [
   [/(?<![\p{L}\p{N}])(асінк[\s-]*авейт|асинк[\s-]*авейт|(?:асін[кц]|асин[кц])[а-яіїєґ]*)(?![\p{L}\p{N}])/giu, 'Asyncio (async/await)'],
   [/(?<![\p{L}\p{N}])(івент[\s-]*луп|івентлуп|евент[\s-]*луп|эвент[\s-]*луп)(?![\p{L}\p{N}])/giu, 'Event Loop (asyncio)'],
   [/(?<![\p{L}\p{N}])(корутин[иаы]|таск[иаы]|фьючерс[иы]?|future)(?![\p{L}\p{N}])/giu, 'Coroutine / Task / Future'],
-  [/(?<![\p{L}\p{N}])(семафор[иы]?|мютекс[иы]?|лок[иы]?|lock)(?![\p{L}\p{N}])/giu, 'asyncio.Semaphore / Lock'],
+  [/(?<![\p{L}\p{N}])(семафор[иы]?|мютекс[иы]?|asyncio\.lock|asyncio\.semaphore|асінк[\s-]*лок|асинк[\s-]*лок)(?![\p{L}\p{N}])/giu, 'asyncio.Semaphore / Lock'],
 
   // ── Web Frameworks & API (DRF BEFORE Django) ────────────────────────
   [/(?<![\p{L}\p{N}])(д[\s.]*р[\s.]*ф|дрф|джанго[\s-]*рест[а-яіїєґ]*|джанґо[\s-]*рест[а-яіїєґ]*)(?![\p{L}\p{N}])/giu, 'DRF (Django REST Framework)'],
@@ -52,7 +52,7 @@ const PHONETIC_RULES: Array<[RegExp, string]> = [
   [/(?<![\p{L}\p{N}])(склалхімі[яї]|склалхимия|алхімія|алхимия|ескуель[\s-]*алхімія)(?![\p{L}\p{N}])/giu, 'SQLAlchemy 2.0'],
   [/(?<![\p{L}\p{N}])(но[\s-]*ес[\s-]*ку[\s-]*ель|ноу[\s-]*ес[\s-]*ку[\s-]*ель|ноу[\s-]*сиквел|но[\s-]*сиквел|ноускл|носкл|nosql)(?![\p{L}\p{N}])/giu, 'NoSQL'],
   [/(?<![\p{L}\p{N}])(ес[\s-]*ку[\s-]*ель|эс[\s-]*кью[\s-]*эль|сіквел|сиквел|скуэль|ескуель|sq[\s-]*l)(?![\p{L}\p{N}])/giu, 'SQL'],
-  [/(?<![\p{L}\p{N}])(postgres(?:ql)?|постгрес(?:кюель)?|посгрес|постгріс|постгрі|постгре)[а-яіїєґa-z]*(?![\p{L}\p{N}])/giu, 'PostgreSQL'],
+  [/(?<![\p{L}\p{N}])(postgres(?:ql)?|постгрес[\s-]*(?:кюель|кюэль|скл|sql)|постгрес(?:кюель)?|постгресс|посгрес|постгріс|постгрі|постгре)[а-яіїєґa-z]*(?![\p{L}\p{N}])/giu, 'PostgreSQL'],
   [/(?<![\p{L}\p{N}])(мвцц|м[\s.]*в[\s.]*ц[\s.]*ц|mvcc)(?![\p{L}\p{N}])/giu, 'MVCC (Multi-Version Concurrency Control)'],
   [/(?<![\p{L}\p{N}])(алембік[а-яіїєґ]*|алембик[а-яіїєґ]*|міграці[а-яіїєґ]*|миграци[а-яіїєґ]*)(?![\p{L}\p{N}])/giu, 'Alembic (Migrations)'],
   [/(?<![\p{L}\p{N}])(б[\s-]*трі|бі[\s-]*трі|б[\s-]*дерево|б[\s-]*три|би[\s-]*три)(?![\p{L}\p{N}])/giu, 'B-Tree Index'],
@@ -112,8 +112,8 @@ const PHONETIC_RULES: Array<[RegExp, string]> = [
   // ── DevOps, Linux & Deploy (Multi-stage BEFORE Docker, Inflections on Docker/Terraform/Helm) ──
   [/(?<![\p{L}\p{N}])(мультистейдж[\s-]*білд|multi[\s-]*stage)(?![\p{L}\p{N}])/giu, 'Multi-stage Docker Build'],
   [/(?<![\p{L}\p{N}])(докер[\s-]*компоуз[а-яіїєґ]*|докер[\s-]*композ[а-яіїєґ]*|докер[а-яіїєґ]*)(?![\p{L}\p{N}])/giu, 'Docker & Docker Compose'],
-  [/(?<![\p{L}\p{N}])(кубернетіс[а-яіїєґ]*|кубернетес[а-яіїєґ]*|кубер[а-яіїєґ]*|k8s)(?![\p{L}\p{N}])/giu, 'Kubernetes (k8s)'],
-  [/(?<![\p{L}\p{N}])(енджінікс[а-яіїєґ]*|енджінкс[а-яіїєґ]*|нжінкс[а-яіїєґ]*|энджинкс[а-яіїєґ]*|нгинкс[а-яіїєґ]*|nginx)(?![\p{L}\p{N}])/giu, 'Nginx (Reverse Proxy)'],
+  [/(?<![\p{L}\p{N}])(kubernetes|кубернетіс[а-яіїєґ]*|кубернетис[а-яіїєґ]*|кубернетес[а-яіїєґ]*|кубернейт[іи]с[а-яіїєґ]*|кубер[а-яіїєґ]*|k8s|к8с)(?![\p{L}\p{N}])/giu, 'Kubernetes (k8s)'],
+  [/(?<![\p{L}\p{N}])(енджінікс[а-яіїєґ]*|енджінкс[а-яіїєґ]*|енжинікс[а-яіїєґ]*|енжинкс[а-яіїєґ]*|нжінкс[а-яіїєґ]*|нджинкс[а-яіїєґ]*|нжинкс[а-яіїєґ]*|инжинкс[а-яіїєґ]*|энджинкс[а-яіїєґ]*|энджиникс[а-яіїєґ]*|энжиникс[а-яіїєґ]*|энжинкс[а-яіїєґ]*|нгинкс[а-яіїєґ]*|nginx)(?![\p{L}\p{N}])/giu, 'Nginx (Reverse Proxy)'],
   [/(?<![\p{L}\p{N}])(сіай[\s/]*сіді|сиай[\s/]*сиди|генерація[\s-]*екшенів)(?![\p{L}\p{N}])/giu, 'CI/CD (GitHub Actions)'],
   [/(?<![\p{L}\p{N}])(терраформ[а-яіїєґ]*|тераформ[а-яіїєґ]*|terraform)(?![\p{L}\p{N}])/giu, 'Terraform'],
   [/(?<![\p{L}\p{N}])(хельм[а-яіїєґ]*|хелм[а-яіїєґ]*|helm)(?![\p{L}\p{N}])/giu, 'Helm'],
@@ -122,8 +122,8 @@ const PHONETIC_RULES: Array<[RegExp, string]> = [
 
   // ── Frontend & Fullstack (React, Vue, Angular, TS) ───────────────────
   [/(?<![\p{L}\p{N}])(реакт|ріект|react)(?![\p{L}\p{N}])/giu, 'React'],
-  [/(?<![\p{L}\p{N}])(некст[\s-]*джіес|некст|next[\s-]*js)(?![\p{L}\p{N}])/giu, 'Next.js'],
-  [/(?<![\p{L}\p{N}])(вʼю[\s-]*джіес|вью[\s-]*джес|вью|vue[\s-]*js)(?![\p{L}\p{N}])/giu, 'Vue.js'],
+  [/(?<![\p{L}\p{N}])(next[\s.\-]*js|некст[\s.\-]*(?:джіес|джиэс|джес|джс|жс|js)|некстом|некст[іеау]|некст)(?![\p{L}\p{N}])/giu, 'Next.js'],
+  [/(?<![\p{L}\p{N}])(vue[\s.\-]*js|вʼю[\s.\-]*(?:джіес|джиэс|джес|джс|жс|js)|вью[\s.\-]*(?:джіес|джиэс|джес|джс|жс|js)|вʼю|вью)(?![\p{L}\p{N}])/giu, 'Vue.js'],
   [/(?<![\p{L}\p{N}])(ангуляр|енгулар|angular)(?![\p{L}\p{N}])/giu, 'Angular'],
   [/(?<![\p{L}\p{N}])(тайпскрипт|тайпскріпт|typescript)(?![\p{L}\p{N}])/giu, 'TypeScript'],
   [/(?<![\p{L}\p{N}])(віртуал[\s-]*дом|виртуальный[\s-]*дом|virtual[\s-]*dom)(?![\p{L}\p{N}])/giu, 'Virtual DOM'],
@@ -134,8 +134,8 @@ const PHONETIC_RULES: Array<[RegExp, string]> = [
   [/(?<![\p{L}\p{N}])(тейлвінд|тейлвинд|tailwind)(?![\p{L}\p{N}])/giu, 'Tailwind CSS'],
 
   // ── Node.js, Java, Go & .NET ─────────────────────────────────────────
-  [/(?<![\p{L}\p{N}])(нод[\s-]*джіес|нода|node[\s-]*js)(?![\p{L}\p{N}])/giu, 'Node.js'],
-  [/(?<![\p{L}\p{N}])(нест[\s-]*джіес|нест|nest[\s-]*js)(?![\p{L}\p{N}])/giu, 'NestJS'],
+  [/(?<![\p{L}\p{N}])(node[\s.\-]*js|нод[\s.\-]*(?:джіес|джиэс|джес|джс|жс|js)|нодою|нодой|нод[аеіу])(?![\p{L}\p{N}])/giu, 'Node.js'],
+  [/(?<![\p{L}\p{N}])(nest[\s.\-]*js|нест[\s.\-]*(?:джіес|джиэс|джес|джс|жс|js)|нестом|нест[іеау]|нест)(?![\p{L}\p{N}])/giu, 'NestJS'],
   [/(?<![\p{L}\p{N}])(прізма|призма|prisma)(?![\p{L}\p{N}])/giu, 'Prisma ORM'],
   [/(?<![\p{L}\p{N}])(спрінг[\s-]*бут|спринг[\s-]*бут|spring[\s-]*boot)(?![\p{L}\p{N}])/giu, 'Spring Boot'],
   [/(?<![\p{L}\p{N}])(хайбернейт|хибернейт|hibernate)(?![\p{L}\p{N}])/giu, 'Hibernate / JPA'],
@@ -233,7 +233,7 @@ export function hasTechnicalKeyword(text: string): boolean {
   if (!text) return false;
   const lower = text.toLowerCase();
   const keywords = [
-    'sql', 'nosql', 'postgres', 'баз дан', 'баз данных', 'бази даних', 'базах даних',
+    'sql', 'nosql', 'postgres', 'постгрес', 'постгрі', 'mysql', 'mongodb', 'монго', 'баз дан', 'баз данных', 'бази даних', 'базах даних',
     'таблиц', 'колекці', 'коллекци', 'документ', 'індекс', 'индекс', 'b-tree', 'gin', 'gist',
     'транзакц', 'acid', 'ізоляці', 'изоляци', 'deadlock', 'дедлок', 'join', 'джоин', 'джойн',
     'alembic', 'алембік', 'алембик', 'міграц', 'миграц', 'orm', 'sqlalchemy', 'алхімі', 'алхими',
@@ -244,11 +244,12 @@ export function hasTechnicalKeyword(text: string): boolean {
     'yield', 'генератор', 'ітератор', 'итератор', 'декоратор', 'context manager', 'контекстний',
     'celery', 'селері', 'селери', 'redis', 'редіс', 'редис', 'rabbitmq', 'раббіт', 'ребіт', 'kafka', 'кафка', 'кафц',
     'брокер', 'черг', 'очеред', 'кеш', 'cache', 'rate limit', 'рейт ліміт', 'mvcc', 'мвцц', 'lru', 'лру', 'ordereddict', 'ордерд дікт',
-    'docker', 'докер', 'compose', 'компоуз', 'kubernetes', 'кубер', 'k8s', 'nginx', 'енджінікс',
-    'terraform', 'терраформ', 'тераформ', 'helm', 'хельм',
-    'react', 'реакт', 'next', 'некст', 'vue', 'angular', 'ангуляр', 'typescript', 'тайпскрипт',
+    'docker', 'докер', 'compose', 'компоуз', 'kubernetes', 'кубер', 'кубернетіс', 'кубернетис', 'k8s',
+    'nginx', 'енджінікс', 'енджінкс', 'енжинікс', 'енжинкс', 'нжінкс', 'нжинкс', 'нгинкс', 'энджинкс', 'энджиникс', 'энжиникс', 'энжинкс',
+    'terraform', 'терраформ', 'тераформ', 'helm', 'хельм', 'aws', 'gcp', 'azure', 'linux', 'лінукс', 'ci/cd',
+    'react', 'реакт', 'next', 'next.js', 'nextjs', 'некст', 'vue', 'angular', 'ангуляр', 'typescript', 'тайпскрипт',
     'hook', 'хук', 'useeffect', 'usestate', 'virtual dom', 'redux', 'редакс', 'zustand', 'tailwind',
-    'node', 'нода', 'nestjs', 'нест', 'prisma', 'прізма',
+    'node', 'node.js', 'nodejs', 'нода', 'nestjs', 'нест', 'prisma', 'прізма',
     'spring', 'спрінг', 'hibernate', 'хайбернейт', 'jvm', 'джівіем',
     'golang', 'горутин', 'goroutine', 'channels',
     'dotnet', 'дотнет', 'c#', 'сі-шарп', 'linq', 'лінк',
@@ -257,6 +258,8 @@ export function hasTechnicalKeyword(text: string): boolean {
     'spark', 'спарк', 'airflow', 'ерфлоу', 'pytorch', 'пайторч', 'tensorflow', 'rag', 'langchain',
     'owasp', 'овасп', 'appsec',
     'rest', 'graphql', 'grpc', 'websocket', 'вебсокет', 'jwt', 'oauth', 'cors', 'csrf',
+    'tcp', 'udp', 'http', 'dns', 'tls', 'sharding', 'шардінг', 'шардинг', 'replication', 'реплікац', 'репликац',
+    'microservice', 'мікросервіс', 'микросервис',
     'cap', 'теорема кап', 'cap theorem', 'теорема', 'теореми', 'consistency', 'консистентн', 'availability',
     'solid', 'солід', 'солид', 'структур', 'structure'
   ];

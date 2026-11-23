@@ -1,13 +1,21 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserBySessionToken } from '@/lib/serverDb';
 import { registerOrUpdateDesktopNode } from '@/lib/desktopFleetStore';
-import { getClientIp } from '@/lib/rateLimit';
+import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
 import { syncStore } from '@/lib/interviewSyncStore';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
   try {
+    const rateLimit = await checkRateLimit(req, 60, 60000, 'desktop_heartbeat');
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Rate limit exceeded' },
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const {
       nodeId,
@@ -21,9 +29,22 @@ export async function POST(req: NextRequest) {
       audioLatencyMs = 25,
     } = body;
 
+    const resolvedToken =
+      (typeof token === 'string' && token) ||
+      req.cookies.get('ghostboard_session')?.value ||
+      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ||
+      '';
+
     let user = null;
-    if (token && typeof token === 'string') {
-      user = await getUserBySessionToken(token);
+    if (resolvedToken) {
+      user = await getUserBySessionToken(resolvedToken);
+    }
+
+    if (user?.isBanned) {
+      return NextResponse.json(
+        { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403 }
+      );
     }
 
     if (process.env.NODE_ENV === 'production' && !user) {

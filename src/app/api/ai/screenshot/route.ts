@@ -3,6 +3,7 @@ import { callGeminiWithFallback, FLASH_MODELS, getCleanGeminiKey } from '@/lib/g
 import { syncStore } from '@/lib/interviewSyncStore';
 import { validateOrigin, checkRateLimit } from '@/lib/rateLimit';
 import { getSessionUser } from '@/lib/serverDb';
+import { resolveEffectivePlan } from '@/lib/devGuard';
 
 // User-partitioned cache for latest screenshot analysis (strictly isolated per user)
 interface CachedScreenshot {
@@ -13,6 +14,14 @@ const userScreenshotCache = new Map<string, CachedScreenshot>();
 const MAX_CACHED_USERS = 500;
 
 export async function GET(req: NextRequest) {
+  const rateLimit = await checkRateLimit(req, 60, 60000, 'screenshot_poll');
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Rate limit exceeded' },
+      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+    );
+  }
+
   // Auth guard: only authenticated sessions can poll screenshot cache
   const token =
     req.cookies.get('ghostboard_session')?.value ||
@@ -26,8 +35,12 @@ export async function GET(req: NextRequest) {
   if (!user) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
+  if (user.isBanned) {
+    return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+  }
 
-  const isProGet = user.plan === 'pro' || user.plan === 'lifetime' || user.plan === 'emergency';
+  const effectivePlanGet = resolveEffectivePlan(user);
+  const isProGet = effectivePlanGet === 'pro' || effectivePlanGet === 'lifetime' || effectivePlanGet === 'emergency';
   if (!isProGet) {
     return NextResponse.json({ error: 'Pro subscription required for OCR sync', code: 'TIER_REQUIRED' }, { status: 403 });
   }
@@ -65,14 +78,18 @@ export async function POST(req: NextRequest) {
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized: Invalid session.' }, { status: 401 });
     }
+    if (user.isBanned) {
+      return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+    }
 
-    const isPro = user.plan === 'pro' || user.plan === 'lifetime' || user.plan === 'emergency';
+    const effectivePlan = resolveEffectivePlan(user);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
     if (!isPro) {
       return NextResponse.json(
         {
           error: 'Функція аналізу скріншотів (OCR) доступна лише у Pro та Lifetime планах. Оновіть ваш план для доступу.',
           code: 'TIER_REQUIRED',
-          plan: user.plan,
+          plan: effectivePlan,
         },
         { status: 403 }
       );
@@ -111,9 +128,14 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    // Strip data URL prefix if present
+    // Strip data URL prefix if present & validate MIME type
+    const ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+    const rawCleanMime = (typeof mimeType === 'string' ? mimeType : 'image/png').split(';')[0].trim().toLowerCase();
+    const cleanMime = rawCleanMime === 'image/jpg' ? 'image/jpeg' : rawCleanMime;
+    if (!ALLOWED_MIMES.has(cleanMime)) {
+      return NextResponse.json({ error: 'Unsupported image MIME type' }, { status: 400 });
+    }
     const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '').trim();
-    const cleanMime = (mimeType || 'image/png').split(';')[0].trim();
 
     const effectiveLang = outputLanguage || locale || 'uk';
     

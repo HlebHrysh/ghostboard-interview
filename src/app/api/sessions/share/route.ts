@@ -1,20 +1,40 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma, getSessionUser } from '@/lib/serverDb';
+import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { failDbInProduction } from '@/lib/envGuard';
 import crypto from 'crypto';
 
 export async function POST(req: NextRequest) {
   try {
-    const token = req.cookies.get("ghostboard_session")?.value;
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+    }
+
+    const rateLimit = await checkRateLimit(req, 15, 60000, 'session_share');
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Rate limit exceeded' },
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+      );
+    }
+
+    const token =
+      req.cookies.get('ghostboard_session')?.value ||
+      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     const user = token ? await getSessionUser(token) : null;
-    
+
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    if (user.isBanned) {
+      return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+    }
 
-    const { historyId } = await req.json();
+    const body = await req.json().catch(() => ({}));
+    const historyId = typeof body?.historyId === 'string' ? body.historyId.trim() : '';
 
-    if (!historyId) {
-      return NextResponse.json({ error: 'History ID is required' }, { status: 400 });
+    if (!historyId || historyId.length > 128) {
+      return NextResponse.json({ error: 'Valid history ID is required' }, { status: 400 });
     }
 
     if (process.env.DATABASE_URL) {
@@ -46,6 +66,7 @@ export async function POST(req: NextRequest) {
 
         return NextResponse.json({ slug: newSlug });
       } catch (dbErr) {
+        failDbInProduction(dbErr);
         console.warn('Prisma error in share route, generating fallback slug:', dbErr);
       }
     }
@@ -64,7 +85,7 @@ export async function POST(req: NextRequest) {
     }
 
     const fallbackSlug = crypto.randomBytes(8).toString('hex');
-    await makeSessionPublic(historyId, fallbackSlug);
+    await makeSessionPublic(historyId, fallbackSlug, user.id);
     return NextResponse.json({ slug: fallbackSlug });
 
   } catch (error) {

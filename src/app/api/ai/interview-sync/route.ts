@@ -1,23 +1,30 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { syncStore } from '@/lib/interviewSyncStore';
 import { getSessionUser } from '@/lib/serverDb';
-import { checkRateLimit } from '@/lib/rateLimit';
+import { checkRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
 import { logger } from '@/lib/logger';
 
 const log = logger.child({ component: 'interview-sync' });
 
-export async function OPTIONS() {
+export async function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {
     status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ghostboard-client',
-    },
+    headers: getSafeCorsHeaders(req, 'GET, POST, OPTIONS'),
   });
 }
 
 export async function GET(req: NextRequest) {
+  const isDev = process.env.NODE_ENV !== 'production';
+  if (!isDev) {
+    const rateLimit = await checkRateLimit(req, 240, 60000, 'interview_sync_get');
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: 'Rate limit exceeded' },
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+      );
+    }
+  }
+
   const { searchParams } = new URL(req.url);
   const token =
     searchParams.get('token') ||
@@ -28,6 +35,9 @@ export async function GET(req: NextRequest) {
   if (token) {
     const user = await getSessionUser(token);
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (user.isBanned) {
+      return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+    }
     userId = user.id;
   } else {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
@@ -60,11 +70,25 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+    }
+
     const body = await req.json().catch(() => ({}));
+    const isDev = process.env.NODE_ENV !== 'production';
 
     // 1. ULTRA-FAST FAST-PATH FOR 'LOG' (e.g. Deepgram connection diagnostics):
-    // Never touch database, Redis, or session auth — respond in <1ms!
+    // Never touch database, Redis, or session auth in dev — respond in <1ms!
     if (body.action === 'LOG') {
+      if (!isDev) {
+        const logRate = await checkRateLimit(req, 120, 60000, 'interview_sync_log');
+        if (!logRate.allowed) {
+          return NextResponse.json(
+            { error: 'Rate limit exceeded' },
+            { status: 429, headers: { 'Retry-After': String(logRate.retryAfterSec) } }
+          );
+        }
+      }
       return NextResponse.json({ ok: true, success: true });
     }
 
@@ -74,12 +98,13 @@ export async function POST(req: NextRequest) {
       req.cookies.get('ghostboard_session')?.value ||
       req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
 
-    const isDev = process.env.NODE_ENV !== 'production';
-
     let userId: string = 'default';
     if (token) {
       const user = await getSessionUser(token);
       if (user) {
+        if (user.isBanned) {
+          return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+        }
         userId = user.id;
       } else if (!isDev) {
         return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });

@@ -76,10 +76,20 @@ export async function GET(
 ): Promise<NextResponse> {
   const { target, arch, version: clientVersion } = await context.params;
 
+  const validSlugRegex = /^[a-zA-Z0-9_-]{1,32}$/;
+  if (!validSlugRegex.test(target) || !validSlugRegex.test(arch)) {
+    return NextResponse.json({ error: 'Invalid target or architecture parameter' }, { status: 400 });
+  }
+
   const latestVersion = process.env.DESKTOP_LATEST_VERSION;
 
   // If no release version is configured on the server, or client is already up-to-date
   if (!latestVersion || !isNewerVersion(clientVersion, latestVersion)) {
+    return new NextResponse(null, { status: 204 });
+  }
+
+  const configuredSignature = process.env.DESKTOP_RELEASE_SIGNATURE?.trim();
+  if (!configuredSignature && process.env.NODE_ENV === 'production') {
     return new NextResponse(null, { status: 204 });
   }
 
@@ -98,7 +108,7 @@ export async function GET(
   const pubDate = process.env.DESKTOP_RELEASE_PUB_DATE || '2026-10-25T00:00:00Z';
 
   const signature =
-    process.env.DESKTOP_RELEASE_SIGNATURE ||
+    configuredSignature ||
     'dW50cnVzdGVkIGNvbW1lbnQ6IHNpZ25hdHVyZSBmcm9tIHRhdXJpIHNlY3JldCBrZXkKV1NCa0FRMEQ1RDVCRDFBN0tSV1JCWHVvQjZrS0RHdzVoK09wbnJPMXozdXdDVUJLbXMwY3VrWVh1RE96SlY0a0J6dS93V0tFaQo=';
 
   const payload: UpdateManifestResponse = {

@@ -181,6 +181,8 @@ export interface GeminiCallOptions {
   timeoutMs?: number;
   /** Disable thinking budget to ensure sub-250ms TTFT (default: true for flash models) */
   zeroThinkingBudget?: boolean;
+  /** Optional external abort signal for fast request cancellation */
+  signal?: AbortSignal;
 }
 
 export function getFastStreamingGenerationConfig(
@@ -216,6 +218,13 @@ export interface GeminiCallResult {
 export const GEMINI_OVERALL_DEADLINE_MS = 8000;
 
 export async function callGeminiWithFallback(options: GeminiCallOptions): Promise<GeminiCallResult> {
+  if (options.signal?.aborted) {
+    return {
+      ok: false,
+      error: 'Request aborted',
+    };
+  }
+
   const apiKey = (options.apiKey || '').trim() || getCleanGeminiKey();
   if (!apiKey) {
     return {
@@ -244,6 +253,11 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
   const deadline = Date.now() + GEMINI_OVERALL_DEADLINE_MS;
 
   for (const model of modelsToTry) {
+    if (options.signal?.aborted) {
+      lastError = 'Request aborted';
+      break;
+    }
+
     const now = Date.now();
     if (now >= deadline) {
       log.warn('Overall Gemini fallback deadline (8000ms) reached');
@@ -259,9 +273,11 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
     const timeoutMs = Math.min(baseTimeout, remainingTime);
     if (remainingTime < 50) break;
 
-    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent?key=${apiKey}`;
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`;
     const controller = new AbortController();
     const timeoutId = setTimeout(() => controller.abort(), timeoutMs);
+    const onExternalAbort = () => controller.abort();
+    options.signal?.addEventListener('abort', onExternalAbort, { once: true });
 
     try {
       const genConfig: Record<string, unknown> = {
@@ -270,12 +286,9 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
         ...(options.generationConfig || {}),
       };
 
-      if (
-        options.zeroThinkingBudget !== false &&
-        !genConfig.thinkingConfig &&
-        !modelsRejectingThinking.has(model) &&
-        !model.includes('flash-lite')
-      ) {
+      if (modelsRejectingThinking.has(model) || model.includes('flash-lite')) {
+        delete genConfig.thinkingConfig;
+      } else if (options.zeroThinkingBudget !== false && !genConfig.thinkingConfig) {
         genConfig.thinkingConfig = { thinkingBudget: 0 };
       }
 
@@ -284,7 +297,10 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
 
       let res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'x-goog-api-key': apiKey,
+        },
         body: JSON.stringify({
           contents: contentsPayload,
           generationConfig: genConfig,
@@ -303,7 +319,10 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
           delete genConfig.thinkingConfig;
           res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'x-goog-api-key': apiKey,
+            },
             body: JSON.stringify({
               contents: contentsPayload,
               generationConfig: genConfig,
@@ -375,6 +394,12 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
       const errMsg = `${res.statusText} ${errBody}`;
       lastError = errMsg;
 
+      // Hard auth failures: fail fast without retrying remaining models
+      if (res.status === 401 || res.status === 403) {
+        isDenied = true;
+        break;
+      }
+
       // Check if API key is invalid
       if (res.status === 400 && (errMsg.includes('API_KEY_INVALID') || errMsg.includes('API key not valid'))) {
         isInvalidKey = true;
@@ -399,42 +424,61 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
         break;
       }
 
-      // Check if rate limited / quota exhausted on THIS specific model (429): trip circuit breaker & try next model
+      // Check if rate limited / quota exhausted on THIS specific model (429): trip 8s circuit breaker & try next model
       if (
         res.status === 429 ||
         errMsg.includes('Quota exceeded') ||
         errMsg.includes('RESOURCE_EXHAUSTED') ||
         errMsg.includes('free_tier_requests, limit: 0')
       ) {
-        log.warn(`Model ${model} quota/rate limit reached (429). Tripping circuit breaker for 60s. Trying fallback model...`, {
+        log.warn(`Model ${model} quota/rate limit reached (429). Tripping circuit breaker for ${CIRCUIT_BREAKER_429_503_TTL_MS / 1000}s. Trying fallback model...`, {
           model,
           status: res.status,
         });
-        tripModelCircuitBreaker(model);
+        tripModelCircuitBreaker(model, CIRCUIT_BREAKER_429_503_TTL_MS);
         isQuota = true;
         continue;
       }
 
-      // If model not found, high demand (503) or 404: trip circuit breaker & try next model
+      // If model not found (404): trip 120s circuit breaker & try next model
       if (
         res.status === 404 ||
-        res.status === 503 ||
         errMsg.includes('not found') ||
-        errMsg.includes('no longer available') ||
-        errMsg.includes('high demand')
+        errMsg.includes('no longer available')
       ) {
-        log.warn(`Model ${model} unavailable (status ${res.status}). Tripping circuit breaker for 60s. Trying fallback...`, {
+        log.warn(`Model ${model} not found (status ${res.status}). Tripping circuit breaker for ${CIRCUIT_BREAKER_404_TTL_MS / 1000}s. Trying fallback...`, {
           model,
           status: res.status,
         });
-        tripModelCircuitBreaker(model);
+        tripModelCircuitBreaker(model, CIRCUIT_BREAKER_404_TTL_MS);
+        continue;
+      }
+
+      // If high demand (503) or upstream 5xx: trip 8s circuit breaker & try next model
+      if (
+        res.status === 503 ||
+        res.status >= 500 ||
+        errMsg.includes('high demand')
+      ) {
+        log.warn(`Model ${model} unavailable (status ${res.status}). Tripping circuit breaker for ${CIRCUIT_BREAKER_429_503_TTL_MS / 1000}s. Trying fallback...`, {
+          model,
+          status: res.status,
+        });
+        tripModelCircuitBreaker(model, CIRCUIT_BREAKER_429_503_TTL_MS);
         continue;
       }
     } catch (e: unknown) {
       clearTimeout(timeoutId);
-      tripModelCircuitBreaker(model);
+      if (options.signal?.aborted) {
+        lastError = 'Request aborted';
+        break;
+      }
+      tripModelCircuitBreaker(model, CIRCUIT_BREAKER_429_503_TTL_MS);
       lastError = e instanceof Error ? e.message : 'Network error';
       log.warn(`Model ${model} request error: ${lastError}. Trying fallback...`, { model }, e);
+    } finally {
+      clearTimeout(timeoutId);
+      options.signal?.removeEventListener('abort', onExternalAbort);
     }
   }
 
@@ -486,6 +530,10 @@ export interface HedgedStreamRaceOptions {
 export async function runHedgedStreamRace(
   options: HedgedStreamRaceOptions
 ): Promise<HedgedStreamContender | null> {
+  if (options.signal?.aborted) {
+    return null;
+  }
+
   const startTime = Date.now();
   const apiKey = getCleanGeminiKey();
   const groqKey = getCleanGroqKey();
@@ -498,7 +546,7 @@ export async function runHedgedStreamRace(
   const temperature = options.temperature ?? 0.3;
 
   let winnerDeclared = false;
-  let resolveWinner: (winner: HedgedStreamContender | null) => void;
+  let resolveWinner!: (winner: HedgedStreamContender | null) => void;
   const winnerPromise = new Promise<HedgedStreamContender | null>((resolve) => {
     resolveWinner = resolve;
   });
@@ -506,38 +554,50 @@ export async function runHedgedStreamRace(
   const activeControllers = new Map<string, AbortController>();
   let activeContendersCount = 0;
   let onContenderFinished: (() => void) | null = null;
+  let wakeScheduler: (() => void) | null = null;
+  let geminiAuthDead = false;
+  let raceTimeoutId: ReturnType<typeof setTimeout> | null = null;
 
-  const declareWinner = (contender: HedgedStreamContender): boolean => {
+  const finishRace = (winner: HedgedStreamContender | null): boolean => {
     if (winnerDeclared) return false;
     winnerDeclared = true;
+    if (raceTimeoutId) {
+      clearTimeout(raceTimeoutId);
+      raceTimeoutId = null;
+    }
+    if (options.signal) {
+      options.signal.removeEventListener('abort', onExternalAbort);
+    }
     for (const [id, ctrl] of activeControllers.entries()) {
-      if (id !== contender.model) {
+      if (!winner || id !== winner.model) {
         try {
           ctrl.abort();
         } catch {}
       }
     }
-    recordModelSuccess(contender.model, contender.ttftMs);
-    resolveWinner(contender);
+    wakeScheduler?.();
+    onContenderFinished?.();
+    if (winner) {
+      recordModelSuccess(winner.model, winner.ttftMs);
+    }
+    resolveWinner(winner);
     return true;
   };
 
+  const declareWinner = (contender: HedgedStreamContender): boolean => finishRace(contender);
+
   const checkContendersDone = () => {
-    if (activeContendersCount === 0 && !winnerDeclared) {
+    if (activeContendersCount === 0 || winnerDeclared) {
       onContenderFinished?.();
     }
   };
 
+  const onExternalAbort = () => {
+    finishRace(null);
+  };
+
   if (options.signal) {
-    options.signal.addEventListener('abort', () => {
-      winnerDeclared = true;
-      for (const ctrl of activeControllers.values()) {
-        try {
-          ctrl.abort();
-        } catch {}
-      }
-      resolveWinner(null);
-    });
+    options.signal.addEventListener('abort', onExternalAbort, { once: true });
   }
 
   const startGroqContender = async () => {
@@ -546,6 +606,15 @@ export async function runHedgedStreamRace(
     const ac = new AbortController();
     activeControllers.set(modelName, ac);
     activeContendersCount++;
+    const contenderTimeoutId = setTimeout(() => {
+      if (!winnerDeclared) {
+        try {
+          ac.abort();
+        } catch {}
+      }
+    }, 4000);
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    let won = false;
 
     try {
       const groqMessages: Array<{ role: string; content: string }> = [
@@ -600,7 +669,7 @@ export async function runHedgedStreamRace(
         return;
       }
 
-      const reader = res.body.getReader();
+      reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
 
@@ -622,6 +691,7 @@ export async function runHedgedStreamRace(
             const parsed = JSON.parse(dataStr);
             const deltaText = parsed.choices?.[0]?.delta?.content;
             if (deltaText) {
+              clearTimeout(contenderTimeoutId);
               const ttftMs = Date.now() - startTime;
               const claimed = declareWinner({
                 model: modelName,
@@ -633,10 +703,8 @@ export async function runHedgedStreamRace(
                 type: 'groq',
                 ttftMs,
               });
-              if (!claimed) {
-                try {
-                  reader.cancel();
-                } catch {}
+              if (claimed) {
+                won = true;
               }
               return;
             }
@@ -644,8 +712,14 @@ export async function runHedgedStreamRace(
         }
       }
     } catch {
-      recordModelFailure(modelName);
+      if (!winnerDeclared) {
+        recordModelFailure(modelName);
+      }
     } finally {
+      clearTimeout(contenderTimeoutId);
+      if (reader && !won) {
+        reader.cancel().catch(() => {});
+      }
       activeControllers.delete(modelName);
       activeContendersCount--;
       checkContendersDone();
@@ -653,7 +727,7 @@ export async function runHedgedStreamRace(
   };
 
   const startGeminiContender = async (model: string, simplified = false) => {
-    if (!apiKey || winnerDeclared) return;
+    if (!apiKey || winnerDeclared || geminiAuthDead) return;
     const ac = new AbortController();
     activeControllers.set(model, ac);
     activeContendersCount++;
@@ -664,9 +738,11 @@ export async function runHedgedStreamRace(
         } catch {}
       }
     }, 3500);
+    let reader: ReadableStreamDefaultReader<Uint8Array> | null = null;
+    let won = false;
 
     try {
-      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse&key=${apiKey}`;
+      const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
       const genConfig: Record<string, unknown> = {
         temperature,
         topP: 0.9,
@@ -674,20 +750,32 @@ export async function runHedgedStreamRace(
         ...(options.generationConfig || {}),
       };
 
-      if (!simplified && !modelsRejectingThinking.has(model) && !model.includes('flash-lite')) {
+      if (simplified || modelsRejectingThinking.has(model) || model.includes('flash-lite')) {
+        delete genConfig.thinkingConfig;
+      } else {
         genConfig.thinkingConfig = { thinkingBudget: 0 };
       }
 
+      const headers = {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        Accept: 'text/event-stream',
+      };
+
       let res = await fetch(url, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers,
         body: JSON.stringify({ contents: options.contents, generationConfig: genConfig }),
         cache: 'no-store',
         signal: ac.signal,
       });
 
       if (!res.ok) {
-        if (res.status === 503 || res.status === 429) {
+        if (res.status === 401 || res.status === 403) {
+          geminiAuthDead = true;
+          return;
+        }
+        if (res.status === 503 || res.status === 429 || res.status >= 500) {
           tripModelCircuitBreaker(model, CIRCUIT_BREAKER_429_503_TTL_MS);
           return;
         }
@@ -696,13 +784,20 @@ export async function runHedgedStreamRace(
           return;
         }
         const errBody = await res.text().catch(() => '');
-        const isDeadKey = errBody.includes('API_KEY_INVALID') || errBody.includes('API key not valid');
-        if (res.status === 400 && genConfig.thinkingConfig && !isDeadKey) {
+        const isDeadKey =
+          errBody.includes('API_KEY_INVALID') ||
+          errBody.includes('API key not valid') ||
+          errBody.includes('PERMISSION_DENIED');
+        if (isDeadKey) {
+          geminiAuthDead = true;
+          return;
+        }
+        if (res.status === 400 && genConfig.thinkingConfig) {
           modelsRejectingThinking.add(model);
           delete genConfig.thinkingConfig;
           res = await fetch(url, {
             method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
+            headers,
             body: JSON.stringify({ contents: options.contents, generationConfig: genConfig }),
             cache: 'no-store',
             signal: ac.signal,
@@ -711,7 +806,9 @@ export async function runHedgedStreamRace(
       }
 
       if (!res.ok || !res.body) {
-        if (res.status === 429 || res.status === 503) {
+        if (res.status === 401 || res.status === 403) {
+          geminiAuthDead = true;
+        } else if (res.status === 429 || res.status === 503 || res.status >= 500) {
           tripModelCircuitBreaker(model, CIRCUIT_BREAKER_429_503_TTL_MS);
         } else if (res.status === 404) {
           tripModelCircuitBreaker(model, CIRCUIT_BREAKER_404_TTL_MS);
@@ -719,7 +816,7 @@ export async function runHedgedStreamRace(
         return;
       }
 
-      const reader = res.body.getReader();
+      reader = res.body.getReader();
       const decoder = new TextDecoder();
       let buffer = '';
 
@@ -754,10 +851,8 @@ export async function runHedgedStreamRace(
                 type: 'gemini',
                 ttftMs,
               });
-              if (!claimed) {
-                try {
-                  reader.cancel();
-                } catch {}
+              if (claimed) {
+                won = true;
               }
               return;
             }
@@ -773,6 +868,9 @@ export async function runHedgedStreamRace(
       }
     } finally {
       clearTimeout(contenderTimeoutId);
+      if (reader && !won) {
+        reader.cancel().catch(() => {});
+      }
       activeControllers.delete(model);
       activeContendersCount--;
       checkContendersDone();
@@ -811,30 +909,54 @@ export async function runHedgedStreamRace(
     return geminiIndex < prioritizedGemini.length ? prioritizedGemini[geminiIndex++] : null;
   };
 
+  const waitForZeroContendersOrWinner = async () => {
+    if (winnerDeclared || activeContendersCount === 0) return;
+    await new Promise<void>((resolve) => {
+      const check = () => {
+        if (winnerDeclared || activeContendersCount === 0) {
+          if (onContenderFinished === check) onContenderFinished = null;
+          resolve();
+        }
+      };
+      onContenderFinished = check;
+      check();
+    });
+  };
+
   const hedgeScheduler = async () => {
-    while (!winnerDeclared && launchedGemini.size < prioritizedGemini.length) {
+    while (!winnerDeclared && !geminiAuthDead && launchedGemini.size < prioritizedGemini.length) {
       await new Promise<void>((resolve) => {
-        let timer: NodeJS.Timeout | null = null;
+        let timer: ReturnType<typeof setTimeout> | null = null;
         const finishListener = () => {
-          if (activeContendersCount === 0) {
+          if (winnerDeclared || activeContendersCount === 0 || geminiAuthDead) {
             cleanup();
             resolve();
           }
         };
+        const cleanup = () => {
+          if (timer) {
+            clearTimeout(timer);
+            timer = null;
+          }
+          if (onContenderFinished === finishListener) onContenderFinished = null;
+          if (wakeScheduler === finishListener) wakeScheduler = null;
+        };
         onContenderFinished = finishListener;
+        wakeScheduler = finishListener;
+        if (winnerDeclared || activeContendersCount === 0 || geminiAuthDead) {
+          cleanup();
+          resolve();
+          return;
+        }
         // 550ms First-Token Hedge Race: launch 1 staggered fast contender if primary hasn't yielded within 550ms
         timer = setTimeout(() => {
           cleanup();
           resolve();
         }, HEDGE_STAGGER_MS);
-
-        const cleanup = () => {
-          if (timer) clearTimeout(timer);
-          if (onContenderFinished === finishListener) onContenderFinished = null;
-        };
       });
 
-      const nextModel = !winnerDeclared ? pickNextStaggeredModel() : null;
+      if (winnerDeclared || geminiAuthDead) break;
+      const nextModel = pickNextStaggeredModel();
       if (nextModel) {
         launchedGemini.add(nextModel);
         void startGeminiContender(nextModel);
@@ -843,100 +965,152 @@ export async function runHedgedStreamRace(
       }
     }
 
+    await waitForZeroContendersOrWinner();
+
     if (!winnerDeclared && activeContendersCount === 0) {
-      // Never-Dead Cooldown Breaker: if all models are on cooldown or fail on the first pass,
+      // Never-Dead Cooldown Breaker: if all models are on cooldown or fail on the first pass (and key isn't rejected),
       // immediately clear all cooldowns and execute one direct retry on fast fallback model
-      resetModelHealth();
-      const recoveryModel = launchedGemini.has('gemini-3.8-flash') ? 'gemini-3.5-flash-lite' : FLASH_MODELS[0];
-      await startGeminiContender(recoveryModel, true);
+      if (!geminiAuthDead && apiKey) {
+        resetModelHealth();
+        const recoveryModel = launchedGemini.has('gemini-3.8-flash') ? 'gemini-3.5-flash-lite' : FLASH_MODELS[0];
+        await startGeminiContender(recoveryModel, true);
+      }
       if (!winnerDeclared && activeContendersCount === 0) {
-        resolveWinner(null);
+        finishRace(null);
       }
     }
   };
 
   void hedgeScheduler();
 
-  return await Promise.race([
-    winnerPromise,
-    new Promise<null>((resolve) => setTimeout(() => resolve(null), 12000)),
-  ]);
+  raceTimeoutId = setTimeout(() => finishRace(null), 12000);
+  return await winnerPromise;
+}
+
+async function readChunkWithTimeout(
+  reader: ReadableStreamDefaultReader<Uint8Array>,
+  timeoutMs: number,
+  signal?: AbortSignal
+): Promise<ReadableStreamReadResult<Uint8Array>> {
+  if (signal?.aborted) {
+    throw new Error('Stream aborted');
+  }
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let onAbort: (() => void) | null = null;
+  try {
+    const racers: Array<Promise<ReadableStreamReadResult<Uint8Array>>> = [
+      reader.read(),
+      new Promise<never>((_, reject) => {
+        timer = setTimeout(() => reject(new Error('Stream chunk read timeout')), timeoutMs);
+      }),
+    ];
+    if (signal) {
+      racers.push(
+        new Promise<never>((_, reject) => {
+          onAbort = () => reject(new Error('Stream aborted'));
+          signal.addEventListener('abort', onAbort, { once: true });
+        })
+      );
+    }
+    return await Promise.race(racers);
+  } finally {
+    if (timer) clearTimeout(timer);
+    if (signal && onAbort) {
+      signal.removeEventListener('abort', onAbort);
+    }
+  }
 }
 
 export async function* iterateHedgedStreamChunks(
   winner: HedgedStreamContender,
   signal?: AbortSignal
 ): AsyncGenerator<string, void, unknown> {
-  if (winner.firstChunk) {
-    yield winner.firstChunk;
-  }
+  let completedNormally = false;
+  try {
+    if (winner.firstChunk) {
+      yield winner.firstChunk;
+    }
 
-  if (winner.remainingLines && winner.remainingLines.length > 0) {
-    for (const line of winner.remainingLines) {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith('data:')) continue;
-      const jsonStr = trimmed.replace(/^data:\s*/, '').trim();
-      if (jsonStr === '[DONE]') continue;
+    if (winner.remainingLines && winner.remainingLines.length > 0) {
+      for (const line of winner.remainingLines) {
+        if (signal?.aborted) return;
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith('data:')) continue;
+        const jsonStr = trimmed.replace(/^data:\s*/, '').trim();
+        if (jsonStr === '[DONE]') continue;
+        try {
+          const parsed = JSON.parse(jsonStr);
+          let textChunk = '';
+          if (winner.type === 'groq') {
+            textChunk = parsed.choices?.[0]?.delta?.content || '';
+          } else {
+            textChunk = extractGeminiTextFromCandidate(parsed.candidates?.[0]);
+          }
+          if (textChunk) {
+            yield textChunk;
+          }
+        } catch {}
+      }
+    }
+
+    let buffer = winner.initialBuffer || '';
+    while (true) {
+      if (signal?.aborted) return;
+      const { value, done } = await readChunkWithTimeout(winner.reader, 12_000, signal);
+      if (done) {
+        completedNormally = true;
+        break;
+      }
+
+      buffer += winner.decoder.decode(value, { stream: true });
+      const lines = buffer.split('\n');
+      buffer = lines.pop() || '';
+
+      for (const line of lines) {
+        const trimmed = line.trim();
+        if (!trimmed || !trimmed.startsWith('data:')) continue;
+        const jsonStr = trimmed.replace(/^data:\s*/, '').trim();
+        if (jsonStr === '[DONE]') continue;
+
+        try {
+          const parsed = JSON.parse(jsonStr);
+          let textChunk = '';
+          if (winner.type === 'groq') {
+            textChunk = parsed.choices?.[0]?.delta?.content || '';
+          } else {
+            textChunk = extractGeminiTextFromCandidate(parsed.candidates?.[0]);
+          }
+          if (textChunk) {
+            yield textChunk;
+          }
+        } catch {}
+      }
+    }
+
+    if (buffer.trim().startsWith('data:')) {
+      const jsonStr = buffer.trim().replace(/^data:\s*/, '').trim();
+      if (jsonStr !== '[DONE]') {
+        try {
+          const parsed = JSON.parse(jsonStr);
+          const textChunk =
+            winner.type === 'groq'
+              ? parsed.choices?.[0]?.delta?.content
+              : extractGeminiTextFromCandidate(parsed.candidates?.[0]);
+          if (textChunk) {
+            yield textChunk;
+          }
+        } catch {}
+      }
+    }
+  } finally {
+    if (!completedNormally || signal?.aborted) {
       try {
-        const parsed = JSON.parse(jsonStr);
-        let textChunk = '';
-        if (winner.type === 'groq') {
-          textChunk = parsed.choices?.[0]?.delta?.content || '';
-        } else {
-          textChunk = extractGeminiTextFromCandidate(parsed.candidates?.[0]);
-        }
-        if (textChunk) {
-          yield textChunk;
-        }
+        await winner.reader.cancel();
       } catch {}
     }
-  }
-
-  let buffer = winner.initialBuffer || '';
-  while (true) {
-    if (signal?.aborted) break;
-    const { value, done } = await winner.reader.read();
-    if (done) break;
-
-    buffer += winner.decoder.decode(value, { stream: true });
-    const lines = buffer.split('\n');
-    buffer = lines.pop() || '';
-
-    for (const line of lines) {
-      const trimmed = line.trim();
-      if (!trimmed || !trimmed.startsWith('data:')) continue;
-      const jsonStr = trimmed.replace(/^data:\s*/, '').trim();
-      if (jsonStr === '[DONE]') continue;
-
-      try {
-        const parsed = JSON.parse(jsonStr);
-        let textChunk = '';
-        if (winner.type === 'groq') {
-          textChunk = parsed.choices?.[0]?.delta?.content || '';
-        } else {
-          textChunk = extractGeminiTextFromCandidate(parsed.candidates?.[0]);
-        }
-        if (textChunk) {
-          yield textChunk;
-        }
-      } catch {}
-    }
-  }
-
-  if (buffer.trim().startsWith('data:')) {
-    const jsonStr = buffer.trim().replace(/^data:\s*/, '').trim();
-    if (jsonStr !== '[DONE]') {
-      try {
-        const parsed = JSON.parse(jsonStr);
-        const textChunk =
-          winner.type === 'groq'
-            ? parsed.choices?.[0]?.delta?.content
-            : extractGeminiTextFromCandidate(parsed.candidates?.[0]);
-        if (textChunk) {
-          yield textChunk;
-        }
-      } catch {}
-    }
+    try {
+      winner.reader.releaseLock();
+    } catch {}
   }
 }
 

@@ -1,21 +1,45 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
 import { getSessionUser } from '@/lib/serverDb';
-import { checkRateLimit } from '@/lib/rateLimit';
+import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
 
 export async function POST(req: NextRequest) {
   try {
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+    }
+
     const rateLimit = await checkRateLimit(req, 15, 60000, 'mock_interviewer');
     if (!rateLimit.allowed) {
       return NextResponse.json({ error: 'Забагато запитів. Зачекайте хвилину.' }, { status: 429 });
     }
 
-    const token = req.cookies.get("ghostboard_session")?.value;
+    const token =
+      req.cookies.get('ghostboard_session')?.value ||
+      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     const user = token ? await getSessionUser(token) : null;
-    // Allow guest usage for demo
+    if (!user) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (user.isBanned) {
+      return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+    }
 
     const body = await req.json();
-    const { action, role, level, language = 'uk', questionHistory, currentQuestion, candidateAnswer } = body;
+    const action = typeof body?.action === 'string' ? body.action : '';
+    const role = typeof body?.role === 'string' ? body.role.trim().slice(0, 120) : 'Software Engineer';
+    const level = typeof body?.level === 'string' ? body.level.trim().slice(0, 40) : 'Senior';
+    const language = typeof body?.language === 'string' ? body.language.trim().slice(0, 10) : 'uk';
+    const questionHistory = Array.isArray(body?.questionHistory)
+      ? body.questionHistory
+          .slice(0, 20)
+          .map((q: unknown) => String(q ?? '').trim().slice(0, 500))
+          .filter(Boolean)
+      : [];
+    const currentQuestion =
+      typeof body?.currentQuestion === 'string' ? body.currentQuestion.trim().slice(0, 2000) : '';
+    const candidateAnswer =
+      typeof body?.candidateAnswer === 'string' ? body.candidateAnswer.trim().slice(0, 5000) : '';
 
     const LANG_DIRECTIVES: Record<string, string> = {
       ua: 'Ukrainian (Українською мовою). Все запитання, складності, теми, вердикти та пояснення формулюй українською мовою. Технічні терміни залишай англійською.',

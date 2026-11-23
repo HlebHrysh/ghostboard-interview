@@ -78,6 +78,15 @@ export function resampleAndQuantize(
   targetSampleRate: number,
   state: { phaseOffset: number }
 ): Int16Array {
+  if (
+    !Number.isFinite(inSampleRate) ||
+    !Number.isFinite(targetSampleRate) ||
+    inSampleRate <= 0 ||
+    targetSampleRate <= 0
+  ) {
+    return new Int16Array(0);
+  }
+
   const ratio = inSampleRate / targetSampleRate;
   const inputLen = input.length;
 
@@ -94,8 +103,10 @@ export function resampleAndQuantize(
   for (let i = 0; i < outputLen; i++) {
     const idx = Math.floor(srcPos);
     const frac = srcPos - idx;
-    const s0 = input[idx];
-    const s1 = idx + 1 < inputLen ? input[idx + 1] : s0;
+    const raw0 = input[idx];
+    const raw1 = idx + 1 < inputLen ? input[idx + 1] : raw0;
+    const s0 = Number.isNaN(raw0) ? 0 : raw0;
+    const s1 = Number.isNaN(raw1) ? 0 : raw1;
 
     // Linear interpolation between adjacent samples
     const interpolated = s0 + frac * (s1 - s0);
@@ -139,15 +150,24 @@ class DualPcmProcessor extends AudioWorkletProcessor {
   constructor() {
     super();
     this.targetRate = 16000;
-    this.inRate = sampleRate;
-    this.ratio = this.inRate / this.targetRate;
+    const rawRate = typeof sampleRate !== 'undefined' ? sampleRate : 48000;
+    this.inRate = Number.isFinite(rawRate) && rawRate > 0 ? rawRate : 48000;
+    this.ratio = Math.max(0.25, this.inRate / this.targetRate);
     this.phase = 0;
     this.chunkSize = 2048; // ~128ms at 16kHz
     this.buffer = new Int16Array(this.chunkSize);
     this.bufIdx = 0;
+    this.stopped = false;
+
+    this.port.onmessage = (event) => {
+      if (event && event.data === 'stop') {
+        this.stopped = true;
+      }
+    };
   }
 
   process(inputs) {
+    if (this.stopped) return false;
     const channel = inputs[0] && inputs[0][0];
     if (!channel || channel.length === 0) return true;
 
@@ -157,11 +177,14 @@ class DualPcmProcessor extends AudioWorkletProcessor {
     while (pos < len) {
       const idx = Math.floor(pos);
       const frac = pos - idx;
-      const s0 = channel[idx];
-      const s1 = (idx + 1 < len) ? channel[idx + 1] : s0;
+      const raw0 = channel[idx];
+      const raw1 = (idx + 1 < len) ? channel[idx + 1] : raw0;
+      const s0 = Number.isFinite(raw0) ? raw0 : 0;
+      const s1 = Number.isFinite(raw1) ? raw1 : 0;
       const sample = s0 + frac * (s1 - s0);
 
-      const clamped = Math.max(-1.0, Math.min(1.0, sample));
+      const safeSample = Number.isFinite(sample) ? sample : 0;
+      const clamped = Math.max(-1.0, Math.min(1.0, safeSample));
       const int16 = clamped < 0 ? Math.round(clamped * 0x8000) : Math.min(0x7fff, Math.round(clamped * 0x7fff));
       this.buffer[this.bufIdx++] = int16;
 
@@ -190,7 +213,11 @@ export class DeepgramStreamClient {
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
   private isExplicitlyStopped = false;
   private reconnectAttempts = 0;
+  private authRetryCount = 0;
+  private generation = 0;
   private maxReconnectAttempts = 5;
+  private pendingQueue: ArrayBuffer[] = [];
+  private static readonly MAX_BUFFERED_CHUNKS = 60;
 
   constructor(
     private readonly speaker: SpeakerRole,
@@ -198,13 +225,38 @@ export class DeepgramStreamClient {
     private readonly language: string = 'multi',
     private readonly onTranscript: (event: SpeechTranscriptEvent) => void,
     private readonly onStateChange?: (speaker: SpeakerRole, state: 'connected' | 'reconnecting' | 'disconnected') => void,
-    private readonly onError?: (err: Error) => void
+    private readonly onError?: (err: Error) => void,
+    private readonly getApiKey?: () => Promise<string | null>
   ) {}
 
   public connect(): void {
-    if (!this.apiKey || typeof WebSocket === 'undefined') return;
     this.isExplicitlyStopped = false;
+    void this.connectInternal();
+  }
+
+  private async connectInternal(existingGen?: number): Promise<void> {
+    if (typeof WebSocket === 'undefined' || this.isExplicitlyStopped) return;
+    const gen = existingGen ?? ++this.generation;
     this.cleanupSocket();
+
+    let effectiveKey = this.apiKey;
+    if (this.getApiKey) {
+      try {
+        const fresh = await this.getApiKey();
+        if (fresh && fresh.trim()) {
+          effectiveKey = fresh.trim();
+        }
+      } catch {
+        // Fall back to initial apiKey
+      }
+    }
+
+    if (gen !== this.generation || this.isExplicitlyStopped || !effectiveKey) {
+      if (!effectiveKey && !this.isExplicitlyStopped && gen === this.generation) {
+        this.onStateChange?.(this.speaker, 'disconnected');
+      }
+      return;
+    }
 
     try {
       const targetLang = !this.language || this.language === 'auto' ? 'multi' : this.language;
@@ -220,17 +272,36 @@ export class DeepgramStreamClient {
       });
 
       const url = `wss://api.deepgram.com/v1/listen?${params.toString()}`;
-      this.socket = new WebSocket(url, ['token', this.apiKey]);
+      this.socket = new WebSocket(url, ['token', effectiveKey]);
 
       this.socket.binaryType = 'arraybuffer';
 
       this.socket.onopen = () => {
+        if (gen !== this.generation || this.isExplicitlyStopped) {
+          this.cleanupSocket();
+          return;
+        }
         this.reconnectAttempts = 0;
+        this.authRetryCount = 0;
         this.onStateChange?.(this.speaker, 'connected');
-        this.startKeepAlive();
+        while (this.pendingQueue.length > 0 && this.socket && this.socket.readyState === WebSocket.OPEN) {
+          const queued = this.pendingQueue.shift();
+          if (queued) {
+            try {
+              this.socket.send(queued);
+            } catch {
+              if (this.pendingQueue.length < DeepgramStreamClient.MAX_BUFFERED_CHUNKS) {
+                this.pendingQueue.unshift(queued);
+              }
+              break;
+            }
+          }
+        }
+        this.startKeepAlive(gen);
       };
 
       this.socket.onmessage = (event) => {
+        if (gen !== this.generation || this.isExplicitlyStopped) return;
         try {
           const data = JSON.parse(event.data);
           const alt = data.channel?.alternatives?.[0];
@@ -248,32 +319,84 @@ export class DeepgramStreamClient {
       };
 
       this.socket.onerror = (e) => {
+        if (gen !== this.generation || this.isExplicitlyStopped) return;
         console.warn(`[Deepgram:${this.speaker}] WebSocket error:`, e);
         this.onError?.(new Error(`Deepgram WebSocket error for ${this.speaker}`));
       };
 
-      this.socket.onclose = () => {
+      this.socket.onclose = (event) => {
+        if (gen !== this.generation) return;
         this.stopKeepAlive();
-        if (!this.isExplicitlyStopped) {
-          this.scheduleReconnect();
-        } else {
+        this.cleanupSocket();
+
+        if (this.isExplicitlyStopped) {
           this.onStateChange?.(this.speaker, 'disconnected');
+          return;
         }
+
+        const closeCode = (event as { code?: number } | undefined)?.code;
+        if (closeCode === 4001 || closeCode === 4002 || closeCode === 4003 || closeCode === 1008) {
+          if (this.getApiKey && this.authRetryCount < 1) {
+            this.authRetryCount++;
+            this.scheduleReconnect();
+            return;
+          }
+          this.isExplicitlyStopped = true;
+          this.onStateChange?.(this.speaker, 'disconnected');
+          this.onError?.(new Error(`Deepgram authentication failed (${closeCode})`));
+          return;
+        }
+
+        this.scheduleReconnect();
       };
     } catch (err: unknown) {
+      if (gen !== this.generation || this.isExplicitlyStopped) return;
       console.warn(`[Deepgram:${this.speaker}] Failed to initiate connection:`, err);
       this.scheduleReconnect();
     }
   }
 
   public send(data: ArrayBuffer): void {
+    if (this.isExplicitlyStopped) return;
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-      this.socket.send(data);
+      if (this.socket.bufferedAmount > 256 * 1024) {
+        return;
+      }
+      while (this.pendingQueue.length > 0) {
+        const queued = this.pendingQueue.shift();
+        if (queued) {
+          try {
+            this.socket.send(queued);
+          } catch {
+            if (this.pendingQueue.length < DeepgramStreamClient.MAX_BUFFERED_CHUNKS) {
+              this.pendingQueue.unshift(queued);
+            }
+            this.enqueuePending(data);
+            return;
+          }
+        }
+      }
+      try {
+        this.socket.send(data);
+      } catch {
+        this.enqueuePending(data);
+      }
+    } else {
+      this.enqueuePending(data);
     }
   }
 
+  private enqueuePending(data: ArrayBuffer): void {
+    if (this.pendingQueue.length >= DeepgramStreamClient.MAX_BUFFERED_CHUNKS) {
+      this.pendingQueue.shift();
+    }
+    this.pendingQueue.push(data);
+  }
+
   public stop(): void {
+    this.generation++;
     this.isExplicitlyStopped = true;
+    this.pendingQueue = [];
     this.stopKeepAlive();
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -283,11 +406,14 @@ export class DeepgramStreamClient {
     this.onStateChange?.(this.speaker, 'disconnected');
   }
 
-  private startKeepAlive(): void {
+  private startKeepAlive(gen: number): void {
     this.stopKeepAlive();
     this.keepAliveTimer = setInterval(() => {
+      if (gen !== this.generation || this.isExplicitlyStopped) return;
       if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-        this.socket.send(JSON.stringify({ type: 'KeepAlive' }));
+        try {
+          this.socket.send(JSON.stringify({ type: 'KeepAlive' }));
+        } catch {}
       }
     }, 7000);
   }
@@ -322,9 +448,13 @@ export class DeepgramStreamClient {
     this.reconnectAttempts++;
     this.onStateChange?.(this.speaker, 'reconnecting');
     const delay = Math.min(1000 * Math.pow(1.5, this.reconnectAttempts), 8000);
+    if (this.reconnectTimer) {
+      clearTimeout(this.reconnectTimer);
+    }
     this.reconnectTimer = setTimeout(() => {
+      this.reconnectTimer = null;
       if (!this.isExplicitlyStopped) {
-        this.connect();
+        void this.connectInternal();
       }
     }, delay);
   }
@@ -595,7 +725,9 @@ export class DesktopAudioEngine {
       this.animationFrameId = null;
     }
 
-    // Teardown any existing tracks or nodes if start() is called sequentially
+    // Teardown any existing STT clients, tracks, or nodes if start() is called sequentially
+    this.cleanupSttClients();
+
     if (this.interviewerStream) {
       this.interviewerStream.getTracks().forEach((t) => {
         try { t.stop(); t.enabled = false; } catch {}
@@ -617,11 +749,11 @@ export class DesktopAudioEngine {
       this.candidateSourceNode = null;
     }
     if (this.interviewerProcessor) {
-      try { this.interviewerProcessor.disconnect(); } catch {}
+      this.teardownProcessorNode(this.interviewerProcessor);
       this.interviewerProcessor = null;
     }
     if (this.candidateProcessor) {
-      try { this.candidateProcessor.disconnect(); } catch {}
+      this.teardownProcessorNode(this.candidateProcessor);
       this.candidateProcessor = null;
     }
 
@@ -679,10 +811,19 @@ export class DesktopAudioEngine {
       }
 
       // 4. Setup dual 16kHz PCM streaming processors
-      await this.setupDualPcmProcessors(options);
+      await this.setupDualPcmProcessors(options, currentEpoch);
 
       // Guard 4: AudioWorklet / processor initialization boundary
       if (this.sessionEpoch !== currentEpoch || !this.isCapturing) {
+        this.cleanupSttClients();
+        if (this.interviewerProcessor) {
+          this.teardownProcessorNode(this.interviewerProcessor);
+          this.interviewerProcessor = null;
+        }
+        if (this.candidateProcessor) {
+          this.teardownProcessorNode(this.candidateProcessor);
+          this.candidateProcessor = null;
+        }
         tempInterviewerStream?.getTracks().forEach((t) => { try { t.stop(); t.enabled = false; } catch {} });
         tempCandidateStream?.getTracks().forEach((t) => { try { t.stop(); t.enabled = false; } catch {} });
         return;
@@ -808,11 +949,11 @@ export class DesktopAudioEngine {
 
     // 3. Disconnect audio processors
     if (this.interviewerProcessor) {
-      try { this.interviewerProcessor.disconnect(); } catch {}
+      this.teardownProcessorNode(this.interviewerProcessor);
       this.interviewerProcessor = null;
     }
     if (this.candidateProcessor) {
-      try { this.candidateProcessor.disconnect(); } catch {}
+      this.teardownProcessorNode(this.candidateProcessor);
       this.candidateProcessor = null;
     }
 
@@ -997,22 +1138,46 @@ export class DesktopAudioEngine {
     });
   }
 
-  private async setupDualPcmProcessors(options: DesktopAudioEngineOptions): Promise<void> {
-    if (!this.audioContext) return;
+  private cleanupSttClients(): void {
+    this.interviewerSttClient?.stop();
+    this.candidateSttClient?.stop();
+    this.interviewerSttClient = null;
+    this.candidateSttClient = null;
+    if (this.webSpeechFallback) {
+      try { this.webSpeechFallback.stop(); } catch {}
+      this.webSpeechFallback = null;
+    }
+  }
+
+  private teardownProcessorNode(node: AudioWorkletNode | ScriptProcessorNode): void {
+    if ('port' in node && node.port) {
+      try { node.port.postMessage('stop'); } catch {}
+      try { node.port.onmessage = null; } catch {}
+    }
+    if ('onaudioprocess' in node) {
+      try { (node as ScriptProcessorNode).onaudioprocess = null; } catch {}
+    }
+    try { node.disconnect(); } catch {}
+  }
+
+  private async setupDualPcmProcessors(options: DesktopAudioEngineOptions, currentEpoch: number): Promise<void> {
+    if (!this.audioContext || this.sessionEpoch !== currentEpoch || !this.isCapturing) return;
 
     // 1. Dual Audio Contour: fetch ephemeral Deepgram key if not configured locally
     let effectiveKey = options.deepgramApiKey;
     if (!effectiveKey) {
       try {
         const fetchedKey = await fetchDeepgramKey();
+        if (this.sessionEpoch !== currentEpoch || !this.isCapturing) return;
         if (fetchedKey) {
           effectiveKey = fetchedKey;
-          options.deepgramApiKey = fetchedKey;
         }
       } catch (err) {
         console.warn('[DesktopAudioEngine] Ephemeral Deepgram key fetch error:', err);
       }
     }
+
+    if (this.sessionEpoch !== currentEpoch || !this.isCapturing) return;
 
     // 2. Initialize Deepgram Live WebSocket clients if apiKey available
     if (effectiveKey) {
@@ -1021,12 +1186,19 @@ export class DesktopAudioEngine {
         effectiveKey,
         options.speechLanguage || 'multi',
         (evt) => options.onTranscript?.(evt),
-        options.onSttStateChange,
+        (speaker, state) => {
+          options.onSttStateChange?.(speaker, state);
+          if (state === 'connected' && this.webSpeechFallback) {
+            try { this.webSpeechFallback.stop(); } catch {}
+            this.webSpeechFallback = null;
+          } else if (state === 'disconnected' && this.isCapturing && this.sessionEpoch === currentEpoch) {
+            this.startBrowserSpeechFallback(options);
+          }
+        },
         (err) => {
           options.onError?.(err);
-          // If Deepgram fails, engage Browser Web Speech fallback
-          this.startBrowserSpeechFallback(options);
-        }
+        },
+        () => fetchDeepgramKey()
       );
       this.interviewerSttClient.connect();
 
@@ -1036,7 +1208,8 @@ export class DesktopAudioEngine {
         options.speechLanguage || 'multi',
         (evt) => options.onTranscript?.(evt),
         options.onSttStateChange,
-        options.onError
+        options.onError,
+        () => fetchDeepgramKey()
       );
       this.candidateSttClient.connect();
     } else {
@@ -1047,16 +1220,22 @@ export class DesktopAudioEngine {
     // 2. Try loading inlined AudioWorklet
     let workletLoaded = false;
     if (this.audioContext.audioWorklet) {
+      let url: string | null = null;
       try {
         const blob = new Blob([PCM_WORKLET_CODE], { type: 'application/javascript' });
-        const url = URL.createObjectURL(blob);
+        url = URL.createObjectURL(blob);
         await this.audioContext.audioWorklet.addModule(url);
-        URL.revokeObjectURL(url);
         workletLoaded = true;
       } catch (err) {
         console.warn('[DesktopAudioEngine] AudioWorklet load failed, using ScriptProcessor fallback:', err);
+      } finally {
+        if (url) {
+          try { URL.revokeObjectURL(url); } catch {}
+        }
       }
     }
+
+    if (this.sessionEpoch !== currentEpoch || !this.isCapturing) return;
 
     // 3. Connect Interviewer processor
     if (this.interviewerGainNode) {

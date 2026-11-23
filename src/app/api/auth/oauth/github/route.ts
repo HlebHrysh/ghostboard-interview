@@ -1,11 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAppBaseUrl, isOAuthProviderConfigured, createOAuthState } from '@/lib/oauth';
+import { getAppBaseUrl, createOAuthState, sanitizeRelativeRedirectPath } from '@/lib/oauth';
+import { checkRateLimit } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const rateLimit = await checkRateLimit(req, 20, 60_000, 'oauth_init');
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Too many OAuth attempts' },
+      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+    );
+  }
+
   const { searchParams } = new URL(req.url);
-  const from = searchParams.get('from') || '/interview';
+  const from = sanitizeRelativeRedirectPath(searchParams.get('from'), '/interview');
   const role = searchParams.get('role') || undefined;
   const client = (searchParams.get('client') === 'desktop' ? 'desktop' : 'web') as 'web' | 'desktop';
   const desktopRedirectUri = searchParams.get('redirect_uri') || undefined;

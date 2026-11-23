@@ -101,21 +101,24 @@ export async function GET(req: NextRequest) {
         ? Math.round((paidUsers.size / totalUsers) * 1000) / 10
         : 0;
 
-    return NextResponse.json({
-      payments,
-      summary: {
-        totalTransactions: payments.length,
-        succeededTransactions: succeededCount,
-        refundedTransactions: refundedCount,
-        totalUsers,
-        paidUsersCount: paidUsers.size,
-        grossUsdCents,
-        mrrUsdCents,
-        conversionRatePercent,
-        currencyBreakdown,
-        providerBreakdown,
+    return NextResponse.json(
+      {
+        payments,
+        summary: {
+          totalTransactions: payments.length,
+          succeededTransactions: succeededCount,
+          refundedTransactions: refundedCount,
+          totalUsers,
+          paidUsersCount: paidUsers.size,
+          grossUsdCents,
+          mrrUsdCents,
+          conversionRatePercent,
+          currencyBreakdown,
+          providerBreakdown,
+        },
       },
-    });
+      { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+    );
   } catch (err) {
     if (err instanceof BillingDatabaseUnavailableError) {
       return NextResponse.json(

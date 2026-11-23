@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
 import { validateOrigin, checkRateLimit } from '@/lib/rateLimit';
 import { detectQuestionLanguage } from '@/lib/techSpeechNormalizer';
+import { resolveEffectivePlan } from '@/lib/devGuard';
 
 const PanicPayloadSchema = z.object({
   question: z.string().trim().min(1, 'Question cannot be empty').max(3000),
@@ -16,15 +17,21 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Origin mismatch' }, { status: 403 });
     }
 
-    const token = req.cookies.get("ghostboard_session")?.value;
+    const token =
+      req.cookies.get('ghostboard_session')?.value ||
+      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     const user = token ? await getSessionUser(token) : null;
 
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
+    if (user.isBanned) {
+      return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+    }
 
     // Paywall for Anti-Panic Shield
-    const isPro = user.plan === 'pro' || user.plan === 'lifetime';
+    const effectivePlan = resolveEffectivePlan(user);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
     if (!isPro) {
       return NextResponse.json({ 
         error: 'Anti-Panic Shield is a PRO feature. Увійдіть у стан потоку самостійно або оновіть план.' 
@@ -73,7 +80,8 @@ ${languageDirective}
 
     const result = await callGeminiWithFallback({
       models: FLASH_MODELS,
-      contents: [{ parts: [{ text: systemPrompt }] }],
+      contents: [{ role: 'user', parts: [{ text: systemPrompt }] }],
+      signal: req.signal,
       generationConfig: {
         temperature: 0.8, // a bit higher for natural variance
         maxOutputTokens: 60,

@@ -6,6 +6,7 @@ import { UnifiedFooter } from "@/components/ui/UnifiedFooter";
 import { useLocale } from "@/contexts/LocaleContext";
 import { getHomeTranslations } from "@/lib/homeI18n";
 import { LandingHero } from "@/components/home/LandingHero";
+import { ProductVideoShowcase } from "@/components/home/ProductVideoShowcase";
 import { InteractiveHudSimulator } from "@/components/home/InteractiveHudSimulator";
 import { EngineeringBentoGrid } from "@/components/home/EngineeringBentoGrid";
 import { SetupStepsSection } from "@/components/home/SetupStepsSection";
@@ -25,22 +26,25 @@ export default function HomePage() {
         {/* Screen 1: Dark Tech Luxury Hero with Smart OS-Aware Download CTA */}
         <LandingHero t={t} />
 
-        {/* Screen 1 (Interactive Anchor): Flagship Camera-Line HUD Simulator with Candidate vs Recruiter View */}
+        {/* Screen 2: Desktop & Web Video Cinema Showcase */}
+        <ProductVideoShowcase />
+
+        {/* Screen 3: Interactive Camera-Line HUD Simulator with Candidate vs Recruiter View */}
         <InteractiveHudSimulator t={t} />
 
-        {/* Screen 2: 4-Card Engineering Proof Bento Grid */}
+        {/* Screen 4: 4-Card Engineering Proof Bento Grid */}
         <EngineeringBentoGrid t={t} />
 
-        {/* Screen 3: Ready in 60 Seconds Onboarding Steps */}
+        {/* Screen 5: Ready in 60 Seconds Onboarding Steps */}
         <SetupStepsSection t={t} />
 
-        {/* Screen 4: No-BS Fear-Busting FAQ Accordion */}
+        {/* Screen 6: Native Accessible Technical FAQ */}
         <NoBsFaqSection t={t} />
 
-        {/* Screen 5: Transparent Pricing Tiers without hidden subscriptions */}
+        {/* Screen 7: Transparent Pricing Tiers without hidden subscriptions */}
         <TransparentPricingSection t={t} />
 
-        {/* Screen 6: Final Closing CTA with Platform Detection */}
+        {/* Screen 8: Final Closing CTA with Platform Detection */}
         <FooterSmartCta t={t} />
       </main>
 

@@ -79,7 +79,7 @@ export async function POST(req: NextRequest) {
     const { secretKey, publishableKey, webhookSecret } = body;
 
     if (secretKey && typeof secretKey === 'string') {
-      const cleanSecret = secretKey.trim().replace(/^["']|["']$/g, '');
+      const cleanSecret = secretKey.trim().replace(/^["']|["']$/g, '').replace(/[\r\n\t]/g, '');
       if (!cleanSecret.startsWith('sk_')) {
         return NextResponse.json(
           { error: 'Некоректний Stripe Secret Key. Повинен починатися з sk_test_ або sk_live_' },
@@ -90,12 +90,24 @@ export async function POST(req: NextRequest) {
     }
 
     if (publishableKey && typeof publishableKey === 'string') {
-      const cleanPub = publishableKey.trim().replace(/^["']|["']$/g, '');
+      const cleanPub = publishableKey.trim().replace(/^["']|["']$/g, '').replace(/[\r\n\t]/g, '');
+      if (!cleanPub.startsWith('pk_')) {
+        return NextResponse.json(
+          { error: 'Некоректний Stripe Publishable Key. Повинен починатися з pk_test_ або pk_live_' },
+          { status: 400 }
+        );
+      }
       updateEnvFile('NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', cleanPub);
     }
 
     if (webhookSecret && typeof webhookSecret === 'string') {
-      const cleanWh = webhookSecret.trim().replace(/^["']|["']$/g, '');
+      const cleanWh = webhookSecret.trim().replace(/^["']|["']$/g, '').replace(/[\r\n\t]/g, '');
+      if (!cleanWh.startsWith('whsec_')) {
+        return NextResponse.json(
+          { error: 'Некоректний Stripe Webhook Secret. Повинен починатися з whsec_' },
+          { status: 400 }
+        );
+      }
       updateEnvFile('STRIPE_WEBHOOK_SECRET', cleanWh);
     }
 

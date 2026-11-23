@@ -64,6 +64,11 @@ const g = globalThis as unknown as {
 
 const userCacheById = (g.__ghostboardUserCacheById ??= new Map<string, CachedUser>());
 const userCacheByEmail = (g.__ghostboardUserCacheByEmail ??= new Map<string, CachedUser>());
+const MAX_USER_CACHE_ENTRIES = 5000;
+
+function isDiskPersistenceDisabled(): boolean {
+  return process.env.NODE_ENV === 'production' || Boolean(process.env.VITEST);
+}
 
 const DATA_DIR = path.join(process.cwd(), '.data');
 const USERS_FILE = path.join(DATA_DIR, 'users.json');
@@ -99,7 +104,7 @@ function ensureDataDir(): void {
  * Load users from disk once into memory on startup.
  */
 export async function loadUsersFromDisk(): Promise<void> {
-  if (g.__ghostboardUsersLoaded || process.env.VITEST) return;
+  if (g.__ghostboardUsersLoaded || isDiskPersistenceDisabled()) return;
   g.__ghostboardUsersLoaded = true;
 
   try {
@@ -134,7 +139,7 @@ export async function loadUsersFromDisk(): Promise<void> {
 export async function loadSessionsFromDisk(
   targetMap: Map<string, { token: string; userId: string; deviceType?: string; createdAt: Date; expiresAt: Date }>
 ): Promise<void> {
-  if (gSessions.__ghostboardSessionsLoaded || process.env.VITEST) return;
+  if (gSessions.__ghostboardSessionsLoaded || isDiskPersistenceDisabled()) return;
   gSessions.__ghostboardSessionsLoaded = true;
 
   try {
@@ -167,7 +172,7 @@ export async function loadSessionsFromDisk(
 export function scheduleSessionsDiskFlush(
   sourceMap: Map<string, { token: string; userId: string; deviceType?: string; createdAt: Date; expiresAt: Date }>
 ): void {
-  if (process.env.VITEST) return;
+  if (isDiskPersistenceDisabled()) return;
   if (saveSessionsTimeout) clearTimeout(saveSessionsTimeout);
   saveSessionsTimeout = setTimeout(() => {
     saveSessionsTimeout = null;
@@ -176,7 +181,7 @@ export function scheduleSessionsDiskFlush(
       const now = new Date();
       const active = Array.from(sourceMap.values()).filter((s) => s.expiresAt > now);
       const tempFile = `${SESSIONS_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-      fs.writeFileSync(tempFile, JSON.stringify(active), 'utf8');
+      fs.writeFileSync(tempFile, JSON.stringify(active), { encoding: 'utf8', mode: 0o600 });
       fs.renameSync(tempFile, SESSIONS_FILE);
     } catch (err) {
       console.warn('[users.scheduleSessionsDiskFlush] Failed:', err);
@@ -192,11 +197,12 @@ export function scheduleSessionsDiskFlush(
  * Uses atomic rename to prevent file corruption during crashes.
  */
 export async function flushUsersToDisk(): Promise<void> {
+  if (isDiskPersistenceDisabled()) return;
   try {
     ensureDataDir();
     const users = Array.from(userCacheById.values());
     const tempFile = `${USERS_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-    await fs.promises.writeFile(tempFile, JSON.stringify(users, null, 2), 'utf8');
+    await fs.promises.writeFile(tempFile, JSON.stringify(users, null, 2), { encoding: 'utf8', mode: 0o600 });
     await fs.promises.rename(tempFile, USERS_FILE);
   } catch (err) {
     console.warn('[users.flushUsersToDisk] Failed to flush users to disk:', err);
@@ -207,6 +213,7 @@ export async function flushUsersToDisk(): Promise<void> {
  * Schedule deferred atomic disk write (debounced by 300ms) to prevent I/O disk thrashing
  */
 export function scheduleDiskFlush(): void {
+  if (isDiskPersistenceDisabled()) return;
   if (saveTimeout) clearTimeout(saveTimeout);
   saveTimeout = setTimeout(() => {
     saveTimeout = null;
@@ -226,9 +233,20 @@ export function getCachedUserByEmail(email: string): CachedUser | null {
 }
 
 export function setCachedUser(user: CachedUser, immediateFlush: boolean = false): void {
+  if (!userCacheById.has(user.id) && userCacheById.size >= MAX_USER_CACHE_ENTRIES) {
+    const oldestId = userCacheById.keys().next().value;
+    if (oldestId) {
+      const oldest = userCacheById.get(oldestId);
+      userCacheById.delete(oldestId);
+      if (oldest?.email) {
+        userCacheByEmail.delete(oldest.email.trim().toLowerCase());
+      }
+    }
+  }
   userCacheById.set(user.id, user);
   userCacheByEmail.set(user.email.trim().toLowerCase(), user);
 
+  if (isDiskPersistenceDisabled()) return;
   if (immediateFlush) {
     void flushUsersToDisk();
   } else {

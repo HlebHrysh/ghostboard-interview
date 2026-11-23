@@ -1,10 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser, getUserById, setUserPassword, verifyPassword, MIN_PASSWORD_LENGTH } from '@/lib/serverDb';
-import { validateOrigin, checkRateLimit } from '@/lib/rateLimit';
+import { validateStrictSameOrigin, checkRateLimit } from '@/lib/rateLimit';
 
 export async function POST(req: NextRequest) {
   try {
-    if (!validateOrigin(req)) {
+    if (!validateStrictSameOrigin(req)) {
       return NextResponse.json({ error: 'Origin mismatch', code: 'ORIGIN_MISMATCH' }, { status: 403 });
     }
 
@@ -22,9 +22,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Unauthorized', code: 'UNAUTHORIZED' }, { status: 401 });
     }
 
+    if (sessionUser.isBanned) {
+      return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+    }
+
     const user = await getUserById(sessionUser.id);
     if (!user) {
       return NextResponse.json({ error: 'User not found', code: 'USER_NOT_FOUND' }, { status: 404 });
+    }
+
+    if (user.isBanned) {
+      return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
     }
 
     const body = await req.json().catch(() => ({}));
@@ -32,14 +40,14 @@ export async function POST(req: NextRequest) {
 
     // If user already has a password, verify it
     if (user.passwordHash) {
-      if (!currentPassword || !(await verifyPassword(currentPassword, user.passwordHash))) {
+      if (!currentPassword || typeof currentPassword !== 'string' || currentPassword.length > 128 || !(await verifyPassword(currentPassword, user.passwordHash))) {
         return NextResponse.json({ error: 'Current password incorrect', code: 'WRONG_CURRENT_PASSWORD' }, { status: 400 });
       }
     }
 
-    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < MIN_PASSWORD_LENGTH) {
+    if (!newPassword || typeof newPassword !== 'string' || newPassword.length < MIN_PASSWORD_LENGTH || newPassword.length > 128) {
       return NextResponse.json(
-        { error: `New password must be at least ${MIN_PASSWORD_LENGTH} characters`, code: 'WEAK_PASSWORD' },
+        { error: `New password must be between ${MIN_PASSWORD_LENGTH} and 128 characters`, code: 'WEAK_PASSWORD' },
         { status: 400 }
       );
     }

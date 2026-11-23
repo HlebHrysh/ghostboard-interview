@@ -2,7 +2,8 @@
 
 import React, { useEffect } from "react";
 import Link from "next/link";
-import { AlertTriangle, RotateCcw, Home, Copy, Check } from "lucide-react";
+import { useRouter } from "next/navigation";
+import { AlertTriangle, RotateCcw, Home, ArrowLeft, Copy, Check } from "lucide-react";
 import { toast } from "sonner";
 import { SubpageStripesContainer } from "@/components/ui/SubpageStripesContainer";
 import { GhostDetectiveLogo } from "@/components/ui/GhostDetectiveLogo";
@@ -14,6 +15,7 @@ export default function ErrorPage({
   error: Error & { digest?: string };
   reset: () => void;
 }) {
+  const router = useRouter();
   const [copied, setCopied] = React.useState(false);
 
   useEffect(() => {
@@ -65,15 +67,30 @@ export default function ErrorPage({
         </div>
 
         {/* Action buttons */}
-        <div className="pt-4 flex flex-col sm:flex-row items-center justify-center gap-3">
+        <div className="pt-4 flex flex-wrap items-center justify-center gap-3">
           <button
             type="button"
             onClick={() => reset()}
-            className="btn-resend-primary !py-3 !px-7 text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_25px_rgba(255,255,255,0.15)]"
+            className="btn-resend-primary !py-3 !px-6 text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_25px_rgba(255,255,255,0.15)]"
           >
             <RotateCcw className="w-3.5 h-3.5" />
-            <span>Перезапустить сессию</span>
+            <span>Попробовать снова</span>
           </button>
+          <button
+            type="button"
+            onClick={() => router.back()}
+            className="btn-resend-glass !py-3 !px-5 text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <ArrowLeft className="w-3.5 h-3.5 text-zinc-400" />
+            <span>Вернуться назад</span>
+          </button>
+          <Link
+            href="/"
+            className="btn-resend-glass !py-3 !px-5 text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <Home className="w-3.5 h-3.5 text-zinc-400" />
+            <span>На главную</span>
+          </Link>
           <button
             type="button"
             onClick={copyErrorDetails}

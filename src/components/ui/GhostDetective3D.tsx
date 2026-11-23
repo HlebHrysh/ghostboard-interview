@@ -1,8 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useRef, useState } from 'react';
 import Image from 'next/image';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence, useMotionValue, useSpring, useTransform } from 'framer-motion';
 
 export function BrandLogo() {
   return (
@@ -30,25 +30,141 @@ export function BrandLogo() {
   );
 }
 
-// ── Ultra-High-Fidelity Holographic Cowboy Ghost ──
-// Replaced complex Three.js render with a beautifully generated static asset 
-// matching the website aesthetic with a subtle floating animation.
+const AURA_THEMES = [
+  'radial-gradient(circle, rgba(56,189,248,0.22) 0%, rgba(167,139,250,0.12) 45%, transparent 72%)',
+  'radial-gradient(circle, rgba(52,211,153,0.24) 0%, rgba(34,211,238,0.12) 45%, transparent 72%)',
+  'radial-gradient(circle, rgba(167,139,250,0.24) 0%, rgba(56,189,248,0.12) 45%, transparent 72%)',
+] as const;
+
+// ── Stealth Telemetry Wraith (Liquid Glass) ──
+// Pure mascot with 60 FPS GPU-composited levitation, magnetic 3D cursor tracking,
+// hover lift, and interactive click stealth-phase shift.
 export function GhostDetective3D({ className }: { className?: string } = {}) {
+  const containerRef = useRef<HTMLDivElement>(null);
+  const [hovered, setHovered] = useState(false);
+  const [phasePulse, setPhasePulse] = useState(0);
+
+  const mouseX = useMotionValue(0);
+  const mouseY = useMotionValue(0);
+
+  const springConfig = { stiffness: 140, damping: 18, mass: 0.6 };
+  const smoothX = useSpring(mouseX, springConfig);
+  const smoothY = useSpring(mouseY, springConfig);
+
+  const rotateY = useTransform(smoothX, [-0.5, 0.5], [-14, 14]);
+  const rotateX = useTransform(smoothY, [-0.5, 0.5], [12, -12]);
+  const shiftX = useTransform(smoothX, [-0.5, 0.5], [-14, 14]);
+  const shiftY = useTransform(smoothY, [-0.5, 0.5], [-10, 10]);
+
+  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (!rect) return;
+    mouseX.set((e.clientX - rect.left) / rect.width - 0.5);
+    mouseY.set((e.clientY - rect.top) / rect.height - 0.5);
+  };
+
+  const handleMouseLeave = () => {
+    setHovered(false);
+    mouseX.set(0);
+    mouseY.set(0);
+  };
+
+  const handleClick = () => {
+    setPhasePulse((p) => p + 1);
+  };
+
+  const auraBackground = AURA_THEMES[phasePulse % AURA_THEMES.length];
+
   return (
-    <div className={className ?? "absolute inset-0 z-0 pointer-events-none w-full h-full"} aria-hidden="true">
+    <div
+      ref={containerRef}
+      onMouseMove={handleMouseMove}
+      onMouseEnter={() => setHovered(true)}
+      onMouseLeave={handleMouseLeave}
+      onClick={handleClick}
+      style={{ perspective: 1000 }}
+      className={
+        className ??
+        'relative w-full h-full flex items-center justify-center cursor-pointer select-none pointer-events-auto'
+      }
+    >
+      {/* Soft ambient aura that reacts to hover & click */}
       <motion.div
-        animate={{ y: [0, -12, 0] }}
-        transition={{ repeat: Infinity, duration: 4.5, ease: "easeInOut" }}
-        className="relative w-full h-full flex items-center justify-center"
+        aria-hidden="true"
+        animate={{
+          opacity: hovered ? 0.9 : [0.45, 0.72, 0.45],
+          scale: hovered ? 1.08 : [0.96, 1.04, 0.96],
+        }}
+        transition={{
+          opacity: { duration: hovered ? 0.3 : 5.5, repeat: hovered ? 0 : Infinity, ease: 'easeInOut' },
+          scale: { duration: hovered ? 0.35 : 5.5, repeat: hovered ? 0 : Infinity, ease: 'easeInOut' },
+        }}
+        style={{ background: auraBackground, x: shiftX, y: shiftY }}
+        className="pointer-events-none absolute w-[76%] h-[76%] rounded-full will-change-transform"
+      />
+
+      {/* Interactive Stealth Phase Shockwave on Click */}
+      <AnimatePresence>
+        {phasePulse > 0 && (
+          <motion.div
+            key={phasePulse}
+            aria-hidden="true"
+            initial={{ scale: 0.55, opacity: 0.55 }}
+            animate={{ scale: 1.45, opacity: 0 }}
+            exit={{ opacity: 0 }}
+            transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
+            className="pointer-events-none absolute w-56 h-56 sm:w-72 sm:h-72 rounded-full bg-[radial-gradient(circle,rgba(56,189,248,0.28)_0%,transparent_70%)] will-change-transform"
+          />
+        )}
+      </AnimatePresence>
+
+      {/* 3D Cursor-Tracking + Weightless Levitation */}
+      <motion.div
+        style={{
+          x: shiftX,
+          y: shiftY,
+          rotateX,
+          rotateY,
+          transformStyle: 'preserve-3d',
+        }}
+        animate={
+          phasePulse > 0
+            ? {
+                scale: [1, 0.93, 1.06, 1],
+                opacity: [1, 0.45, 1],
+              }
+            : undefined
+        }
+        transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
+        className="relative z-10 w-full h-full flex items-center justify-center will-change-transform"
       >
-        <Image
-          src="/hero-ghost.png"
-          alt="Ghostboard Cowboy Ghost"
-          width={800}
-          height={800}
-          priority
-          className="w-auto h-full object-contain max-h-[110%] drop-shadow-[0_20px_50px_rgba(255,255,255,0.12)] filter"
-        />
+        <motion.div
+          animate={{
+            y: hovered ? [-6, -16, -6] : [0, -10, 0],
+            rotateZ: hovered ? [-1.8, 1.8, -1.8] : [-1, 1, -1],
+            scale: hovered ? 1.04 : 1,
+          }}
+          transition={{
+            y: { duration: hovered ? 3.2 : 5.2, repeat: Infinity, ease: 'easeInOut' },
+            rotateZ: { duration: hovered ? 3.6 : 6.0, repeat: Infinity, ease: 'easeInOut' },
+            scale: { duration: 0.35, ease: 'easeOut' },
+          }}
+          className="relative w-full h-full flex flex-col items-center justify-center will-change-transform"
+        >
+          <Image
+            src="/hero-ghost-stealth-monolith.jpg"
+            alt="Ghostboard Stealth Telemetry Wraith"
+            width={800}
+            height={800}
+            priority
+            draggable={false}
+            style={{
+              WebkitMaskImage: 'radial-gradient(circle at center, black 50%, transparent 82%)',
+              maskImage: 'radial-gradient(circle at center, black 50%, transparent 82%)',
+            }}
+            className="w-auto h-full object-contain max-h-[104%] rounded-full select-none"
+          />
+        </motion.div>
       </motion.div>
     </div>
   );

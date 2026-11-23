@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { prisma, getAllUsers, getAllSessions } from '@/lib/serverDb';
-import { requireAdmin } from '@/lib/adminGuard';
+import { requireAdmin, sanitizeAdminUser } from '@/lib/adminGuard';
 import { getLiveActivePresence } from '@/lib/userActivity';
 
 export const dynamic = 'force-dynamic';
+
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, max-age=0' };
+const VALID_PLANS = ['free', 'pro', 'lifetime', 'emergency'] as const;
 
 export async function GET(req: NextRequest) {
   const authError = await requireAdmin(req);
@@ -27,14 +30,17 @@ export async function GET(req: NextRequest) {
   if (isPostgres) {
     try {
       const where: Record<string, unknown> = {};
+      const andClauses: Record<string, unknown>[] = [];
 
       if (search) {
-        where.OR = [
-          { email: { contains: search, mode: 'insensitive' } },
-          { name: { contains: search, mode: 'insensitive' } },
-          { role: { contains: search, mode: 'insensitive' } },
-          { id: { contains: search, mode: 'insensitive' } },
-        ];
+        andClauses.push({
+          OR: [
+            { email: { contains: search, mode: 'insensitive' } },
+            { name: { contains: search, mode: 'insensitive' } },
+            { role: { contains: search, mode: 'insensitive' } },
+            { id: { contains: search, mode: 'insensitive' } },
+          ],
+        });
       }
 
       if (planFilter !== 'all') {
@@ -45,10 +51,16 @@ export async function GET(req: NextRequest) {
         where.isBanned = true;
       } else if (statusFilter === 'idle') {
         const sevenDaysAgo = new Date(Date.now() - 7 * 24 * 60 * 60 * 1000);
-        where.OR = [
-          { lastActiveAt: { lt: sevenDaysAgo } },
-          { lastActiveAt: null },
-        ];
+        andClauses.push({
+          OR: [
+            { lastActiveAt: { lt: sevenDaysAgo } },
+            { lastActiveAt: null },
+          ],
+        });
+      }
+
+      if (andClauses.length > 0) {
+        where.AND = andClauses;
       }
 
       // Order By
@@ -114,18 +126,21 @@ export async function GET(req: NextRequest) {
       });
 
       if (rawArray) {
-        return NextResponse.json(enrichedUsers);
+        return NextResponse.json(enrichedUsers, { headers: NO_STORE_HEADERS });
       }
 
-      return NextResponse.json({
-        users: enrichedUsers,
-        pagination: {
-          total,
-          page,
-          limit,
-          totalPages: Math.ceil(total / limit) || 1,
+      return NextResponse.json(
+        {
+          users: enrichedUsers,
+          pagination: {
+            total,
+            page,
+            limit,
+            totalPages: Math.ceil(total / limit) || 1,
+          },
         },
-      });
+        { headers: NO_STORE_HEADERS }
+      );
     } catch {
       // Fallback to in-memory handling
     }
@@ -150,7 +165,7 @@ export async function GET(req: NextRequest) {
     else if (isIdle) status = 'idle';
 
     return {
-      ...user,
+      ...sanitizeAdminUser(user),
       sessionsCount: userSessions.length,
       questionsCount: totalQuestions,
       totalDuration,
@@ -193,21 +208,24 @@ export async function GET(req: NextRequest) {
   }
 
   if (rawArray) {
-    return NextResponse.json(filtered);
+    return NextResponse.json(filtered, { headers: NO_STORE_HEADERS });
   }
 
   const total = filtered.length;
   const paginated = filtered.slice((page - 1) * limit, page * limit);
 
-  return NextResponse.json({
-    users: paginated,
-    pagination: {
-      total,
-      page,
-      limit,
-      totalPages: Math.ceil(total / limit) || 1,
+  return NextResponse.json(
+    {
+      users: paginated,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit) || 1,
+      },
     },
-  });
+    { headers: NO_STORE_HEADERS }
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -219,13 +237,19 @@ export async function POST(req: NextRequest) {
     const { email, name, plan = 'free', role } = body;
 
     if (!email || typeof email !== 'string' || !email.includes('@')) {
-      return NextResponse.json({ error: 'Valid email is required' }, { status: 400 });
+      return NextResponse.json({ error: 'Valid email is required' }, { status: 400, headers: NO_STORE_HEADERS });
+    }
+    if (!VALID_PLANS.includes(plan)) {
+      return NextResponse.json(
+        { error: 'Invalid plan. Allowed values: free, pro, lifetime, emergency' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
     }
 
     const { createUser, getUserByEmail, isValidAppRole, updateUserRole } = await import('@/lib/serverDb');
     const existing = await getUserByEmail(email);
     if (existing) {
-      return NextResponse.json({ error: 'User with this email already exists' }, { status: 409 });
+      return NextResponse.json({ error: 'User with this email already exists' }, { status: 409, headers: NO_STORE_HEADERS });
     }
 
     const createdUser = await createUser(email, name, plan);
@@ -241,9 +265,15 @@ export async function POST(req: NextRequest) {
         role: user.role,
       });
     }
-    return NextResponse.json({ success: true, user }, { status: 201 });
+    return NextResponse.json(
+      { success: true, user: sanitizeAdminUser(user) },
+      { status: 201, headers: NO_STORE_HEADERS }
+    );
   } catch (err: unknown) {
-    return NextResponse.json({ error: (err as { message?: string })?.message || 'Failed to create user' }, { status: 500 });
+    return NextResponse.json(
+      { error: (err as { message?: string })?.message || 'Failed to create user' },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }
 
@@ -253,8 +283,14 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const { userId, plan, resetTrial, isBanned } = await req.json();
-    if (!userId) {
-      return NextResponse.json({ error: 'User ID is required' }, { status: 400 });
+    if (!userId || typeof userId !== 'string') {
+      return NextResponse.json({ error: 'User ID is required' }, { status: 400, headers: NO_STORE_HEADERS });
+    }
+    if (plan !== undefined && !VALID_PLANS.includes(plan)) {
+      return NextResponse.json(
+        { error: 'Invalid plan. Allowed values: free, pro, lifetime, emergency' },
+        { status: 400, headers: NO_STORE_HEADERS }
+      );
     }
 
     const { updateUser, updateUserPlan, banUser, resetUserSessions } = await import('@/lib/serverDb');
@@ -269,8 +305,11 @@ export async function PATCH(req: NextRequest) {
       await resetUserSessions(userId);
     }
 
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true }, { headers: NO_STORE_HEADERS });
   } catch (err: unknown) {
-    return NextResponse.json({ error: (err as { message?: string })?.message }, { status: 500 });
+    return NextResponse.json(
+      { error: (err as { message?: string })?.message },
+      { status: 500, headers: NO_STORE_HEADERS }
+    );
   }
 }

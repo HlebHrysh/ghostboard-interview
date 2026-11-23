@@ -1,11 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserBySessionToken } from '@/lib/serverDb';
 import { registerUserPresence } from '@/lib/userActivity';
-import { checkRateLimit } from '@/lib/rateLimit';
+import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
+  if (!validateOrigin(req)) {
+    return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+  }
+
   // Rate limit: 20 heartbeats per minute per client IP
   const rateLimit = await checkRateLimit(req, 20, 60000, 'client_heartbeat');
   if (!rateLimit.allowed) {
@@ -23,6 +27,9 @@ export async function POST(req: NextRequest) {
     if (token) {
       const user = await getUserBySessionToken(token);
       if (user) {
+        if (user.isBanned) {
+          return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+        }
         userId = user.id;
         userEmail = user.email;
       }

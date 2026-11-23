@@ -323,6 +323,8 @@ export function getDeepgramFallbackUrl(currentUrl: string): string {
   return currentUrl;
 }
 
+const loadedWorkletContexts = new WeakSet<AudioContext>();
+
 export class DeepgramLiveClient {
   private socket: WebSocket | null = null;
   private processor: AudioWorkletNode | null = null;
@@ -332,13 +334,18 @@ export class DeepgramLiveClient {
   private isRunning = false;
   private isReconnecting = false;
   private reconnectAttempts = 0;
+  private authRetryCount = 0;
   private generation = 0;
   private lastAudioSentTime = 0;
+  private lastActivitySentTime = 0;
+  private lastVoicedAudioSentTime = 0;
   private lastMessageReceivedTime = 0;
+  private backpressureSince = 0;
   private options: DeepgramLiveOptions | null = null;
   private internalAudioContext: AudioContext | null = null;
   private activeAudioContext: AudioContext | null = null;
   private sourceNode: AudioNode | null = null;
+  private ownsSourceNode = false;
   private boundOnlineHandler: (() => void) | null = null;
   private currentWsUrl: string | null = null;
 
@@ -366,6 +373,21 @@ export class DeepgramLiveClient {
 
   public getPendingAudioQueue(): ArrayBuffer[] {
     return [...this.pendingAudioQueue];
+  }
+
+  private normalizeLanguageCode(lang?: string): string {
+    if (!lang || lang === 'auto') return 'multi';
+    if (lang === 'ua') return 'uk';
+    return lang;
+  }
+
+  private hasSpeechEnergy(buffer: ArrayBuffer): boolean {
+    if (buffer.byteLength < 2) return false;
+    const view = new Int16Array(buffer, 0, Math.floor(buffer.byteLength / 2));
+    for (let i = 0; i < view.length; i += 8) {
+      if (Math.abs(view[i]) > 400) return true;
+    }
+    return false;
   }
 
   private sendDiag(msg: string) {
@@ -431,25 +453,48 @@ export class DeepgramLiveClient {
         ? (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
         : data;
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
+      if (this.socket.bufferedAmount > 256 * 1024) {
+        if (this.backpressureSince === 0) {
+          this.backpressureSince = Date.now();
+        }
+        console.warn('[Deepgram] Backpressure: socket.bufferedAmount > 256KB, dropping chunk');
+        return;
+      }
+      this.backpressureSince = 0;
+
       while (this.pendingAudioQueue.length > 0) {
         const queued = this.pendingAudioQueue.shift();
         if (queued) {
           try {
             this.socket.send(queued);
-            this.lastAudioSentTime = Date.now();
+            const now = Date.now();
+            this.lastAudioSentTime = now;
+            this.lastActivitySentTime = now;
+            if (this.hasSpeechEnergy(queued)) {
+              this.lastVoicedAudioSentTime = now;
+            }
           } catch {
-            break;
+            if (this.pendingAudioQueue.length < DeepgramLiveClient.MAX_BUFFERED_CHUNKS) {
+              this.pendingAudioQueue.unshift(queued);
+            }
+            this.enqueuePendingAudio(buffer);
+            return;
           }
         }
       }
       try {
         this.socket.send(buffer);
-        this.lastAudioSentTime = Date.now();
+        const now = Date.now();
+        this.lastAudioSentTime = now;
+        this.lastActivitySentTime = now;
+        if (this.hasSpeechEnergy(buffer)) {
+          this.lastVoicedAudioSentTime = now;
+        }
       } catch {
         // Socket closing, buffer for next reconnect
         this.enqueuePendingAudio(buffer);
       }
-    } else if (this.shouldReconnect || (this.socket && this.socket.readyState === WebSocket.CONNECTING) || !this.socket) {
+    } else if (this.shouldReconnect || (this.socket && this.socket.readyState === WebSocket.CONNECTING)) {
       this.enqueuePendingAudio(buffer);
     }
   }
@@ -463,6 +508,13 @@ export class DeepgramLiveClient {
 
   public async setLanguage(newLang: string): Promise<void> {
     if (!this.options) return;
+    const prevNormalized = this.normalizeLanguageCode(this.options.language);
+    const nextNormalized = this.normalizeLanguageCode(newLang);
+    if (prevNormalized === nextNormalized && this.isConnected()) {
+      this.options.language = newLang;
+      return;
+    }
+
     console.log('[Deepgram] Switching live speech language to:', newLang);
     this.options.language = newLang;
     this.currentWsUrl = null;
@@ -478,6 +530,7 @@ export class DeepgramLiveClient {
       this.isRunning = true;
       this.isReconnecting = false;
       this.reconnectAttempts = 0;
+      this.authRetryCount = 0;
       await this.connectWebSocket(this.activeAudioContext, this.sourceNode, this.options, gen);
     }
   }
@@ -496,6 +549,7 @@ export class DeepgramLiveClient {
     this.isRunning = true;
     this.isReconnecting = false;
     this.reconnectAttempts = 0;
+    this.authRetryCount = 0;
     if (this.options) {
       await this.connectWebSocket(this.activeAudioContext || undefined, this.sourceNode || undefined, this.options, gen);
     }
@@ -511,6 +565,8 @@ export class DeepgramLiveClient {
     this.isRunning = true;
     this.isReconnecting = false;
     this.reconnectAttempts = 0;
+    this.authRetryCount = 0;
+    this.ownsSourceNode = false;
     this.setupOnlineListener();
     return this.connectWebSocket(undefined, undefined, this.options);
   }
@@ -524,12 +580,23 @@ export class DeepgramLiveClient {
     options: DeepgramLiveOptions
   ): Promise<void> {
     this.stop();
+    return this.startWithNodeInternal(audioContext, sourceNode, options, false);
+  }
+
+  private async startWithNodeInternal(
+    audioContext: AudioContext,
+    sourceNode: AudioNode,
+    options: DeepgramLiveOptions,
+    ownsSourceNode: boolean
+  ): Promise<void> {
     this.options = options;
     this.isRunning = true;
     this.isReconnecting = false;
     this.reconnectAttempts = 0;
+    this.authRetryCount = 0;
     this.activeAudioContext = audioContext;
     this.sourceNode = sourceNode;
+    this.ownsSourceNode = ownsSourceNode;
 
     this.setupOnlineListener();
 
@@ -577,6 +644,8 @@ export class DeepgramLiveClient {
 
     // Dynamically retrieve fresh token for every connection attempt
     const cleanApiKey = (await this.resolveFreshApiKey()).replace(/^["']|["']$/g, '');
+    if (gen !== this.generation || !this.isRunning) return;
+
     const { language = 'auto' } = options;
     if (!cleanApiKey) {
       options.onStatusChange?.('error');
@@ -587,17 +656,22 @@ export class DeepgramLiveClient {
     if (audioContext) {
       if (audioContext.state === 'suspended') {
         await audioContext.resume().catch((e) => console.warn('AudioContext resume issue:', e));
+        if (gen !== this.generation || !this.isRunning) return;
       }
 
-      try {
-        await audioContext.audioWorklet.addModule('/pcm-worklet.js');
-      } catch (e) {
-        console.warn('[Deepgram] AudioWorklet module load notice:', e);
+      if (audioContext.audioWorklet && !loadedWorkletContexts.has(audioContext)) {
+        try {
+          await audioContext.audioWorklet.addModule('/pcm-worklet.js');
+          loadedWorkletContexts.add(audioContext);
+        } catch (e) {
+          console.warn('[Deepgram] AudioWorklet module load notice:', e);
+        }
+        if (gen !== this.generation || !this.isRunning) return;
       }
     }
 
     const sampleRate = options.sampleRate || 16000;
-    const targetLang = language === 'auto' ? 'multi' : language;
+    const targetLang = this.normalizeLanguageCode(language);
 
     if (!this.currentWsUrl) {
       const customTerms = options.customKeyterms ?? options.customStackOrCv ?? options.keyterms;
@@ -607,6 +681,8 @@ export class DeepgramLiveClient {
 
     this.sendDiag(`[DG-CONNECT] gen=${gen} len=${wsUrl.length} keyLen=${cleanApiKey.length} lang=${targetLang} sampleRate=${sampleRate}`);
     console.log('[Deepgram] Connecting Live WebSocket (gen: %d). SampleRate: %d, lang: %s, url: %s', gen, sampleRate, targetLang, wsUrl);
+
+    this.cleanupSocketOnly();
 
     let hasOpened = false;
     this.socket = new WebSocket(wsUrl, ['token', cleanApiKey]);
@@ -621,8 +697,13 @@ export class DeepgramLiveClient {
 
       hasOpened = true;
       this.currentWsUrl = null; // Reset fallback cascade on success
-      this.lastMessageReceivedTime = Date.now();
+      const openNow = Date.now();
+      this.lastMessageReceivedTime = openNow;
       this.lastAudioSentTime = 0;
+      this.lastActivitySentTime = openNow;
+      this.lastVoicedAudioSentTime = 0;
+      this.backpressureSince = 0;
+      this.authRetryCount = 0;
       this.sendDiag('[DG-OPEN] WebSocket connected successfully!');
       console.log('[Deepgram] Live WebSocket Connected successfully (gen: %d)!', gen);
       this.isReconnecting = false;
@@ -633,11 +714,19 @@ export class DeepgramLiveClient {
       // Flush any pre-connect buffered audio frames immediately upon socket open
       while (this.pendingAudioQueue.length > 0) {
         const queued = this.pendingAudioQueue.shift();
-        if (queued && this.socket) {
+        if (queued && this.socket && this.socket.readyState === WebSocket.OPEN) {
           try {
             this.socket.send(queued);
-            this.lastAudioSentTime = Date.now();
+            const sentNow = Date.now();
+            this.lastAudioSentTime = sentNow;
+            this.lastActivitySentTime = sentNow;
+            if (this.hasSpeechEnergy(queued)) {
+              this.lastVoicedAudioSentTime = sentNow;
+            }
           } catch {
+            if (this.pendingAudioQueue.length < DeepgramLiveClient.MAX_BUFFERED_CHUNKS) {
+              this.pendingAudioQueue.unshift(queued);
+            }
             break;
           }
         }
@@ -648,29 +737,37 @@ export class DeepgramLiveClient {
       }
       options.onOpen?.();
 
-      // Smart KeepAlive: Send {"type":"KeepAlive"} ONLY if no audio has been sent for > 5 seconds
+      // Smart KeepAlive: Send {"type":"KeepAlive"} ONLY if no audio or KeepAlive has been sent for > 5 seconds
       if (this.keepAliveTimer) clearInterval(this.keepAliveTimer);
       this.keepAliveTimer = setInterval(() => {
-        if (gen !== this.generation) return;
+        if (gen !== this.generation || !this.isRunning) return;
         if (this.socket && this.socket.readyState === WebSocket.OPEN) {
-          if (Date.now() - this.lastAudioSentTime >= 5000) {
+          const now = Date.now();
+          if (now - this.lastActivitySentTime >= 5000) {
             try {
               this.socket.send(JSON.stringify({ type: 'KeepAlive' }));
-              this.lastAudioSentTime = Date.now();
+              this.lastActivitySentTime = now;
             } catch {}
           }
         }
       }, 1000);
 
-      // Dead Socket Watchdog: If sending audio actively, but 0 incoming messages from Deepgram for > 10 seconds, force reconnect
+      // Dead Socket Watchdog: Only trigger if voiced speech is actively flowing with 0 Deepgram frames for > 15s,
+      // or if socket.bufferedAmount remains saturated (>256KB) for > 8s. Silence never triggers false reconnects.
       if (this.watchdogTimer) clearInterval(this.watchdogTimer);
       this.watchdogTimer = setInterval(() => {
-        if (gen !== this.generation) return;
+        if (gen !== this.generation || !this.isRunning) return;
         if (this.socket && this.socket.readyState === WebSocket.OPEN) {
           const now = Date.now();
-          const isAudioActivelySending = this.lastAudioSentTime > 0 && (now - this.lastAudioSentTime < 4000);
-          if (isAudioActivelySending && (now - this.lastMessageReceivedTime > 10_000)) {
-            console.warn('[Deepgram] Watchdog: No incoming messages for >10s while sending audio. Half-open socket detected, forcing reconnect.');
+          const isVoicedAudioActivelySending =
+            this.lastVoicedAudioSentTime > 0 && now - this.lastVoicedAudioSentTime < 4000;
+          const isSpeechHung =
+            isVoicedAudioActivelySending && now - this.lastMessageReceivedTime > 15_000;
+          const isBackpressureWedged =
+            this.backpressureSince > 0 && now - this.backpressureSince > 8_000;
+
+          if (isSpeechHung || isBackpressureWedged) {
+            console.warn('[Deepgram] Watchdog: Half-open or stalled socket detected, forcing reconnect.');
             this.reconnect().catch((err) => console.warn('[Deepgram] Watchdog reconnect failed:', err));
           }
         }
@@ -680,6 +777,9 @@ export class DeepgramLiveClient {
       if (audioContext && sourceNode) {
         try {
           if (this.processor) {
+            try { this.processor.port.postMessage('stop'); } catch {}
+            try { this.processor.port.onmessage = null; } catch {}
+            try { sourceNode.disconnect(this.processor); } catch {}
             try { this.processor.disconnect(); } catch {}
             this.processor = null;
           }
@@ -690,16 +790,20 @@ export class DeepgramLiveClient {
 
             // Backpressure Guard: Drop chunk if buffer exceeds 256KB to avoid browser tab OOM under stuck TCP
             if (this.socket && this.socket.readyState === WebSocket.OPEN && this.socket.bufferedAmount > 256 * 1024) {
+              if (this.backpressureSince === 0) {
+                this.backpressureSince = Date.now();
+              }
               console.warn('[Deepgram] Backpressure: socket.bufferedAmount > 256KB, dropping chunk');
               return;
             }
+            this.backpressureSince = 0;
 
             try {
               const data = e.data instanceof ArrayBuffer ? e.data : (e.data?.buffer || e.data);
               if (data instanceof ArrayBuffer || data instanceof Int16Array) {
                 this.sendAudio(data);
               }
-            } catch (err) {}
+            } catch {}
           };
 
           sourceNode.connect(this.processor);
@@ -741,7 +845,7 @@ export class DeepgramLiveClient {
             }
           }
         }
-      } catch (err) {
+      } catch {
         // Ignore malformed frames
       }
     };
@@ -764,8 +868,14 @@ export class DeepgramLiveClient {
 
       this.isReconnecting = false;
 
-      // Handle unrecoverable auth failures
+      // Handle auth failures: allow 1 fresh-token rotation retry when dynamic getApiKey provider is used
       if (event.code === 4001 || event.code === 4002 || event.code === 4003 || event.code === 1008) {
+        if (this.isRunning && options.getApiKey && this.authRetryCount < 1) {
+          this.authRetryCount++;
+          console.warn(`[Deepgram] Auth close (${event.code}); rotating dynamic token and retrying once.`);
+          this.scheduleReconnect();
+          return;
+        }
         console.error('[Deepgram] Authentication or authorization error. Not reconnecting.');
         this.isRunning = false;
         options.onStatusChange?.('closed');
@@ -841,6 +951,7 @@ export class DeepgramLiveClient {
     options: DeepgramLiveOptions,
     existingAudioContext?: AudioContext
   ): Promise<void> {
+    this.stop();
     const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
     const ctx = existingAudioContext || new AudioCtx();
     if (!existingAudioContext) {
@@ -850,7 +961,7 @@ export class DeepgramLiveClient {
       await ctx.resume().catch(() => {});
     }
     const source = ctx.createMediaStreamSource(stream);
-    return this.startWithNode(ctx, source, options);
+    return this.startWithNodeInternal(ctx, source, options, true);
   }
 
   public async start(stream: MediaStream, options: DeepgramLiveOptions): Promise<void> {
@@ -858,9 +969,21 @@ export class DeepgramLiveClient {
   }
 
   public stop(): void {
+    const wasActive =
+      this.isRunning ||
+      this.isReconnecting ||
+      this.socket !== null ||
+      this.processor !== null ||
+      this.reconnectTimer !== null;
+    if (wasActive) {
+      this.generation++;
+    }
+
     this.isRunning = false;
     this.isReconnecting = false;
     this.reconnectAttempts = 0;
+    this.authRetryCount = 0;
+    this.backpressureSince = 0;
     this.pendingAudioQueue = [];
 
     if (this.reconnectTimer) {
@@ -883,16 +1006,15 @@ export class DeepgramLiveClient {
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       try {
         this.socket.send(JSON.stringify({ type: 'CloseStream' }));
-        this.socket.close();
       } catch {}
     }
-    this.socket = null;
     this.cleanup();
     this.options?.onStatusChange?.('closed');
     this.options?.onStateChange?.('disconnected');
   }
 
   private cleanupSocketOnly(): void {
+    this.backpressureSince = 0;
     if (this.keepAliveTimer) {
       clearInterval(this.keepAliveTimer);
       this.keepAliveTimer = null;
@@ -902,6 +1024,15 @@ export class DeepgramLiveClient {
       this.watchdogTimer = null;
     }
     if (this.processor) {
+      try {
+        this.processor.port.postMessage('stop');
+      } catch {}
+      try {
+        this.processor.port.onmessage = null;
+      } catch {}
+      try {
+        this.sourceNode?.disconnect(this.processor);
+      } catch {}
       try {
         this.processor.disconnect();
       } catch {}
@@ -922,18 +1053,20 @@ export class DeepgramLiveClient {
   private cleanup(): void {
     this.cleanupSocketOnly();
 
-    if (this.sourceNode) {
+    if (this.sourceNode && this.ownsSourceNode) {
       try {
         this.sourceNode.disconnect();
       } catch {}
-      this.sourceNode = null;
     }
+    this.sourceNode = null;
+    this.activeAudioContext = null;
+    this.ownsSourceNode = false;
 
     if (this.internalAudioContext && this.internalAudioContext.state !== 'closed') {
       try {
-        this.internalAudioContext.close();
+        void this.internalAudioContext.close().catch(() => {});
       } catch {}
-      this.internalAudioContext = null;
     }
+    this.internalAudioContext = null;
   }
 }

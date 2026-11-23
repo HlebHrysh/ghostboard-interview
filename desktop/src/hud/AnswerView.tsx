@@ -199,7 +199,7 @@ const CodeBlock = memo(function CodeBlock({
                   <span className="w-6 shrink-0 select-none pt-0.5 text-right font-mono text-[11px] tabular-nums text-zinc-600 group-hover:text-emerald-300">
                     {i + 1}
                   </span>
-                  <div className="min-w-0 flex-1">
+                  <div className="min-w-0 flex-1 whitespace-pre">
                     {lineTokens.map((t, j) => (
                       <span key={j} className={TOKEN_CLASS[t.kind]}>
                         {t.value}
@@ -408,12 +408,25 @@ export const AnswerView = memo(function AnswerView({
             <PhaseLabel n={1}>Скажіть вголос</PhaseLabel>
             <div className="relative min-h-[64px] rounded-xl border border-white/[0.1] border-l-2 border-l-emerald-400 bg-[#141418] p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]">
               {parsed.hook ? (
-                <p className="pr-24 text-[max(18px,calc(var(--hud-font,16px)*1.125))] font-medium leading-[28px] tracking-[-0.01em] text-white antialiased">
+                <div className="pr-24 space-y-2.5 text-[max(18px,calc(var(--hud-font,16px)*1.125))] font-medium leading-[28px] tracking-[-0.01em] text-white antialiased">
                   {hookTokens.map((b, i) =>
-                    b.type !== 'code' ? <Inline key={i} tokens={b.tokens} bilingual={isBilingual} /> : null
+                    b.type === 'code' ? (
+                      <CodeBlock
+                        key={i}
+                        lang={b.lang}
+                        code={b.code}
+                        open={b.open && streaming}
+                        onExplainLine={(lineIdx, lineText) => onExplainLine?.(answer.id, lineIdx, lineText)}
+                        lineExplanations={answer.lineExplanations}
+                      />
+                    ) : (
+                      <p key={i}>
+                        <Inline tokens={b.tokens} bilingual={isBilingual} />
+                        {i === hookTokens.length - 1 && <Caret on={streaming && parsed.phase <= 1} />}
+                      </p>
+                    )
                   )}
-                  <Caret on={streaming && parsed.phase <= 1} />
-                </p>
+                </div>
               ) : (
                 <SkeletonLines lines={2} />
               )}
@@ -476,18 +489,31 @@ export const AnswerView = memo(function AnswerView({
                       >
                         {isDone ? <Check size={11} /> : i + 1}
                       </span>
-                      <p
-                        className={`min-w-0 text-[max(15px,calc(var(--hud-font,16px)*0.94))] leading-[1.55] antialiased ${
+                      <div
+                        className={`min-w-0 flex-1 space-y-2 text-[max(15px,calc(var(--hud-font,16px)*0.94))] leading-[1.55] antialiased ${
                           isActive ? 'text-white font-medium' : 'text-zinc-200'
                         } ${isDone ? 'line-through decoration-white/30 text-zinc-400' : ''}`}
                       >
                         {blocks.map((b, j) =>
-                          b.type !== 'code' ? (
-                            <Inline key={j} tokens={b.tokens} anchorPill bilingual={isBilingual} />
-                          ) : null
+                          b.type === 'code' ? (
+                            <CodeBlock
+                              key={j}
+                              lang={b.lang}
+                              code={b.code}
+                              open={b.open && streaming}
+                              onExplainLine={(lineIdx, lineText) => onExplainLine?.(answer.id, lineIdx, lineText)}
+                              lineExplanations={answer.lineExplanations}
+                            />
+                          ) : (
+                            <p key={j}>
+                              <Inline tokens={b.tokens} anchorPill bilingual={isBilingual} />
+                              {j === blocks.length - 1 && (
+                                <Caret on={streaming && parsed.phase === 2 && i === pillarBlocks.length - 1} />
+                              )}
+                            </p>
+                          )
                         )}
-                        <Caret on={streaming && parsed.phase === 2 && i === pillarBlocks.length - 1} />
-                      </p>
+                      </div>
                     </div>
                   );
                 })}

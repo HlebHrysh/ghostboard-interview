@@ -1,7 +1,6 @@
 import { useState, useRef, useCallback, useEffect } from 'react';
 import { toast } from 'sonner';
 import { TabAudioCapture } from '@/lib/tabAudioCapture';
-import { DeepgramLiveClient } from '@/lib/deepgramLive';
 import type { CandidateProfile } from '@/components/CandidateProfileModal';
 
 export type AudioCaptureMode = 'interviewer_only' | 'both_split' | 'mic_only';
@@ -77,9 +76,12 @@ export function useAudioCapture({
   }, []);
 
   const isCapturingRef = useRef<boolean>(false);
+  const captureEpochRef = useRef<number>(0);
   const tabCaptureRef = useRef<TabAudioCapture | null>(null);
-  const deepgramApiKeyRef = useRef<string>('');
-  
+  const deepgramTokenRef = useRef<{ key: string; expiresAt: number } | null>(null);
+  const inFlightTokenFetchRef = useRef<Promise<string> | null>(null);
+  const wakeLockRef = useRef<{ release?: () => Promise<void> } | null>(null);
+
   const silenceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const candidateSilenceTimeoutRef = useRef<NodeJS.Timeout | null>(null);
   const sessionStartTimeRef = useRef<number>(0);
@@ -87,7 +89,56 @@ export function useAudioCapture({
   const warnedAboutLimitRef = useRef<boolean>(false);
   const lastVolUpdateRef = useRef<number>(0);
 
-  // 1. Initialize preferred source and pre-fetch Deepgram token on mount
+  const getDynamicDeepgramKey = useCallback(async (): Promise<string> => {
+    const now = Date.now();
+    if (deepgramTokenRef.current && deepgramTokenRef.current.expiresAt > now + 15_000) {
+      return deepgramTokenRef.current.key;
+    }
+
+    if (inFlightTokenFetchRef.current) {
+      return inFlightTokenFetchRef.current;
+    }
+
+    const fetchPromise = (async (): Promise<string> => {
+      try {
+        const res = await fetch('/api/ai/deepgram', {
+          method: 'GET',
+          cache: 'no-store',
+          headers: { 'x-ghostboard-client': 'studio-session' },
+        });
+        if (!res.ok) {
+          deepgramTokenRef.current = null;
+          return '';
+        }
+        const data = (await res.json().catch(() => null)) as { apiKey?: string; ttlSeconds?: number } | null;
+        const clean = (data?.apiKey || '').trim().replace(/^["']|["']$/g, '');
+        if (!clean) {
+          deepgramTokenRef.current = null;
+          return '';
+        }
+        const ttlMs =
+          typeof data?.ttlSeconds === 'number' && data.ttlSeconds > 0
+            ? Math.min(60_000, data.ttlSeconds * 1000)
+            : 60_000;
+        deepgramTokenRef.current = {
+          key: clean,
+          expiresAt: Date.now() + ttlMs,
+        };
+        return clean;
+      } catch (e) {
+        console.warn('[useAudioCapture] Dynamic Deepgram key fetch error:', e);
+        deepgramTokenRef.current = null;
+        return '';
+      } finally {
+        inFlightTokenFetchRef.current = null;
+      }
+    })();
+
+    inFlightTokenFetchRef.current = fetchPromise;
+    return fetchPromise;
+  }, []);
+
+  // 1. Purge any legacy persisted Deepgram keys from browser storage and pre-fetch an ephemeral in-memory token
   // Pre-fetching is crucial so getDisplayMedia() never gets blocked by network latency!
   useEffect(() => {
     try {
@@ -96,39 +147,12 @@ export function useAudioCapture({
         setAudioSourceState(savedSrc);
         audioSourceRef.current = savedSrc;
       }
-      const sessionKey = sessionStorage.getItem('ghostboard_deepgram_token');
-      if (sessionKey) {
-        deepgramApiKeyRef.current = sessionKey.trim();
-      } else {
-        const cachedKey = localStorage.getItem('ghostboard_deepgram_api_key');
-        if (cachedKey) {
-          deepgramApiKeyRef.current = cachedKey.trim();
-        }
-      }
+      sessionStorage.removeItem('ghostboard_deepgram_token');
+      localStorage.removeItem('ghostboard_deepgram_api_key');
     } catch {}
 
-    const prefetchKey = async () => {
-      // If already present in memory or sessionStorage, avoid duplicate network calls
-      if (deepgramApiKeyRef.current) return;
-      try {
-        const res = await fetch('/api/ai/deepgram', {
-          headers: { 'x-ghostboard-client': 'studio-session' },
-        });
-        const data = await res.json();
-        if (data?.apiKey) {
-          const clean = data.apiKey.trim().replace(/^["']|["']$/g, '');
-          deepgramApiKeyRef.current = clean;
-          try {
-            sessionStorage.setItem('ghostboard_deepgram_token', clean);
-            localStorage.setItem('ghostboard_deepgram_api_key', clean);
-          } catch {}
-        }
-      } catch (e) {
-        console.warn('[useAudioCapture] Pre-fetching Deepgram key failed:', e);
-      }
-    };
-    prefetchKey();
-  }, []);
+    void getDynamicDeepgramKey();
+  }, [getDynamicDeepgramKey]);
 
   // 2. Listen for cross-OS audio events dispatched by TabAudioCapture
   useEffect(() => {
@@ -147,18 +171,57 @@ export function useAudioCapture({
         setHasTabAudio(detail.hasTabAudio);
       }
     };
+    const handleAudioDisconnected = (e: Event) => {
+      const reason = (e as CustomEvent<{ reason?: 'tab' | 'mic' }>).detail?.reason;
+      if (!isCapturingRef.current) return;
+      captureEpochRef.current++;
+      if (tabCaptureRef.current) {
+        tabCaptureRef.current.stopCapture();
+        tabCaptureRef.current = null;
+      }
+      if (wakeLockRef.current) {
+        const sentinel = wakeLockRef.current;
+        wakeLockRef.current = null;
+        void sentinel.release?.().catch(() => {});
+      }
+      isCapturingRef.current = false;
+      setIsCapturing(false);
+      setSttStatus('disconnected');
+      setLiveVolume(0);
+      setInterviewerVolume(0);
+      setCandidateVolume(0);
+      if (sessionTimerRef.current) {
+        clearInterval(sessionTimerRef.current);
+        sessionTimerRef.current = null;
+      }
+      toast.error(
+        reason === 'mic'
+          ? 'Микрофон отключен. Проверьте устройство/разрешения браузера и нажмите Start для возобновления.'
+          : 'Трансляция вкладки остановлена. Нажмите Start, чтобы снова выбрать вкладку или микрофон.',
+        { id: 'audio-disconnected-toast', duration: 6000 }
+      );
+    };
     window.addEventListener('ghostboard:audio_toast', handleAudioToast as EventListener);
     window.addEventListener('ghostboard:tab_audio_status', handleTabAudioStatus as EventListener);
+    window.addEventListener('ghostboard:audio_disconnected', handleAudioDisconnected as EventListener);
     return () => {
       window.removeEventListener('ghostboard:audio_toast', handleAudioToast as EventListener);
       window.removeEventListener('ghostboard:tab_audio_status', handleTabAudioStatus as EventListener);
+      window.removeEventListener('ghostboard:audio_disconnected', handleAudioDisconnected as EventListener);
     };
   }, []);
 
-  const requestWakeLock = async () => {
+  const requestWakeLock = async (epoch: number) => {
     try {
       if (typeof navigator !== 'undefined' && 'wakeLock' in navigator) {
-        (window as unknown as { wakeLockRef?: unknown }).wakeLockRef = await (navigator as unknown as { wakeLock: { request: (type: string) => Promise<unknown> } }).wakeLock.request('screen');
+        const sentinel = await (navigator as unknown as {
+          wakeLock: { request: (type: string) => Promise<{ release?: () => Promise<void> }> };
+        }).wakeLock.request('screen');
+        if (captureEpochRef.current !== epoch || !isCapturingRef.current) {
+          await sentinel?.release?.().catch(() => {});
+          return;
+        }
+        wakeLockRef.current = sentinel;
       }
     } catch {}
   };
@@ -175,6 +238,7 @@ export function useAudioCapture({
   };
 
   const stopCapture = useCallback(() => {
+    captureEpochRef.current++;
     isCapturingRef.current = false;
     setIsCapturing(false);
     setLiveVolume(0);
@@ -193,6 +257,12 @@ export function useAudioCapture({
       candidateSilenceTimeoutRef.current = null;
     }
 
+    if (wakeLockRef.current) {
+      const sentinel = wakeLockRef.current;
+      wakeLockRef.current = null;
+      void sentinel.release?.().catch(() => {});
+    }
+
     if (tabCaptureRef.current) {
       try {
         tabCaptureRef.current.stopCapture();
@@ -201,8 +271,6 @@ export function useAudioCapture({
       }
       tabCaptureRef.current = null;
     }
-
-
 
     if (sessionTimerRef.current) {
       clearInterval(sessionTimerRef.current);
@@ -216,31 +284,18 @@ export function useAudioCapture({
     }).catch(() => {});
   }, []);
 
-  const getDynamicDeepgramKey = useCallback(async (): Promise<string> => {
-    try {
-      const res = await fetch('/api/ai/deepgram', {
-        headers: { 'x-ghostboard-client': 'studio-session' },
-      });
-      const data = await res.json();
-      const clean = (data?.apiKey || '').trim().replace(/^["']|["']$/g, '');
-      if (clean) {
-        deepgramApiKeyRef.current = clean;
-        try {
-          sessionStorage.setItem('ghostboard_deepgram_token', clean);
-          localStorage.setItem('ghostboard_deepgram_api_key', clean);
-        } catch {}
-      }
-      return clean;
-    } catch (e) {
-      console.warn('[useAudioCapture] Dynamic Deepgram key fetch error:', e);
-      return deepgramApiKeyRef.current || '';
-    }
-  }, []);
+  useEffect(() => {
+    return () => {
+      stopCapture();
+    };
+  }, [stopCapture]);
 
   const startCapture = useCallback(async (sourceParam?: 'mic' | 'tab' | unknown) => {
-    if (isCapturingRef.current) {
+    if (isCapturingRef.current || tabCaptureRef.current) {
       stopCapture();
     }
+
+    const myEpoch = ++captureEpochRef.current;
 
     // Determine target source: in interviewer_only mode NEVER allow mic capture
     const requested: 'mic' | 'tab' =
@@ -250,30 +305,18 @@ export function useAudioCapture({
     const source: 'mic' | 'tab' =
       audioModeRef.current === 'interviewer_only' ? 'tab' : requested;
 
-    // Check cached Deepgram key
-    if (!deepgramApiKeyRef.current) {
-      try {
-        const sessionKey = sessionStorage.getItem('ghostboard_deepgram_token');
-        if (sessionKey) {
-          deepgramApiKeyRef.current = sessionKey.trim();
-        } else {
-          const fallback = localStorage.getItem('ghostboard_deepgram_api_key');
-          if (fallback) deepgramApiKeyRef.current = fallback.trim();
-        }
-      } catch {}
-    }
-
     isCapturingRef.current = true;
     setIsCapturing(true);
-    requestWakeLock();
+    void requestWakeLock(myEpoch);
 
     if (source === 'tab') {
       toast.info('Оберіть вкладку зустрічі (Google Meet / Zoom / YouTube) у вікні браузера', { duration: 4000 });
     }
 
+    const localTabCapture = new TabAudioCapture();
+    tabCaptureRef.current = localTabCapture;
+
     try {
-      tabCaptureRef.current = new TabAudioCapture();
-      
       // Strict Channel Isolation: If audioMode is 'interviewer_only', never request or attach the microphone!
       const shouldIncludeMic =
         audioModeRef.current !== 'interviewer_only' &&
@@ -290,15 +333,21 @@ export function useAudioCapture({
           ].filter((s): s is string => Boolean(s))
         : [];
 
-      await tabCaptureRef.current.startCapture({
+      const freshCachedKey =
+        deepgramTokenRef.current && deepgramTokenRef.current.expiresAt > Date.now() + 15_000
+          ? deepgramTokenRef.current.key
+          : '';
+
+      await localTabCapture.startCapture({
         source,
         includeMic: shouldIncludeMic,
-        deepgramApiKey: deepgramApiKeyRef.current,
+        deepgramApiKey: freshCachedKey,
         getDeepgramApiKey: getDynamicDeepgramKey,
         speechLanguage: speechLanguageRef.current,
         customStackOrCv,
         onConnectionStateChange: handleSttStatusChange,
         onVolumeChange: (vol, candVol = 0) => {
+          if (captureEpochRef.current !== myEpoch) return;
           volumeRef.current = { volume: Math.max(vol, candVol), interviewer: vol, candidate: candVol };
           if (!trackVolumeInStateRef.current) return;
           const now = Date.now();
@@ -310,6 +359,7 @@ export function useAudioCapture({
           }
         },
         onLiveTranscript: (text: string, isFinal: boolean, speechFinal: boolean, speaker = 'interviewer') => {
+          if (captureEpochRef.current !== myEpoch) return;
           if (!text || !text.trim()) return;
           const trimmed = text.trim();
           if (speaker === 'candidate') {
@@ -346,13 +396,12 @@ export function useAudioCapture({
         },
       });
 
-      // If user clicked stop while permission dialog was open, abort
-      if (!isCapturingRef.current) {
-        if (tabCaptureRef.current) {
-          tabCaptureRef.current.stopCapture();
+      // If user clicked stop or another startCapture superseded this one while permission dialog was open, abort cleanly
+      if (captureEpochRef.current !== myEpoch || !isCapturingRef.current) {
+        localTabCapture.stopCapture();
+        if (tabCaptureRef.current === localTabCapture) {
           tabCaptureRef.current = null;
         }
-        setIsCapturing(false);
         return;
       }
 
@@ -361,11 +410,12 @@ export function useAudioCapture({
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ action: 'STATUS', isCapturing: true }),
       }).catch(() => {});
-      
+
       sessionStartTimeRef.current = Date.now();
       warnedAboutLimitRef.current = false;
       if (sessionTimerRef.current) clearInterval(sessionTimerRef.current);
       sessionTimerRef.current = setInterval(() => {
+        if (captureEpochRef.current !== myEpoch) return;
         const elapsed = Math.floor((Date.now() - sessionStartTimeRef.current) / 1000);
         setSessionDuration(elapsed);
 
@@ -381,10 +431,16 @@ export function useAudioCapture({
         }
       }, 1000);
     } catch (err: unknown) {
-      stopCapture();
-      toast.error((err as { message?: string })?.message || 'Не вдалося підключитися до звуку. Перевірте дозволи.');
+      localTabCapture.stopCapture();
+      if (captureEpochRef.current === myEpoch) {
+        if (tabCaptureRef.current === localTabCapture) {
+          tabCaptureRef.current = null;
+        }
+        stopCapture();
+        toast.error((err as { message?: string })?.message || 'Не вдалося підключитися до звуку. Перевірте дозволи.');
+      }
     }
-  }, [onLiveTranscript, setShowTrialLimitModal, setSessionDuration, stopCapture, userPlanRef, speechLanguageRef, getDynamicDeepgramKey]);
+  }, [onLiveTranscript, setShowTrialLimitModal, setSessionDuration, stopCapture, userPlanRef, speechLanguageRef, candidateProfileRef, getDynamicDeepgramKey]);
 
   const handleManualReconnect = useCallback(() => {
     if (!isCapturingRef.current) {

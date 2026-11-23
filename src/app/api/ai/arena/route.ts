@@ -1,7 +1,8 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
-import { checkRateLimit } from '@/lib/rateLimit';
-import { makeSessionPublic } from '@/lib/serverDb';
+import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { makeSessionPublic, saveInterviewSession } from '@/lib/serverDb';
 import { generateArenaEvaluationFallback, normalizeEvaluationResult } from './evaluationHelper';
 
 const TRACK_PROFILES: Record<string, { title: string; skills: string }> = {
@@ -47,6 +48,10 @@ const LANG_DIRECTIVES: Record<string, string> = {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+    }
+
     const rateLimit = await checkRateLimit(req, 20, 60000, 'arena_session');
     if (!rateLimit.allowed) {
       return NextResponse.json({ error: 'Забагато запитів. Будь ласка, зачекайте хвилину.' }, { status: 429 });
@@ -63,6 +68,12 @@ export async function POST(req: NextRequest) {
       return NextResponse.json(
         { error: 'Unauthorized: Authentication required to enter Ghostboard Arena.', code: 'AUTH_REQUIRED' },
         { status: 401 }
+      );
+    }
+    if (user.isBanned) {
+      return NextResponse.json(
+        { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403 }
       );
     }
 
@@ -451,7 +462,7 @@ Return ONLY valid JSON:
       // Clean slug: e.g. "alex-senior-frontend-94a2"
       const cleanName = candidateName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'dev';
       const cleanTrack = resolvedRole.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 12) || 'track';
-      const randomSuffix = Math.random().toString(36).substring(2, 6);
+      const randomSuffix = crypto.randomBytes(3).toString('hex');
       const slug = `${cleanName}-${resolvedLevel.toLowerCase().slice(0, 4)}-${cleanTrack}-${totalOverall}-${randomSuffix}`;
 
       // Calculate percentile: e.g. 90 score -> Top 5%, 95 -> Top 2%
@@ -518,23 +529,24 @@ ${targetDirective}`;
         summaryFeedback,
       };
 
-      // Persist to serverDb / memPublicScorecards for instant public retrieval
-      const historyEntry = {
-        id: 'arena_' + Date.now(),
-        userId: 'anonymous_arena_user',
+      // Persist to serverDb / memPublicScorecards under authenticated user.id
+      const savedSession = await saveInterviewSession(user.id, {
         title: `${badge} • ${totalOverall}/100`,
-        timestamp: Date.now(),
         durationSec,
-        questionsCount: roundEvaluations.length || 6,
         items: roundEvaluations,
+      });
+
+      try {
+        await makeSessionPublic(savedSession.id, slug, user.id);
+      } catch {}
+
+      const historyEntry = {
+        ...savedSession,
+        userId: user.id,
         isPublic: true,
         publicSlug: slug,
         scorecardData,
       };
-
-      try {
-        await makeSessionPublic(historyEntry.id, slug);
-      } catch {}
 
       // Cache directly in global memory map for immediate zero-lag public resolution
       if (typeof globalThis !== 'undefined') {

@@ -1,7 +1,8 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
+import { Pause, Play } from 'lucide-react';
 
 export type SquircleAccent = 'emerald' | 'violet' | 'cyan' | 'amber';
 export type SquircleSize = 'sm' | 'md' | 'lg' | 'hero';
@@ -28,26 +29,33 @@ const ACCENT_RING: Record<SquircleAccent, string> = {
   amber: 'group-hover:border-amber-300/35',
 };
 
-const SIZE_CLASSES: Record<SquircleSize, { outer: string; radiusOuter: string; radiusInner: string }> = {
+const SIZE_CLASSES: Record<
+  SquircleSize,
+  { outer: string; radiusOuter: string; radiusInner: string; px: number }
+> = {
   sm: {
     outer: 'w-16 h-16 sm:w-[74px] sm:h-[74px]',
     radiusOuter: 'rounded-[20px]',
     radiusInner: 'rounded-[18.5px]',
+    px: 74,
   },
   md: {
     outer: 'w-20 h-20 sm:w-24 sm:h-24',
     radiusOuter: 'rounded-[24px]',
     radiusInner: 'rounded-[22.5px]',
+    px: 96,
   },
   lg: {
     outer: 'w-28 h-28 sm:w-32 sm:h-32',
     radiusOuter: 'rounded-[28px]',
     radiusInner: 'rounded-[26.5px]',
+    px: 128,
   },
   hero: {
     outer: 'w-32 h-32 sm:w-40 sm:h-40',
     radiusOuter: 'rounded-[2rem] sm:rounded-[2.35rem]',
     radiusInner: 'rounded-[calc(2rem-1.5px)] sm:rounded-[calc(2.35rem-1.5px)]',
+    px: 160,
   },
 };
 
@@ -61,19 +69,88 @@ export function SpatialSquircleBadge({
   centered = false,
 }: SpatialSquircleBadgeProps) {
   const s = SIZE_CLASSES[size];
+  const videoRef = useRef<HTMLVideoElement>(null);
+  const [resolvedSrc, setResolvedSrc] = useState<string | undefined>(undefined);
+  const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
+  const [userPaused, setUserPaused] = useState(false);
+
+  // Respect prefers-reduced-motion dynamically
+  useEffect(() => {
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => {
+      setPrefersReducedMotion(mq.matches);
+      if (mq.matches && videoRef.current) {
+        videoRef.current.removeAttribute('autoplay');
+        videoRef.current.pause();
+      }
+    };
+    sync();
+    mq.addEventListener('change', sync);
+    return () => mq.removeEventListener('change', sync);
+  }, []);
+
+  // Native loading="lazy" check + IntersectionObserver fallback for offscreen decorative videos
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video) return;
+
+    const supportsNativeLazy =
+      typeof HTMLMediaElement !== 'undefined' &&
+      Object.hasOwn(HTMLMediaElement.prototype, 'loading');
+
+    if (supportsNativeLazy) {
+      setResolvedSrc(src);
+      return;
+    }
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) continue;
+          setResolvedSrc(src);
+          observer.unobserve(video);
+        }
+      },
+      { rootMargin: '200px 0px' }
+    );
+
+    observer.observe(video);
+    return () => observer.disconnect();
+  }, [src]);
+
+  // Sync play/pause state with user control & reduced motion
+  useEffect(() => {
+    const video = videoRef.current;
+    if (!video || !resolvedSrc) return;
+    if (prefersReducedMotion || userPaused) {
+      video.pause();
+    } else {
+      video.play().catch(() => {});
+    }
+  }, [prefersReducedMotion, userPaused, resolvedSrc]);
+
+  const isPaused = prefersReducedMotion || userPaused;
 
   return (
     <motion.div
-      whileHover={{ scale: 1.045, y: -3 }}
-      whileTap={{ scale: 0.98 }}
+      whileHover={prefersReducedMotion ? undefined : { scale: 1.045, y: -3 }}
+      whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
       transition={SPRING_SQUIRCLE}
       className={`group relative ${s.outer} ${centered ? 'mx-auto' : ''} ${className} select-none`}
     >
       {/* Diffused colored ambient glow halo behind the squircle */}
       <motion.div
         aria-hidden="true"
-        animate={{ opacity: [0.45, 0.72, 0.45], scale: [0.96, 1.04, 0.96] }}
-        transition={{ duration: 4.5, repeat: Infinity, ease: 'easeInOut' }}
+        animate={
+          prefersReducedMotion
+            ? { opacity: 0.5, scale: 1 }
+            : { opacity: [0.45, 0.72, 0.45], scale: [0.96, 1.04, 0.96] }
+        }
+        transition={
+          prefersReducedMotion
+            ? undefined
+            : { duration: 4.5, repeat: Infinity, ease: 'easeInOut' }
+        }
         className={`pointer-events-none absolute -inset-3 rounded-full bg-gradient-to-tr ${ACCENT_GLOW[accent]} blur-2xl group-hover:opacity-95 transition-opacity`}
       />
 
@@ -86,12 +163,16 @@ export function SpatialSquircleBadge({
           className={`relative w-full h-full ${s.radiusInner} overflow-hidden bg-[#050609] shadow-[inset_0_1px_1px_rgba(255,255,255,0.22)] border border-white/[0.08]`}
         >
           <video
-            src={src}
-            autoPlay
+            ref={videoRef}
+            src={resolvedSrc}
+            width={s.px}
+            height={s.px}
+            autoPlay={!isPaused}
             loop
             muted
             playsInline
-            preload="auto"
+            preload="metadata"
+            {...({ loading: 'lazy' } as Record<string, string>)}
             className="w-full h-full object-cover scale-[1.03] transition-transform duration-500 group-hover:scale-[1.07]"
           />
 
@@ -104,6 +185,19 @@ export function SpatialSquircleBadge({
             aria-hidden="true"
             className={`pointer-events-none absolute inset-0 ${s.radiusInner} ring-1 ring-inset ring-white/[0.08]`}
           />
+
+          {/* WCAG 2.2.2 Pause/Play Control for looping animation */}
+          <button
+            type="button"
+            onClick={(e) => {
+              e.stopPropagation();
+              setUserPaused((p) => !p);
+            }}
+            aria-label={isPaused ? 'Play decorative animation' : 'Pause decorative animation'}
+            className="absolute bottom-1.5 right-1.5 z-20 w-6 h-6 rounded-full bg-black/70 border border-white/20 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+          >
+            {isPaused ? <Play className="w-3 h-3 ml-0.5" /> : <Pause className="w-3 h-3" />}
+          </button>
         </div>
       </div>
     </motion.div>

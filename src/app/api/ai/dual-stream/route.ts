@@ -13,7 +13,8 @@ import {
   iterateHedgedStreamChunks,
 } from '@/lib/geminiApi';
 import { normalizeTechnicalSpeech } from '@/lib/techSpeechNormalizer';
-import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { checkRateLimit, getSafeCorsHeaders, validateOrigin, validateStrictSameOrigin } from '@/lib/rateLimit';
+import { resolveEffectivePlan } from '@/lib/devGuard';
 import {
   buildGhostboardSystemPrompt,
   getMaxOutputTokensForPatchSlot,
@@ -127,6 +128,7 @@ const DualStreamPayloadSchema = z.object({
   directorModifier: z.enum(ALLOWED_MODIFIERS).optional().default('normal'),
   modifier: z.enum(ALLOWED_MODIFIERS).optional(),
   mode: z.enum(ALLOWED_MODIFIERS).optional(),
+  isConcise: z.boolean().optional().default(false),
   candidateProfile: z
     .object({
       role: z.string().optional(),
@@ -145,24 +147,27 @@ const DualStreamPayloadSchema = z.object({
 });
 
 export async function OPTIONS(req: NextRequest) {
-  const origin = req.headers.get('origin');
   return new NextResponse(null, {
     status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': origin || '*',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ghostboard-client, x-ghostboard-demo',
-      ...(origin ? { 'Access-Control-Allow-Credentials': 'true' } : {}),
-    },
+    headers: getSafeCorsHeaders(
+      req,
+      'POST, OPTIONS',
+      'Content-Type, Authorization, x-ghostboard-client, x-ghostboard-demo'
+    ),
   });
 }
 
 export async function POST(req: NextRequest) {
   const requestStartTime = Date.now();
+  const corsHeaders = getSafeCorsHeaders(
+    req,
+    'POST, OPTIONS',
+    'Content-Type, Authorization, x-ghostboard-client, x-ghostboard-demo'
+  );
 
   try {
     if (!validateOrigin(req)) {
-      return NextResponse.json({ error: 'Origin mismatch' }, { status: 403 });
+      return NextResponse.json({ error: 'Origin mismatch' }, { status: 403, headers: corsHeaders });
     }
 
     const token =
@@ -204,7 +209,16 @@ export async function POST(req: NextRequest) {
       req.nextUrl.searchParams.get('demo') === '1' ||
       req.headers.get('x-ghostboard-demo') === 'true';
 
-    let user = token ? await resolveSessionUserFast(token) : null;
+    const realUser = token ? await getSessionUser(token) : null;
+    const isUnauthenticatedDemo = !realUser && isDemo;
+    if (isUnauthenticatedDemo && !validateStrictSameOrigin(req)) {
+      return NextResponse.json(
+        { error: 'Demo requests must originate from the Ghostboard app', code: 'ORIGIN_MISMATCH' },
+        { status: 403, headers: corsHeaders }
+      );
+    }
+
+    let user: FastUser | null = realUser;
     if (!user && (isDemo || isStudioOrHudDev)) {
       user = {
         id: isDemo ? 'demo-guest-user' : 'studio-dev-user',
@@ -215,17 +229,11 @@ export async function POST(req: NextRequest) {
     }
 
     if (!user) {
-      const origin = req.headers.get('origin');
       return NextResponse.json(
         { error: 'Unauthorized. Please sign in to access Dual-Stream Copilot.', code: 'AUTH_REQUIRED' },
         {
           status: 401,
-          headers: {
-            'Access-Control-Allow-Origin': origin || '*',
-            'Access-Control-Allow-Methods': 'POST, OPTIONS',
-            'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ghostboard-client, x-ghostboard-demo',
-            ...(origin ? { 'Access-Control-Allow-Credentials': 'true' } : {}),
-          },
+          headers: corsHeaders,
         }
       );
     }
@@ -233,11 +241,25 @@ export async function POST(req: NextRequest) {
     if ('isBanned' in user && user.isBanned) {
       return NextResponse.json(
         { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
-        { status: 403 }
+        { status: 403, headers: corsHeaders }
       );
     }
 
-    const isPro = user.plan === 'pro' || user.plan === 'lifetime' || user.plan === 'emergency';
+    if (isUnauthenticatedDemo) {
+      const demoHourlyLimit = await checkRateLimit(req, 12, 3600000, 'dual_stream_demo_hourly');
+      if (!demoHourlyLimit.allowed) {
+        return NextResponse.json(
+          {
+            error: `Demo hourly limit reached. Please wait ${demoHourlyLimit.retryAfterSec}s or sign up for full access.`,
+            code: 'RATE_LIMITED',
+          },
+          { status: 429, headers: { ...corsHeaders, 'Retry-After': String(demoHourlyLimit.retryAfterSec) } }
+        );
+      }
+    }
+
+    const effectivePlan = resolveEffectivePlan(user as Parameters<typeof resolveEffectivePlan>[0]);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
     const trialQuestionsUsed = Number(
       ('trialQuestionsUsed' in user ? (user as { trialQuestionsUsed?: number }).trialQuestionsUsed : 0) || 0
     );
@@ -285,16 +307,25 @@ export async function POST(req: NextRequest) {
 
     const {
       question,
-      history,
+      history: rawHistory,
       directorModifier,
-      candidateProfile,
+      isConcise,
+      candidateProfile: rawCandidateProfile,
       outputLanguage,
       helperLanguage,
       patchSlot,
       preGeneratedHook,
     } = parseResult.data;
 
-    const normalizedQuestion = normalizeTechnicalSpeech(question.trim());
+    const effectiveDirectorModifier: AiModifier =
+      isConcise && directorModifier === 'normal'
+        ? 'shorter'
+        : (directorModifier as AiModifier);
+
+    const effectiveQuestionText = isUnauthenticatedDemo ? question.trim().slice(0, 300) : question.trim();
+    const history = isUnauthenticatedDemo ? [] : rawHistory;
+    const candidateProfile = isUnauthenticatedDemo ? undefined : rawCandidateProfile;
+    const normalizedQuestion = normalizeTechnicalSpeech(effectiveQuestionText);
 
     // Incremental Question Merge on Speaker Continuation (<2500ms or explicit)
     // Skip cache lookup/mutation for speculative prefetches & surgical slot refinements so they never corrupt follow-up state.
@@ -322,6 +353,18 @@ export async function POST(req: NextRequest) {
       }
     }
     if (isFullOrRestSlot) {
+      if (recentQuestionCache.size >= 1000) {
+        for (const [uid, entry] of recentQuestionCache.entries()) {
+          if (requestStartTime - entry.timestamp > 60_000) {
+            recentQuestionCache.delete(uid);
+          }
+        }
+        while (recentQuestionCache.size >= 1000) {
+          const oldest = recentQuestionCache.keys().next().value;
+          if (!oldest) break;
+          recentQuestionCache.delete(oldest);
+        }
+      }
       recentQuestionCache.set(user.id, { question: finalQuestion, timestamp: requestStartTime });
     }
 
@@ -338,7 +381,7 @@ export async function POST(req: NextRequest) {
     // Build the zero-fluff system prompt with domain auto-classification (<450 tokens)
     const { systemPrompt, domain, level, langTag } = buildGhostboardSystemPrompt({
       question: finalQuestion,
-      modifier: directorModifier as AiModifier,
+      modifier: effectiveDirectorModifier,
       profile: candidateProfile,
       outputLanguage,
       helperLanguage,
@@ -346,7 +389,7 @@ export async function POST(req: NextRequest) {
       preGeneratedHook,
     });
 
-    // Prepare contents array with conversation context
+    // Prepare contents array with conversation context (strict user/model role alternation)
     const contents: Array<{ role: string; parts: Array<{ text: string }> }> = [
       {
         role: 'user',
@@ -358,20 +401,30 @@ export async function POST(req: NextRequest) {
       },
     ];
 
+    const pushTurn = (role: 'user' | 'model', text: string) => {
+      const lastRole = contents[contents.length - 1]?.role;
+      if (role === 'user' && lastRole === 'user') {
+        contents.push({
+          role: 'model',
+          parts: [{ text: 'CANDIDATE: (listening)' }],
+        });
+      } else if (role === 'model' && lastRole === 'model') {
+        contents.push({
+          role: 'user',
+          parts: [{ text: 'INTERVIEWER: (continuing)' }],
+        });
+      }
+      contents.push({ role, parts: [{ text }] });
+    };
+
     const followUpTurns = normalizeFollowUpTurns(history);
     if (followUpTurns.length > 0) {
       followUpTurns.forEach((turn) => {
-        contents.push({
-          role: 'user',
-          parts: [{ text: `INTERVIEWER: ${turn.question}` }],
-        });
+        pushTurn('user', `INTERVIEWER: ${turn.question}`);
         const rawAns = (turn.shortHook || turn.answer || '').trim();
         if (rawAns) {
           const shortAns = rawAns.length > 200 ? `${rawAns.slice(0, 200)}...` : rawAns;
-          contents.push({
-            role: 'model',
-            parts: [{ text: `CANDIDATE: ${shortAns}` }],
-          });
+          pushTurn('model', `CANDIDATE: ${shortAns}`);
         }
       });
     } else if (history && history.length > 0) {
@@ -382,10 +435,10 @@ export async function POST(req: NextRequest) {
             h.speaker === 'candidate' && h.text.length > 200
               ? `${h.text.slice(0, 200)}...`
               : h.text;
-          contents.push({
-            role: h.speaker === 'interviewer' ? 'user' : 'model',
-            parts: [{ text: `${h.speaker.toUpperCase()}: ${text}` }],
-          });
+          pushTurn(
+            h.speaker === 'interviewer' ? 'user' : 'model',
+            `${h.speaker.toUpperCase()}: ${text}`
+          );
         }
       });
     }
@@ -407,10 +460,7 @@ export async function POST(req: NextRequest) {
       ? `${recentTurnsPrefix}INTERVIEW QUESTION: ${finalQuestion}\n\n[CONTINUATION REFINEMENT: Keep the opening natural, and specifically address the newly added constraint: "${addedConstraint}"]`
       : `${recentTurnsPrefix}INTERVIEW QUESTION: ${finalQuestion}`;
 
-    contents.push({
-      role: 'user',
-      parts: [{ text: userQuestionText }],
-    });
+    pushTurn('user', userQuestionText);
 
     if (!isPro && user.id !== 'demo-guest-user' && isFullOrRestSlot) {
       incrementUserTrialQuestions(user.id).catch((err) => {
@@ -421,6 +471,7 @@ export async function POST(req: NextRequest) {
     const encoder = new TextEncoder();
 
     // Establish true Server-Sent Events stream without buffering
+    let streamClosed = false;
     const readableStream = new ReadableStream({
       async start(controller) {
         let firstTokenTimestamp: number | null = null;
@@ -428,16 +479,34 @@ export async function POST(req: NextRequest) {
         let fullGeneratedText = '';
         let metaDispatched = false;
 
+        const safeEnqueue = (chunk: Uint8Array) => {
+          if (streamClosed || req.signal.aborted) return;
+          try {
+            controller.enqueue(chunk);
+          } catch {
+            streamClosed = true;
+          }
+        };
+
+        const safeClose = () => {
+          if (streamClosed) return;
+          streamClosed = true;
+          try {
+            controller.close();
+          } catch {}
+        };
+
         const sendEvent = (event: string, data: unknown) => {
-          controller.enqueue(
+          safeEnqueue(
             encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
           );
         };
 
-        const maxTokens = getMaxOutputTokensForPatchSlot(
+        const rawMaxTokens = getMaxOutputTokensForPatchSlot(
           patchSlot as PatchTargetSlot,
-          directorModifier as AiModifier
+          effectiveDirectorModifier
         );
+        const maxTokens = isUnauthenticatedDemo ? Math.min(rawMaxTokens, 450) : rawMaxTokens;
 
         const winner = await runHedgedStreamRace({
           contents,
@@ -449,10 +518,15 @@ export async function POST(req: NextRequest) {
           signal: req.signal,
         });
 
+        if (streamClosed || req.signal.aborted) {
+          safeClose();
+          return;
+        }
+
         if (!winner) {
           if (patchSlot === 'speculative_hook') {
-            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-            controller.close();
+            safeEnqueue(encoder.encode('data: [DONE]\n\n'));
+            safeClose();
             return;
           }
           activeModelUsed = 'emergency-fallback';
@@ -480,8 +554,8 @@ export async function POST(req: NextRequest) {
             totalMs: Date.now() - requestStartTime,
             model: activeModelUsed,
           });
-          controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-          controller.close();
+          safeEnqueue(encoder.encode('data: [DONE]\n\n'));
+          safeClose();
           return;
         }
 
@@ -511,9 +585,9 @@ export async function POST(req: NextRequest) {
           }
         };
 
-        let hasStreamError = false;
         try {
           for await (const chunk of iterateHedgedStreamChunks(winner, req.signal)) {
+            if (streamClosed || req.signal.aborted) break;
             fullGeneratedText += chunk;
             checkMeta(fullGeneratedText);
             sendEvent('chunk', {
@@ -522,9 +596,8 @@ export async function POST(req: NextRequest) {
             });
           }
         } catch (streamErr) {
-          hasStreamError = true;
           console.warn(`[DualStream] Stream pump error on ${winner.model}:`, streamErr);
-          if (patchSlot !== 'speculative_hook') {
+          if (!streamClosed && !req.signal.aborted && patchSlot !== 'speculative_hook') {
             const emergencyCard = buildEmergencyCoachingCard(finalQuestion, outputLanguage);
             sendEvent('chunk', {
               text: emergencyCard,
@@ -534,10 +607,15 @@ export async function POST(req: NextRequest) {
           }
         }
 
+        if (streamClosed || req.signal.aborted) {
+          safeClose();
+          return;
+        }
+
         if (!fullGeneratedText.trim()) {
           if (patchSlot === 'speculative_hook') {
-            controller.enqueue(encoder.encode('data: [DONE]\n\n'));
-            controller.close();
+            safeEnqueue(encoder.encode('data: [DONE]\n\n'));
+            safeClose();
             return;
           }
           const emergencyCard = buildEmergencyCoachingCard(finalQuestion, outputLanguage);
@@ -588,29 +666,28 @@ export async function POST(req: NextRequest) {
             followUpTrap: structured.followUpTrap,
           },
         });
-
-        controller.close();
+        safeEnqueue(encoder.encode('data: [DONE]\n\n'));
+        safeClose();
+      },
+      cancel() {
+        streamClosed = true;
       },
     });
 
-    const resOrigin = req.headers.get('origin');
     return new Response(readableStream, {
       headers: {
+        ...corsHeaders,
         'Content-Type': 'text/event-stream; charset=utf-8',
         'Cache-Control': 'no-cache, no-transform',
         Connection: 'keep-alive',
         'X-Accel-Buffering': 'no',
-        'Access-Control-Allow-Origin': resOrigin || '*',
-        'Access-Control-Allow-Methods': 'POST, OPTIONS',
-        'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ghostboard-client, x-ghostboard-demo',
-        ...(resOrigin ? { 'Access-Control-Allow-Credentials': 'true' } : {}),
       },
     });
   } catch (error: unknown) {
     console.error('[DualStream API Error]', error);
     return NextResponse.json(
       { error: (error as { message?: string })?.message || 'Internal server error' },
-      { status: 500 }
+      { status: 500, headers: corsHeaders }
     );
   }
 }

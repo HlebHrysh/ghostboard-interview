@@ -82,6 +82,7 @@ export interface FulfillWebhookInput {
   cardToken?: string | null;
   walletId?: string | null;
   explicitExpiresAt?: string | null;
+  stripeCustomerId?: string | null;
 }
 
 export interface FulfillWebhookResult {
@@ -153,6 +154,7 @@ export function deterministicPaymentUuid(
 interface BillingMetaStore {
   paymentsById: Map<string, EnrichedPaymentRecord>;
   eventKeys: Map<string, string>; // `${provider}:${eventId}` -> paymentId
+  revokedEventIds: Map<string, { revoked: boolean; userId?: string; paymentId?: string }>;
   linkedServerDbIds: Map<string, string>; // serverDb.id -> canonical paymentRowId
   userBillingMeta: Map<
     string,
@@ -178,15 +180,20 @@ function getMetaStore(): BillingMetaStore {
     g.__ghostboardBillingMetaStore = {
       paymentsById: new Map(),
       eventKeys: new Map(),
+      revokedEventIds: new Map(),
       linkedServerDbIds: new Map(),
       userBillingMeta: new Map(),
     };
+  }
+  if (!g.__ghostboardBillingMetaStore.revokedEventIds) {
+    g.__ghostboardBillingMetaStore.revokedEventIds = new Map();
   }
   return g.__ghostboardBillingMetaStore;
 }
 
 const REDIS_TX_META_PREFIX = 'billing:tx:';
 const REDIS_EVENT_PREFIX = 'billing:event:';
+const REDIS_REVOKE_EVENT_PREFIX = 'billing:revoke_event:';
 const REDIS_SUB_PREFIX = 'billing:sub:';
 
 function assertDbWritableIfRequired(): void {
@@ -500,6 +507,7 @@ export async function fulfillPaymentWebhook(
             data: {
               plan: targetPlan,
               candidateProfile: mergedProfile,
+              ...(input.stripeCustomerId ? { stripeCustomerId: input.stripeCustomerId } : {}),
             },
           });
 
@@ -625,6 +633,9 @@ export async function fulfillPaymentWebhook(
         );
       } else {
         await updateServerDbUserPlan(user.id, targetPlan);
+      }
+      if (input.stripeCustomerId) {
+        user.stripeCustomerId = input.stripeCustomerId;
       }
 
       resolvedUserId = user.id;
@@ -919,11 +930,66 @@ export async function revokePaymentByInvoiceOrUser(params: {
   provider: BillingProvider;
   invoiceId?: string | null;
   email?: string | null;
+  userId?: string | null;
+  stripeCustomerId?: string | null;
+  providerEventId?: string | null;
   reason?: string;
-}): Promise<{ revoked: boolean; paymentId?: string; userId?: string }> {
+}): Promise<{
+  revoked: boolean;
+  paymentId?: string;
+  userId?: string;
+  idempotentDuplicate?: boolean;
+}> {
   const store = getMetaStore();
+  const cleanEventId = (params.providerEventId || '').trim();
+  const revokeCacheKey = cleanEventId ? `${params.provider}:${cleanEventId}` : '';
+
+  if (revokeCacheKey) {
+    const memRevoked = store.revokedEventIds.get(revokeCacheKey);
+    if (memRevoked) {
+      return { ...memRevoked, idempotentDuplicate: true };
+    }
+    const redis = getBillingRedis();
+    if (redis) {
+      try {
+        const redisRevoked = await redis.get<{
+          revoked: boolean;
+          userId?: string;
+          paymentId?: string;
+        }>(`${REDIS_REVOKE_EVENT_PREFIX}${revokeCacheKey}`);
+        if (redisRevoked) {
+          setBoundedMapEntry(store.revokedEventIds, revokeCacheKey, redisRevoked, MAX_STORE_ENTRIES);
+          return { ...redisRevoked, idempotentDuplicate: true };
+        }
+      } catch {
+        // Ignore Redis error
+      }
+    }
+  }
+
+  const recordRevokeOutcome = async (outcome: {
+    revoked: boolean;
+    paymentId?: string;
+    userId?: string;
+  }) => {
+    if (!revokeCacheKey) return;
+    setBoundedMapEntry(store.revokedEventIds, revokeCacheKey, outcome, MAX_STORE_ENTRIES);
+    const redis = getBillingRedis();
+    if (redis) {
+      try {
+        await redis.set(`${REDIS_REVOKE_EVENT_PREFIX}${revokeCacheKey}`, outcome, {
+          ex: 90 * 86_400,
+        });
+      } catch {
+        // Best effort
+      }
+    }
+  };
+
   const cleanInvoice = (params.invoiceId || '').trim();
   const cleanEmail = (params.email || '').trim().toLowerCase();
+  const cleanUserId = (params.userId || '').trim();
+  const cleanStripeCustomerId = (params.stripeCustomerId || '').trim();
 
   let targetPaymentId = cleanInvoice
     ? store.eventKeys.get(`${params.provider}:${cleanInvoice}`) || null
@@ -960,50 +1026,85 @@ export async function revokePaymentByInvoiceOrUser(params: {
       paymentId: targetPaymentId,
       reason: params.reason || `${params.provider}_webhook_revoked`,
     });
-    return {
+    const outcome = {
       revoked: true,
       paymentId: res.payment.id,
       userId: res.revokedUserId,
     };
+    await recordRevokeOutcome(outcome);
+    return outcome;
   }
 
-  // Fallback: downgrade user by email if subscription cancelled without matched invoice
-  if (cleanEmail) {
+  // Fallback: downgrade user by userId, stripeCustomerId, or email when subscription is cancelled/deleted
+  if (cleanUserId || cleanStripeCustomerId || cleanEmail) {
     assertDbWritableIfRequired();
     let userId: string | null = null;
+    let resolvedEmail: string = cleanEmail;
+
     if (isPersistentBillingDbRequired()) {
-      const dbUser = await rawPrisma.user.findUnique({
-        where: { email: cleanEmail },
-        select: { id: true },
-      });
+      let dbUser: { id: string; email: string } | null = null;
+      if (cleanUserId && !cleanUserId.startsWith('guest_')) {
+        dbUser = await rawPrisma.user.findUnique({
+          where: { id: cleanUserId },
+          select: { id: true, email: true },
+        });
+      }
+      if (!dbUser && cleanStripeCustomerId) {
+        dbUser = await rawPrisma.user.findFirst({
+          where: { stripeCustomerId: cleanStripeCustomerId },
+          select: { id: true, email: true },
+        });
+      }
+      if (!dbUser && cleanEmail) {
+        dbUser = await rawPrisma.user.findUnique({
+          where: { email: cleanEmail },
+          select: { id: true, email: true },
+        });
+      }
       if (dbUser) {
         await rawPrisma.user.update({
           where: { id: dbUser.id },
           data: { plan: 'free' },
         });
         userId = dbUser.id;
+        resolvedEmail = dbUser.email;
       }
     } else {
-      const memUser = await getServerDbUserByEmail(cleanEmail);
+      let memUser =
+        cleanUserId && !cleanUserId.startsWith('guest_')
+          ? await getServerDbUserById(cleanUserId)
+          : null;
+      if (!memUser && cleanStripeCustomerId) {
+        const users = await getServerDbUsers();
+        memUser = users.find((u) => u.stripeCustomerId === cleanStripeCustomerId) || null;
+      }
+      if (!memUser && cleanEmail) {
+        memUser = await getServerDbUserByEmail(cleanEmail);
+      }
       if (memUser) {
         await updateServerDbUserPlan(memUser.id, 'free');
         userId = memUser.id;
+        resolvedEmail = memUser.email;
       }
     }
 
     if (userId) {
       await invalidateAndRefreshUserL1Caches({
         userId,
-        email: cleanEmail,
+        email: resolvedEmail,
         plan: 'free',
         planExpiresAt: null,
         provider: params.provider,
       });
-      return { revoked: true, userId };
+      const outcome = { revoked: true, userId };
+      await recordRevokeOutcome(outcome);
+      return outcome;
     }
   }
 
-  return { revoked: false };
+  const outcome = { revoked: false };
+  await recordRevokeOutcome(outcome);
+  return outcome;
 }
 
 export async function listEnrichedPayments(): Promise<EnrichedPaymentRecord[]> {
@@ -1225,6 +1326,7 @@ export function resetPaymentStoreForTests(): void {
   const store = getMetaStore();
   store.paymentsById.clear();
   store.eventKeys.clear();
+  store.revokedEventIds.clear();
   store.linkedServerDbIds.clear();
   store.userBillingMeta.clear();
 }

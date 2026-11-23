@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getPublicScorecard } from '@/lib/serverDb';
-import { checkRateLimit } from '@/lib/rateLimit';
+import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,23 +25,30 @@ export interface PostInterviewCheatSheetData {
 
 export async function POST(req: NextRequest) {
   try {
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+    }
+
     const rateLimit = await checkRateLimit(req, 20, 60000, 'scorecard_cheat_sheet');
     if (!rateLimit.allowed) {
-      return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
+      return NextResponse.json(
+        { error: 'Rate limit exceeded' },
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+      );
     }
 
     const body = await req.json().catch(() => ({}));
-    const slug = (body.slug || body.sessionId || 'session').trim();
+    const slug = String(body.slug || body.sessionId || 'session').trim().slice(0, 128);
     const isUa = body.locale === 'ua' || !body.locale;
 
-    let items = Array.isArray(body.items) ? body.items : [];
+    let items = Array.isArray(body.items) ? body.items.slice(0, 20) : [];
     const overallScore = typeof body.overallScore === 'number' ? body.overallScore : 85;
 
     // Fetch session details if items not supplied
     if (items.length === 0 && slug) {
       const session = await getPublicScorecard(slug).catch(() => null);
       if (session && Array.isArray(session.items)) {
-        items = session.items;
+        items = session.items.slice(0, 20);
       }
     }
 
@@ -58,8 +65,8 @@ export async function POST(req: NextRequest) {
         quickAnswer: isUa ? 'Scavenge та Mark-Sweep.' : 'Scavenge and Mark-Sweep.',
       },
     ]).slice(0, 8).map((item: { question?: string; tag?: string; quickAnswer?: string }, idx: number) => {
-      const qText = item.question || `Technical Question #${idx + 1}`;
-      const tag = item.tag || 'Architecture';
+      const qText = (typeof item?.question === 'string' ? item.question : `Technical Question #${idx + 1}`).slice(0, 1000);
+      const tag = (typeof item?.tag === 'string' ? item.tag : 'Architecture').slice(0, 100);
 
       return {
         originalQuestion: qText,

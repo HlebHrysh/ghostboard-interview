@@ -20,6 +20,7 @@ import type { CandidateProfile } from '../lib/profileStore';
 import type { CopilotMode } from '../lib/tauriBridge';
 import { LISTEN_MODE_META } from '../lib/audioSession';
 import { Kbd, SPRING, stopDrag } from '../ui/primitives';
+import { CatalogHeaderBadge } from '../ui/CatalogHeaderBadge';
 import { VuBars } from '../ui/VuMeter';
 import type { OfficeTab } from './OfficeNavRail';
 
@@ -71,10 +72,12 @@ export const LaunchpadTab: React.FC<LaunchpadTabProps> = ({
       {/* Unified Page Header Band */}
       <div className="flex items-center justify-between gap-3 pb-0.5">
         <div className="flex items-center gap-3.5 min-w-0 flex-1">
-          <div className="relative flex h-12 w-12 shrink-0 items-center justify-center rounded-[14px] border border-emerald-400/25 bg-[#0e0f12] shadow-[inset_0_1px_0_0_rgba(167,243,208,0.18),0_10px_28px_-8px_rgba(16,185,129,0.25)] overflow-hidden">
-            <Rocket className="h-5 w-5 text-emerald-300" />
-            <span aria-hidden="true" className="pointer-events-none absolute inset-0 bg-gradient-to-b from-white/[0.1] via-transparent to-transparent" />
-          </div>
+          <CatalogHeaderBadge
+            src="./badges/ghost-stealth-monolith.jpg"
+            label="Командний центр запуску"
+            tone={settings.stealth ? 'emerald' : 'violet'}
+            fallbackIcon={<Rocket className="h-5 w-5 text-emerald-300" />}
+          />
           <div className="min-w-0">
             <h1 className="font-display text-lg font-bold tracking-tight text-white truncate">
               Командний центр запуску

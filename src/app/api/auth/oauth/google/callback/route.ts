@@ -1,11 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getAppBaseUrl, validateOAuthState, clearOAuthCookie } from '@/lib/oauth';
+import { getAppBaseUrl, validateOAuthState, clearOAuthCookie, sanitizeRelativeRedirectPath } from '@/lib/oauth';
 import { findOrCreateUser, createSession } from '@/lib/serverDb';
 import { bindDesktopHandshake } from '@/lib/desktopHandshakeStore';
+import { checkRateLimit } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
+  const rateLimit = await checkRateLimit(req, 20, 60_000, 'oauth_callback');
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Too many OAuth callback attempts' },
+      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+    );
+  }
+
   const baseUrl = getAppBaseUrl(req);
   const { searchParams } = new URL(req.url);
 
@@ -20,8 +29,8 @@ export async function GET(req: NextRequest) {
   const code = searchParams.get('code');
   const state = searchParams.get('state');
 
-  // Validate state
-  const { valid, payload } = validateOAuthState(req, state);
+  // Validate state bound strictly to Google provider
+  const { valid, payload } = validateOAuthState(req, state, 'google');
   if (!valid || !code || !payload) {
     const redirectUrl = new URL('/auth/login', baseUrl);
     redirectUrl.searchParams.set('error', 'invalid_state');
@@ -92,9 +101,27 @@ export async function GET(req: NextRequest) {
       return NextResponse.redirect(redirectUrl);
     }
 
+    if (profile.email_verified !== true) {
+      const redirectUrl = new URL('/auth/login', baseUrl);
+      redirectUrl.searchParams.set('error', 'email_not_verified');
+      redirectUrl.searchParams.set('provider', 'Google');
+      const res = NextResponse.redirect(redirectUrl);
+      clearOAuthCookie(res);
+      return res;
+    }
+
     // 3. Find or register user in database
     const assignedRole = payload.role || 'Full-Stack Software Engineer';
     const user = await findOrCreateUser(email, name, assignedRole);
+
+    if (user.isBanned) {
+      const redirectUrl = new URL('/auth/login', baseUrl);
+      redirectUrl.searchParams.set('error', 'account_suspended');
+      redirectUrl.searchParams.set('provider', 'Google');
+      const res = NextResponse.redirect(redirectUrl);
+      clearOAuthCookie(res);
+      return res;
+    }
 
     // 4. Create persistent session
     const isDesktop = payload.client === 'desktop';
@@ -122,7 +149,10 @@ export async function GET(req: NextRequest) {
     if (isDesktop && payload.redirectUri) {
       try {
         const u = new URL(payload.redirectUri);
-        if (['127.0.0.1', 'localhost'].includes(u.hostname)) {
+        if (
+          (u.protocol === 'http:' || u.protocol === 'https:') &&
+          ['127.0.0.1', 'localhost'].includes(u.hostname)
+        ) {
           u.searchParams.set('token', session.token);
           if (payload.desktopState) {
             u.searchParams.set('state', payload.desktopState);
@@ -143,7 +173,7 @@ export async function GET(req: NextRequest) {
       }
     }
 
-    const destination = payload.destination || '/interview';
+    const destination = sanitizeRelativeRedirectPath(payload.destination, '/interview');
     const destinationUrl = new URL(destination, baseUrl);
 
     const response = NextResponse.redirect(destinationUrl);

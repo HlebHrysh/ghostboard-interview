@@ -31,15 +31,21 @@ export class RequestQueueWithBackpressure<T = unknown, R = unknown> {
   private activeCount = 0;
   public readonly maxQueueSize: number;
   public readonly concurrency: number;
+  public readonly taskTimeoutMs?: number;
   private readonly worker: (payload: T) => Promise<R>;
 
   constructor(options: {
     maxQueueSize?: number;
     concurrency?: number;
+    taskTimeoutMs?: number;
     worker: (payload: T) => Promise<R>;
   }) {
-    this.maxQueueSize = options.maxQueueSize ?? 2;
-    this.concurrency = options.concurrency ?? 1;
+    this.maxQueueSize = Math.max(1, options.maxQueueSize ?? 2);
+    this.concurrency = Math.max(1, options.concurrency ?? 1);
+    this.taskTimeoutMs =
+      typeof options.taskTimeoutMs === 'number' && options.taskTimeoutMs > 0
+        ? options.taskTimeoutMs
+        : undefined;
     this.worker = options.worker;
   }
 
@@ -75,12 +81,28 @@ export class RequestQueueWithBackpressure<T = unknown, R = unknown> {
     if (!item) return;
 
     this.activeCount++;
+    let timeoutId: ReturnType<typeof setTimeout> | null = null;
     try {
-      const result = await this.worker(item.payload);
+      const workPromise = Promise.resolve().then(() => this.worker(item.payload));
+      let result: R;
+      if (this.taskTimeoutMs !== undefined) {
+        // Prevent unhandled rejection if timed-out worker rejects later in background
+        workPromise.catch(() => {});
+        const timeoutPromise = new Promise<never>((_, reject) => {
+          timeoutId = setTimeout(
+            () => reject(new Error(`Queue task timed out after ${this.taskTimeoutMs}ms`)),
+            this.taskTimeoutMs
+          );
+        });
+        result = await Promise.race([workPromise, timeoutPromise]);
+      } else {
+        result = await workPromise;
+      }
       item.resolve(result);
     } catch (err) {
       item.reject(err);
     } finally {
+      if (timeoutId) clearTimeout(timeoutId);
       this.activeCount--;
       void this.processNext();
     }
@@ -159,6 +181,7 @@ export function useRecordingPipeline(options: UseRecordingPipelineOptions = {}) 
   const candidateProfileRef = useRef<CandidateProfile>(
     options.candidateProfile || DEFAULT_CANDIDATE_PROFILE
   );
+  candidateProfileRef.current = options.candidateProfile || DEFAULT_CANDIDATE_PROFILE;
 
   const copilot = useCopilotAI({
     speechLanguageRef,
@@ -172,20 +195,32 @@ export function useRecordingPipeline(options: UseRecordingPipelineOptions = {}) 
     sessionDuration,
   });
 
-  // Backpressure request queue (concurrency: 1, maxQueueSize: 2)
+  const processAggregatedQuestionRef = useRef(copilot.processAggregatedQuestion);
+  processAggregatedQuestionRef.current = copilot.processAggregatedQuestion;
+
+  // Backpressure request queue (concurrency: 1, maxQueueSize: 2, 30s safety timeout)
   const queueRef = useRef<RequestQueueWithBackpressure<QuestionRequest, InterviewQAItem | undefined> | null>(null);
 
   if (!queueRef.current) {
     queueRef.current = new RequestQueueWithBackpressure<QuestionRequest, InterviewQAItem | undefined>({
       concurrency: 1,
       maxQueueSize: 2,
+      taskTimeoutMs: 30_000,
       worker: async (request: QuestionRequest) => {
-        const res = await copilot.processAggregatedQuestion(request.text, request.isManualEnter);
-        setQueueSize(queueRef.current?.pendingCount ?? 0);
-        return res;
+        try {
+          return await processAggregatedQuestionRef.current(request.text, request.isManualEnter);
+        } finally {
+          setQueueSize(queueRef.current?.pendingCount ?? 0);
+        }
       },
     });
   }
+
+  useEffect(() => {
+    return () => {
+      queueRef.current?.clear();
+    };
+  }, []);
 
   const enqueueQuestion = useCallback(
     async (text?: string, isManualEnter?: boolean): Promise<InterviewQAItem | undefined> => {
@@ -222,6 +257,7 @@ export function useRecordingPipeline(options: UseRecordingPipelineOptions = {}) 
     },
     sessionDuration,
     setSessionDuration,
+    candidateProfileRef,
   });
 
   const clearQueue = useCallback(() => {

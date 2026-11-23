@@ -2,16 +2,22 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser, getUserSessions } from '@/lib/serverDb';
 import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
 import { checkRateLimit } from '@/lib/rateLimit';
+import { resolveEffectivePlan } from '@/lib/devGuard';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   try {
-    const token = req.cookies.get("ghostboard_session")?.value;
+    const token =
+      req.cookies.get('ghostboard_session')?.value ||
+      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     const user = token ? await getSessionUser(token) : null;
 
     if (!user) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    if (user.isBanned) {
+      return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
     }
 
     const rateLimit = await checkRateLimit(req, 10, 60000, 'analytics_radar');
@@ -98,7 +104,8 @@ ${qaContext}
     }
 
     // 3. Paywall Logic
-    const isPro = user.plan === 'pro' || user.plan === 'lifetime';
+    const effectivePlan = resolveEffectivePlan(user);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
     
     if (!isPro) {
       // Free users get the summary, but scores and detailed tips are hidden

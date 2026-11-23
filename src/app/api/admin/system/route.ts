@@ -68,7 +68,8 @@ export async function GET(req: NextRequest) {
         hstsActive: process.env.NODE_ENV === 'production',
       },
     },
-  });
+  },
+  { headers: { 'Cache-Control': 'no-store, max-age=0' } });
 }
 
 export async function POST(req: NextRequest) {

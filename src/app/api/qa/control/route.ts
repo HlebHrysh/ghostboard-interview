@@ -12,6 +12,8 @@ import {
 } from '@/lib/serverDb';
 import { isMemoryDbAllowed } from '@/lib/envGuard';
 import { getCleanGeminiKey, FLASH_MODELS } from '@/lib/geminiApi';
+import { checkRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
+import { sanitizeAdminUser } from '@/lib/adminGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,14 +28,10 @@ function isQaAllowed(): boolean {
   );
 }
 
-export async function OPTIONS() {
+export async function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {
     status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ghostboard-client',
-    },
+    headers: getSafeCorsHeaders(req, 'GET, POST, OPTIONS'),
   });
 }
 
@@ -179,7 +177,7 @@ export async function GET(req: NextRequest) {
     currentUser,
   }, {
     headers: {
-      'Access-Control-Allow-Origin': '*',
+      ...getSafeCorsHeaders(req, 'GET, POST, OPTIONS'),
       'Cache-Control': 'no-store, max-age=0',
     },
   });
@@ -194,6 +192,18 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: 'QA Sandbox is disabled in this environment', code: 'QA_DISABLED' },
       { status: 403 }
+    );
+  }
+
+  if (!validateOrigin(req)) {
+    return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+  }
+
+  const rateLimit = await checkRateLimit(req, 30, 60000, 'qa_control');
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Rate limit exceeded' },
+      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
     );
   }
 
@@ -277,7 +287,7 @@ export async function POST(req: NextRequest) {
           success: true,
           action: 'set_plan',
           plan: targetPlan,
-          user: activeUser,
+          user: activeUser ? sanitizeAdminUser(activeUser) : null,
           message: `User plan successfully updated to ${targetPlan} in database.`,
         });
 
@@ -330,7 +340,7 @@ export async function POST(req: NextRequest) {
           success: true,
           action: 'simulate_webhook_payment',
           upgradedPlan: targetPlan,
-          user: updatedUser,
+          user: updatedUser ? sanitizeAdminUser(updatedUser) : null,
           payment,
           message: `Simulated Stripe webhook executed: user upgraded to ${targetPlan} & payment logged in DB.`,
         });
@@ -362,7 +372,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({
           success: true,
           action: 'reset_usage',
-          user: refreshedUser,
+          user: refreshedUser ? sanitizeAdminUser(refreshedUser) : null,
           trialQuestionsUsed: 0,
           message: 'Trial questions usage counter reset to 0 in database.',
         });

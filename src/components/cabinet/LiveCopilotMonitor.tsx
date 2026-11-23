@@ -253,16 +253,18 @@ export function LiveCopilotMonitor({ locale, userEmail }: LiveCopilotMonitorProp
 
         {/* Action Controls */}
         <div className="flex items-center gap-2 self-start sm:self-auto">
-          <button
-            type="button"
-            onClick={handleTriggerTest}
-            disabled={isSimulating}
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-xs font-medium transition-all active:scale-[0.98] disabled:opacity-50"
-            title={locale === "ua" ? "Симулювати запитання" : "Simulate Live QA"}
-          >
-            <Play className={`w-3.5 h-3.5 ${isSimulating ? "animate-spin" : ""}`} />
-            <span>{locale === "ua" ? "Тестовий сигнал" : "Test Signal"}</span>
-          </button>
+          {process.env.NODE_ENV === "development" && (
+            <button
+              type="button"
+              onClick={handleTriggerTest}
+              disabled={isSimulating}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-cyan-500/30 bg-cyan-500/10 hover:bg-cyan-500/20 text-cyan-300 text-xs font-medium transition-all active:scale-[0.98] disabled:opacity-50"
+              title={locale === "ua" ? "Симулювати запитання" : "Simulate Live QA"}
+            >
+              <Play className={`w-3.5 h-3.5 ${isSimulating ? "animate-spin" : ""}`} />
+              <span>{locale === "ua" ? "Тестовий сигнал" : "Test Signal"}</span>
+            </button>
+          )}
 
           <Link
             href="/interview"

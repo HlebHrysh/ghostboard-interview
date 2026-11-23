@@ -1,9 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { deleteSession } from '@/lib/serverDb';
+import { validateOrigin } from '@/lib/rateLimit';
 
 export async function POST(req: NextRequest) {
   try {
-    const token = req.cookies.get('ghostboard_session')?.value;
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Origin mismatch', code: 'ORIGIN_MISMATCH' }, { status: 403 });
+    }
+
+    const token =
+      req.cookies.get('ghostboard_session')?.value ||
+      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
     if (token) {
       await deleteSession(token);
     }

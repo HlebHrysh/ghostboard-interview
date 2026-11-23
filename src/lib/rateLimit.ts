@@ -9,13 +9,18 @@ const redis = (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_R
   : null;
 
 // Simple IPv4/IPv6 format validator to prevent header injection
-function isValidIp(ip: string): boolean {
+export function isValidIp(ip: string): boolean {
   if (!ip || ip.length > 45) return false;
-  // IPv4
-  const ipv4 = /^(\d{1,3}\.){3}\d{1,3}$/;
-  // IPv6 (simplified check)
-  const ipv6 = /^[0-9a-f:]{2,39}$/i;
-  return ipv4.test(ip) || ipv6.test(ip);
+  const ipv4Match = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
+  if (ipv4Match) {
+    return ipv4Match.slice(1, 5).every((octet) => {
+      const n = Number(octet);
+      return Number.isInteger(n) && n >= 0 && n <= 255;
+    });
+  }
+  // IPv6 must contain at least one colon (prevents plain hex tokens like "deadbeef")
+  if (!ip.includes(':')) return false;
+  return /^[0-9a-f:.]{2,45}$/i.test(ip);
 }
 
 export function getClientIp(req: NextRequest): string {
@@ -61,8 +66,48 @@ export function getClientIp(req: NextRequest): string {
 }
 
 
-export function validateOrigin(req: NextRequest): boolean {
-  const host = req.headers.get('host');
+function isUrlOriginAllowed(
+  rawUrl: string,
+  allowedHosts: string[],
+  strictSameOrigin: boolean
+): boolean {
+  try {
+    const parsed = new URL(rawUrl);
+    const protocol = parsed.protocol.toLowerCase();
+    const hostLower = parsed.host.toLowerCase();
+    const hostnameLower = parsed.hostname.toLowerCase();
+
+    if (!strictSameOrigin) {
+      if (protocol === 'chrome-extension:' || protocol === 'moz-extension:') {
+        return true;
+      }
+      if (protocol === 'tauri:' || hostnameLower === 'tauri.localhost') {
+        return true;
+      }
+      if (hostnameLower === 'leetcode.com' || hostnameLower.endsWith('.leetcode.com')) {
+        return true;
+      }
+    }
+
+    if (protocol !== 'http:' && protocol !== 'https:') {
+      return false;
+    }
+
+    return allowedHosts.includes(hostLower);
+  } catch {
+    return false;
+  }
+}
+
+export function validateOrigin(
+  req: NextRequest,
+  options?: { strictSameOrigin?: boolean }
+): boolean {
+  const secFetchSite = req.headers.get('sec-fetch-site')?.toLowerCase();
+  if (secFetchSite === 'cross-site') {
+    return false;
+  }
+
   const origin = req.headers.get('origin');
   const referer = req.headers.get('referer');
 
@@ -70,48 +115,62 @@ export function validateOrigin(req: NextRequest): boolean {
     return true;
   }
 
-  // Allow browser extensions (Chrome / Firefox)
-  if (origin?.startsWith('chrome-extension://') || origin?.startsWith('moz-extension://')) {
-    return true;
-  }
+  const strictSameOrigin = Boolean(options?.strictSameOrigin);
+  const host = (req.headers.get('host') || req.nextUrl.host || '').trim().toLowerCase();
+  const devLocalHosts =
+    process.env.NODE_ENV !== 'production'
+      ? [
+          'localhost',
+          'localhost:3000',
+          'localhost:3001',
+          'localhost:5173',
+          '127.0.0.1',
+          '127.0.0.1:3000',
+          '127.0.0.1:3001',
+          '127.0.0.1:5173',
+        ]
+      : [];
 
-  // Allow Tauri desktop app
-  if (
-    origin?.startsWith('tauri://') ||
-    origin?.includes('tauri.localhost')
-  ) {
-    return true;
-  }
+  const allowedHosts = Array.from(
+    new Set(
+      [host, ...(strictSameOrigin ? [] : ['tauri.localhost']), ...devLocalHosts].filter(
+        Boolean
+      )
+    )
+  );
 
-  const allowedHosts = [
-    host,
-    'localhost',
-    'localhost:3000',
-    'localhost:3001',
-    'localhost:5173',
-    '127.0.0.1',
-    '127.0.0.1:3000',
-    '127.0.0.1:3001',
-    '127.0.0.1:5173',
-    'tauri.localhost',
-    'leetcode.com',
-  ].filter(Boolean);
-
+  // If Origin header is present, validate it authoritatively (a spoofed Referer cannot rescue a bad Origin)
   if (origin) {
-    try {
-      const originHost = new URL(origin).host;
-      if (allowedHosts.includes(originHost) || originHost.endsWith('.leetcode.com')) return true;
-    } catch {}
+    return isUrlOriginAllowed(origin, allowedHosts, strictSameOrigin);
   }
 
   if (referer) {
-    try {
-      const refererHost = new URL(referer).host;
-      if (allowedHosts.includes(refererHost) || refererHost.endsWith('.leetcode.com')) return true;
-    } catch {}
+    return isUrlOriginAllowed(referer, allowedHosts, strictSameOrigin);
   }
 
   return false;
+}
+
+export function validateStrictSameOrigin(req: NextRequest): boolean {
+  return validateOrigin(req, { strictSameOrigin: true });
+}
+
+export function getSafeCorsHeaders(
+  req: NextRequest,
+  methods = 'POST, OPTIONS',
+  extraHeaders = 'Content-Type, Authorization, x-ghostboard-client'
+): Record<string, string> {
+  const origin = req.headers.get('origin');
+  const headers: Record<string, string> = {
+    'Access-Control-Allow-Methods': methods,
+    'Access-Control-Allow-Headers': extraHeaders,
+    Vary: 'Origin',
+  };
+  if (origin && validateOrigin(req)) {
+    headers['Access-Control-Allow-Origin'] = origin;
+    headers['Access-Control-Allow-Credentials'] = 'true';
+  }
+  return headers;
 }
 
 export interface RateLimitResult {
@@ -121,11 +180,13 @@ export interface RateLimitResult {
   retryAfterSec: number;
 }
 
+const MAX_RATE_LIMIT_ENTRIES = 50_000;
 const inMemoryStore: Map<string, { count: number; resetAt: number }> =
   ((globalThis as unknown as { __ghostboardRateLimitStore?: Map<string, { count: number; resetAt: number }> }).__ghostboardRateLimitStore ??= new Map<string, { count: number; resetAt: number }>());
+const rateLimiterCache = new Map<string, Ratelimit>();
 
 // Prevent memory leak by cleaning up expired entries periodically
-setInterval(() => {
+const cleanupTimer = setInterval(() => {
   const now = Date.now();
   for (const [key, value] of inMemoryStore.entries()) {
     if (now > value.resetAt) {
@@ -133,9 +194,40 @@ setInterval(() => {
     }
   }
 }, 60000);
+if (cleanupTimer && typeof cleanupTimer.unref === 'function') {
+  cleanupTimer.unref();
+}
 
 export function resetRateLimits(): void {
   inMemoryStore.clear();
+}
+
+function checkInMemoryRateLimit(
+  identifier: string,
+  limit: number,
+  windowMs: number
+): RateLimitResult {
+  const now = Date.now();
+  const current = inMemoryStore.get(identifier);
+  if (!current || now > current.resetAt) {
+    if (!current && inMemoryStore.size >= MAX_RATE_LIMIT_ENTRIES) {
+      for (const [k, v] of inMemoryStore.entries()) {
+        if (now > v.resetAt) inMemoryStore.delete(k);
+      }
+      if (inMemoryStore.size >= MAX_RATE_LIMIT_ENTRIES) {
+        const oldestKey = inMemoryStore.keys().next().value;
+        if (oldestKey) inMemoryStore.delete(oldestKey);
+      }
+    }
+    inMemoryStore.set(identifier, { count: 1, resetAt: now + windowMs });
+    return { allowed: true, remaining: limit - 1, limit, retryAfterSec: 0 };
+  }
+  if (current.count < limit) {
+    current.count++;
+    return { allowed: true, remaining: limit - current.count, limit, retryAfterSec: 0 };
+  }
+  const retryAfterSec = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
+  return { allowed: false, remaining: 0, limit, retryAfterSec };
 }
 
 /**
@@ -151,35 +243,33 @@ export async function checkKeyRateLimit(
 
   // Fallback for local development and test environment without Redis keys
   if (!redis) {
-    const now = Date.now();
-    const current = inMemoryStore.get(identifier);
-    if (!current || now > current.resetAt) {
-      inMemoryStore.set(identifier, { count: 1, resetAt: now + windowMs });
-      return { allowed: true, remaining: limit - 1, limit, retryAfterSec: 0 };
-    }
-    if (current.count < limit) {
-      current.count++;
-      return { allowed: true, remaining: limit - current.count, limit, retryAfterSec: 0 };
-    }
-    const retryAfterSec = Math.max(1, Math.ceil((current.resetAt - now) / 1000));
-    return { allowed: false, remaining: 0, limit, retryAfterSec };
+    return checkInMemoryRateLimit(identifier, limit, windowMs);
   }
 
-  const windowString = `${Math.ceil(windowMs / 1000)} s` as Parameters<typeof Ratelimit.slidingWindow>[1];
-  const ratelimit = new Ratelimit({
-    redis,
-    limiter: Ratelimit.slidingWindow(limit, windowString),
-    analytics: true,
-  });
+  try {
+    const windowString = `${Math.ceil(windowMs / 1000)} s` as Parameters<typeof Ratelimit.slidingWindow>[1];
+    const cacheKey = `${limit}:${windowString}`;
+    let ratelimit = rateLimiterCache.get(cacheKey);
+    if (!ratelimit) {
+      ratelimit = new Ratelimit({
+        redis,
+        limiter: Ratelimit.slidingWindow(limit, windowString),
+        analytics: true,
+      });
+      rateLimiterCache.set(cacheKey, ratelimit);
+    }
 
-  const { success, pending, limit: rlLimit, remaining, reset } = await ratelimit.limit(identifier);
+    const { success, limit: rlLimit, remaining, reset } = await ratelimit.limit(identifier);
 
-  return {
-    allowed: success,
-    remaining,
-    limit: rlLimit,
-    retryAfterSec: success ? 0 : Math.max(1, Math.ceil((reset - Date.now()) / 1000)),
-  };
+    return {
+      allowed: success,
+      remaining,
+      limit: rlLimit,
+      retryAfterSec: success ? 0 : Math.max(1, Math.ceil((reset - Date.now()) / 1000)),
+    };
+  } catch {
+    return checkInMemoryRateLimit(identifier, limit, windowMs);
+  }
 }
 
 /**

@@ -18,7 +18,9 @@ export async function GET(req: NextRequest) {
     userEmail: usersMap.get(s.userId)?.email || 'Unknown'
   }));
 
-  return NextResponse.json(enriched);
+  return NextResponse.json(enriched, {
+    headers: { 'Cache-Control': 'no-store, max-age=0' },
+  });
 }
 
 export async function DELETE(req: NextRequest) {

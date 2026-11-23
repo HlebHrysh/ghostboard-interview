@@ -38,7 +38,11 @@ import {
   MessageCircle,
   RotateCcw,
   AlertTriangle,
+  EyeOff,
+  Eye,
 } from 'lucide-react';
+import { PaywallCard } from '@/components/ui/PaywallCard';
+import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
 
 import { useCopilotAI } from '@/hooks/useCopilotAI';
 import { evaluateSpeechIntent } from '@/lib/speechIntentGate';
@@ -426,6 +430,8 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
 
   const [userPlan, setUserPlan] = useState<'free' | 'pro' | 'lifetime'>('free');
   const userPlanRef = useRef<'free' | 'pro' | 'lifetime'>('free');
+  const [trialQuestionsUsed, setTrialQuestionsUsed] = useState(0);
+  const [isPanicHidden, setIsPanicHidden] = useState(false);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
   const [showTrialLimitModal, setShowTrialLimitModal] = useState(false);
 
@@ -756,18 +762,17 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
       }
     } catch {}
 
-    try {
-      const params = new URLSearchParams(window.location.search);
-      const up = params.get('upgrade');
-      if (up === 'pro_activated' || up === 'success') {
-        const target: 'pro' | 'lifetime' = params.get('plan') === 'lifetime' ? 'lifetime' : 'pro';
-        setUserPlan(target);
-        userPlanRef.current = target;
-        try { localStorage.setItem('ghostboard_plan', target); } catch {}
-        toast.success(target === 'lifetime' ? '💎 Lifetime Founder Pass activated!' : '🎉 Pro Plan activated!');
-        window.history.replaceState({}, '', '/interview');
-      }
-    } catch {}
+    const upgradeParam = (() => {
+      try {
+        const params = new URLSearchParams(window.location.search);
+        const up = params.get('upgrade');
+        if (up === 'pro_activated' || up === 'success') {
+          window.history.replaceState({}, '', '/interview');
+          return true;
+        }
+      } catch {}
+      return false;
+    })();
 
     fetch('/api/sessions/me')
       .then((res) => {
@@ -779,7 +784,10 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
           const plan = data.user.plan || 'free';
           setUserPlan(plan);
           userPlanRef.current = plan;
-          try { localStorage.setItem('ghostboard_plan', plan); } catch {}
+          setTrialQuestionsUsed(Number(data.user.trialQuestionsUsed || 0));
+          if (upgradeParam && (plan === 'pro' || plan === 'lifetime')) {
+            toast.success(plan === 'lifetime' ? '💎 Lifetime Founder Pass activated!' : '🎉 Pro Plan activated!');
+          }
           setIsAuthChecking(false);
         } else {
           router.replace('/auth/login?from=/interview');
@@ -867,6 +875,13 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
       const isInput = Boolean(
         target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)
       );
+
+      // Alt+H or Shift+Escape: Instant Panic Shield / Hide HUD
+      if ((e.altKey && e.key.toLowerCase() === 'h') || (e.shiftKey && e.key === 'Escape')) {
+        e.preventDefault();
+        setIsPanicHidden((prev) => !prev);
+        return;
+      }
 
       // F9: Trigger screenshot analysis
       if (e.key === 'F9') {
@@ -1217,8 +1232,51 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
 
   if (isAuthChecking) {
     return (
-      <div className="min-h-screen bg-black flex items-center justify-center">
-        <div className="w-10 h-10 rounded-full border-2 border-white/10 border-t-white animate-spin" />
+      <div className="min-h-[100dvh] bg-[#08090a] px-3 sm:px-6 pt-16 pb-24">
+        <div className="mx-auto max-w-[1560px] h-[calc(100dvh-7rem)] flex flex-col lg:flex-row gap-4">
+          <div className="hidden lg:flex w-[38%] min-w-[260px] h-full rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 flex-col gap-4 animate-pulse">
+            <div className="h-8 w-40 rounded-lg bg-white/[0.06]" />
+            <div className="h-24 w-full rounded-xl bg-white/[0.04]" />
+            <div className="h-24 w-5/6 rounded-xl bg-white/[0.04]" />
+          </div>
+          <div className="flex-1 h-full rounded-2xl border border-white/[0.08] bg-white/[0.02] p-6 flex flex-col gap-5 animate-pulse">
+            <div className="h-9 w-56 rounded-lg bg-white/[0.06]" />
+            <div className="h-32 w-full rounded-2xl bg-white/[0.04]" />
+            <div className="h-48 w-full rounded-2xl bg-white/[0.03]" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (userPlan === 'free' && trialQuestionsUsed >= FREE_TRIAL_QUESTIONS) {
+    return (
+      <PaywallCard
+        title="Бесплатный лимит сессий исчерпан"
+        description="Вы использовали все бесплатные вопросы AI-телесуфлера. Перейдите на Pro или Lifetime для безлимитных интервью, Panic Shield и OCR-анализа экрана."
+        badge="TRIAL LIMIT REACHED"
+        isAuthenticated={true}
+        usedCount={trialQuestionsUsed}
+        limitCount={FREE_TRIAL_QUESTIONS}
+      />
+    );
+  }
+
+  if (isPanicHidden) {
+    return (
+      <div className="fixed inset-0 z-[120] bg-[#08090a] flex flex-col items-center justify-center select-none">
+        <p className="text-xs font-mono text-zinc-700 tracking-widest uppercase">
+          Standby
+        </p>
+        <button
+          type="button"
+          onClick={() => setIsPanicHidden(false)}
+          className="fixed bottom-4 right-4 inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full border border-white/[0.06] bg-white/[0.02] hover:bg-white/[0.06] text-[11px] font-mono text-zinc-500 hover:text-zinc-200 transition-colors cursor-pointer"
+          title="Вернуть HUD (Alt+H или Shift+Esc)"
+        >
+          <Eye className="w-3.5 h-3.5" />
+          <span>Alt+H</span>
+        </button>
       </div>
     );
   }
@@ -2501,9 +2559,12 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         onClose={() => setShowTrialLimitModal(false)}
         onUpgradeToPro={() => router.push('/pricing')}
         onActivateDemoPro={() => {
+          if (process.env.NODE_ENV !== 'development') {
+            router.push('/pricing');
+            return;
+          }
           setUserPlan('pro');
           userPlanRef.current = 'pro';
-          try { localStorage.setItem('ghostboard_plan', 'pro'); } catch {}
           setShowTrialLimitModal(false);
           toast.success(hudToasts.demoProActive);
         }}

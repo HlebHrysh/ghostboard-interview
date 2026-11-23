@@ -1,7 +1,7 @@
 import { NextRequest } from 'next/server';
 import { syncStore, isRedisSyncConfigured } from '@/lib/interviewSyncStore';
 import { getSessionUser } from '@/lib/serverDb';
-import { checkRateLimit } from '@/lib/rateLimit';
+import { checkRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
@@ -27,6 +27,12 @@ export async function GET(req: NextRequest) {
   if (!user) {
     return new Response('Unauthorized', { status: 401 });
   }
+  if (user.isBanned) {
+    return new Response(JSON.stringify({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }), {
+      status: 403,
+      headers: { 'Content-Type': 'application/json' },
+    });
+  }
 
   const userId = user.id;
   await syncStore.registerDevice(deviceType, true, userId);
@@ -34,27 +40,75 @@ export async function GET(req: NextRequest) {
   let lastSentUpdate = 0;
   let lastFrozenState = false;
   let lastPanicState = false;
+  let isClosed = false;
+  let interval: ReturnType<typeof setInterval> | null = null;
+  let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+  let abortListener: (() => void) | null = null;
 
-  const stream = new ReadableStream({
+  const cleanup = (controller?: ReadableStreamDefaultController<Uint8Array>) => {
+    if (isClosed) return;
+    isClosed = true;
+    if (interval) {
+      clearInterval(interval);
+      interval = null;
+    }
+    if (heartbeatInterval) {
+      clearInterval(heartbeatInterval);
+      heartbeatInterval = null;
+    }
+    if (abortListener) {
+      req.signal.removeEventListener('abort', abortListener);
+      abortListener = null;
+    }
+    void syncStore.registerDevice(deviceType, false, userId).catch(() => {});
+    if (controller) {
+      try {
+        controller.close();
+      } catch {}
+    }
+  };
+
+  const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
       const encoder = new TextEncoder();
 
-      // Send initial latest state
-      const initial = await syncStore.getState(userId);
-      lastFrozenState = !!initial.isFrozen;
-      lastPanicState = !!initial.isPanic;
-
-      if (initial.qas.length > 0) {
-        const payload = initial.qas.find(q => q.id === initial.activeId) || initial.qas[0];
-        controller.enqueue(
-          encoder.encode(`data: ${JSON.stringify({ type: 'NEW_QA', payload, isFrozen: initial.isFrozen })}\n\n`)
-        );
-        lastSentUpdate = initial.lastUpdated;
+      if (req.signal.aborted) {
+        cleanup(controller);
+        return;
       }
 
-      // Initial status
-      controller.enqueue(
-        encoder.encode(
+      const safeEnqueue = (payload: string) => {
+        if (isClosed || req.signal.aborted) return;
+        try {
+          controller.enqueue(encoder.encode(payload));
+        } catch {
+          cleanup(controller);
+        }
+      };
+
+      abortListener = () => cleanup(controller);
+      req.signal.addEventListener('abort', abortListener, { once: true });
+
+      try {
+        // Send initial latest state
+        const initial = await syncStore.getState(userId);
+        if (isClosed || req.signal.aborted) {
+          cleanup(controller);
+          return;
+        }
+        lastFrozenState = !!initial.isFrozen;
+        lastPanicState = !!initial.isPanic;
+
+        if (initial.qas.length > 0) {
+          const payload = initial.qas.find((q) => q.id === initial.activeId) || initial.qas[0];
+          safeEnqueue(
+            `data: ${JSON.stringify({ type: 'NEW_QA', payload, isFrozen: initial.isFrozen })}\n\n`
+          );
+          lastSentUpdate = initial.lastUpdated;
+        }
+
+        // Initial status
+        safeEnqueue(
           `data: ${JSON.stringify({
             type: 'STATUS',
             payload: {
@@ -67,31 +121,40 @@ export async function GET(req: NextRequest) {
               nativeLanguage: initial.nativeLanguage,
             },
           })}\n\n`
-        )
-      );
+        );
+      } catch {
+        cleanup(controller);
+        return;
+      }
+
+      if (isClosed || req.signal.aborted) {
+        cleanup(controller);
+        return;
+      }
 
       // Interval polling loop pushing SSE updates (300ms locally; 1s over Redis to spare the REST quota)
       const pollIntervalMs = isRedisSyncConfigured() ? 1000 : 300;
       let tickInFlight = false;
-      const interval = setInterval(async () => {
-        if (tickInFlight) return;
+      interval = setInterval(async () => {
+        if (isClosed || req.signal.aborted || tickInFlight) return;
         tickInFlight = true;
         try {
           const state = await syncStore.getState(userId);
+          if (isClosed || req.signal.aborted) return;
 
           // Push freeze state change immediately
           if (state.isFrozen !== lastFrozenState) {
             lastFrozenState = !!state.isFrozen;
-            controller.enqueue(
-              encoder.encode(`data: ${JSON.stringify({ type: 'FREEZE_TOGGLE', payload: { isFrozen: lastFrozenState } })}\n\n`)
+            safeEnqueue(
+              `data: ${JSON.stringify({ type: 'FREEZE_TOGGLE', payload: { isFrozen: lastFrozenState } })}\n\n`
             );
           }
 
           // Push panic state change immediately
           if (state.isPanic !== lastPanicState) {
             lastPanicState = !!state.isPanic;
-            controller.enqueue(
-              encoder.encode(`data: ${JSON.stringify({ type: 'PANIC_TOGGLE', payload: { isPanic: lastPanicState } })}\n\n`)
+            safeEnqueue(
+              `data: ${JSON.stringify({ type: 'PANIC_TOGGLE', payload: { isPanic: lastPanicState } })}\n\n`
             );
           }
 
@@ -99,41 +162,38 @@ export async function GET(req: NextRequest) {
             lastSentUpdate = state.lastUpdated;
             const activeQA = state.qas.find((q) => q.id === state.activeId) || state.qas[0];
             if (activeQA) {
-              controller.enqueue(
-                encoder.encode(`data: ${JSON.stringify({ type: 'NEW_QA', payload: activeQA, isFrozen: state.isFrozen })}\n\n`)
+              safeEnqueue(
+                `data: ${JSON.stringify({ type: 'NEW_QA', payload: activeQA, isFrozen: state.isFrozen })}\n\n`
               );
             }
-            controller.enqueue(
-              encoder.encode(
-                `data: ${JSON.stringify({
-                  type: 'STATUS',
-                  payload: {
-                    isProcessing: false,
-                    isCapturing: state.isCapturing,
-                    sttStatus: state.sttStatus,
-                    isFrozen: state.isFrozen,
-                    isPanic: state.isPanic,
-                    outputLanguage: state.outputLanguage,
-                    nativeLanguage: state.nativeLanguage,
-                  },
-                })}\n\n`
-              )
+            safeEnqueue(
+              `data: ${JSON.stringify({
+                type: 'STATUS',
+                payload: {
+                  isProcessing: false,
+                  isCapturing: state.isCapturing,
+                  sttStatus: state.sttStatus,
+                  isFrozen: state.isFrozen,
+                  isPanic: state.isPanic,
+                  outputLanguage: state.outputLanguage,
+                  nativeLanguage: state.nativeLanguage,
+                },
+              })}\n\n`
             );
           }
         } catch {
-          clearInterval(interval);
-          void syncStore.registerDevice(deviceType, false, userId).catch(() => {});
-          try { controller.close(); } catch {}
+          cleanup(controller);
         } finally {
           tickInFlight = false;
         }
       }, pollIntervalMs);
 
-      req.signal.addEventListener('abort', () => {
-        clearInterval(interval);
-        void syncStore.registerDevice(deviceType, false, userId).catch(() => {});
-        try { controller.close(); } catch {}
-      });
+      heartbeatInterval = setInterval(() => {
+        safeEnqueue(': keepalive\n\n');
+      }, 15_000);
+    },
+    cancel() {
+      cleanup();
     },
   });
 
@@ -146,19 +206,33 @@ export async function GET(req: NextRequest) {
   });
 }
 
-export async function OPTIONS() {
+export async function OPTIONS(req: NextRequest) {
   return new Response(null, {
     status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ghostboard-client',
-    },
+    headers: getSafeCorsHeaders(req, 'GET, POST, OPTIONS'),
   });
 }
 
 export async function POST(req: NextRequest) {
   try {
+    if (!validateOrigin(req)) {
+      return new Response(JSON.stringify({ error: 'Forbidden origin' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      });
+    }
+
+    const rateLimit = await checkRateLimit(req, 60, 60000, 'companion_post');
+    if (!rateLimit.allowed) {
+      return new Response(JSON.stringify({ error: 'Rate limit exceeded' }), {
+        status: 429,
+        headers: {
+          'Content-Type': 'application/json',
+          'Retry-After': String(rateLimit.retryAfterSec),
+        },
+      });
+    }
+
     const { searchParams } = new URL(req.url);
     const token =
       searchParams.get('token') ||
@@ -168,6 +242,12 @@ export async function POST(req: NextRequest) {
     const user = token ? await getSessionUser(token) : null;
     if (!user) {
       return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
+    }
+    if (user.isBanned) {
+      return new Response(JSON.stringify({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }), {
+        status: 403,
+        headers: { 'Content-Type': 'application/json' },
+      });
     }
 
     const userId = user.id;
@@ -190,7 +270,7 @@ export async function POST(req: NextRequest) {
       if (active) {
         const conciseQA = {
           ...active,
-          startHook: active.startHook ? active.startHook.slice(0, 160) : active.quickAnswer.slice(0, 160),
+          startHook: active.startHook ? active.startHook.slice(0, 160) : (active.quickAnswer || '').slice(0, 160),
           hints: (active.hints || []).slice(0, 2).map((h) => h.replace(/^[^:]+:\s*/, '• ')),
           deliveryTip: '⚡ Режим "Коротше": говори тільки хук і 2 тези, уникай води.',
         };

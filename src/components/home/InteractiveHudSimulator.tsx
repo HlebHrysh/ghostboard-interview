@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   Sparkles,
@@ -35,7 +36,7 @@ import {
 import type { HomeTranslations } from '@/lib/homeI18n';
 import { trackFunnelEvent } from '@/lib/croTelemetry';
 import { useLocale } from '@/contexts/LocaleContext';
-import { parseStructuredGhostboardOutput, MetaTagInfo } from '@/lib/aiPromptCore';
+import { parseStructuredGhostboardOutput, extractFencedCodeBlocks, MetaTagInfo } from '@/lib/aiPromptCore';
 import {
   cleanStreamText,
   holdUnclosedTagBuffer,
@@ -82,33 +83,339 @@ const SPRING_PHYSICS = {
   mass: 0.6,
 };
 
-const QUICK_CHIPS = [
-  'React + SQL',
-  'Docker vs VM',
-  'Event Loop у JS',
-  'Проектування Rate Limiter',
-  'REST vs gRPC',
-] as const;
+class StreamPayloadError extends Error {}
 
-const MODIFIERS: Array<{
-  id: DirectorModifier;
-  keyHint: string;
-  label: string;
-  title: string;
-  Icon: React.ComponentType<{ className?: string }>;
-  tint: string;
-}> = [
-  { id: 'shorter', keyHint: '1', label: 'Коротше', title: 'Клавіша 1 — Стиснути до 3 коротких тез', Icon: Zap, tint: 'text-amber-300' },
-  { id: 'simpler', keyHint: '2', label: 'Простіше', title: 'Клавіша 2 — Пояснити без складного жаргону', Icon: Lightbulb, tint: 'text-emerald-300' },
-  { id: 'code', keyHint: '3', label: 'Код', title: 'Клавіша 3 — Чистий робочий код + складність', Icon: Code2, tint: 'text-sky-300' },
-  { id: 're_angle', keyHint: '4', label: 'Інший підхід', title: 'Клавіша 4 — Альтернативна архітектура', Icon: Scale, tint: 'text-violet-300' },
-];
+interface SimUiCopy {
+  quickChips: readonly string[];
+  modifiers: Array<{
+    id: DirectorModifier;
+    keyHint: string;
+    label: string;
+    title: string;
+    Icon: React.ComponentType<{ className?: string }>;
+    tint: string;
+  }>;
+  bridgePhrases: Record<LanguageOption, string>;
+  seed: {
+    question: string;
+    activeQuestionShort: string;
+    hook: string;
+    pillars: string[];
+    deepDive: string;
+    metaRaw: string;
+    metaLang: string;
+  };
+  interviewerLabel: string;
+  youLabel: string;
+  answerBadge: string;
+  askBadge: string;
+  phase1Label: string;
+  phase2Label: string;
+  phase3Label: string;
+  copiedCheck: string;
+  copyLabel: string;
+  candidateToggleLabel: string;
+  candidateToggleSub: string;
+  recruiterToggleLabel: string;
+  recruiterToggleSub: string;
+  recruiterBannerPrefix: string;
+  recruiterInvisibleBadge: string;
+  vuTitle: string;
+  channelTitle: string;
+  channelInterviewer: string;
+  channelDual: string;
+  statusListening: string;
+  statusStreaming: string;
+  statusPaused: string;
+  statusReady: string;
+  queueTitle: string;
+  queueSuffix: string;
+  focusTitle: string;
+  focusLabel: string;
+  viewToggleTitleCandidate: string;
+  viewToggleTitleRecruiter: string;
+  viewCandidateShort: string;
+  viewRecruiterShort: string;
+  optionsLabel: string;
+  responseLangLabel: string;
+  bilingualBtn: string;
+  fontSizeLabel: string;
+  opacityLabel: string;
+  screenshotDoneMsg: string;
+  screenshotBtn: string;
+  resumeBtn: string;
+  pauseBtn: string;
+  closeLabel: string;
+  recruiterCleanTitle: string;
+  recruiterCleanPrefix: string;
+  recruiterCleanMiddle: string;
+  recruiterCleanSuffix: string;
+  returnCandidateBtn: string;
+  dialogueHeader: string;
+  searchPlaceholder: string;
+  recognizingLive: string;
+  quickTestLabel: string;
+  returnLatestBtn: string;
+  copiedHook: string;
+  copyHook: string;
+  bridgeBannerTitle: string;
+  dismissLabel: string;
+  errorTitlePrefix: string;
+  retryBtn: string;
+  emptyTitle: string;
+  emptySub: string;
+  buyTimeLabel: string;
+  buyTimeTitle: string;
+  hotkeySpace: string;
+  hotkeyMic: string;
+  hotkeyFocus: string;
+  inputPlaceholder: string;
+  micStopTitle: string;
+  micStartTitle: string;
+  askBtn: string;
+  firstTokenPrefix: string;
+  firstTokenSuffix: string;
+  desktopAutoSub: string;
+  downloadDesktopBtn: string;
+  switchCandidateBtn: string;
+  switchRecruiterBtn: string;
+  errConnect: string;
+  errEmptyBody: string;
+  errAiGen: string;
+  errGeneric: string;
+  errSpeechUnsupported: string;
+  errMicDenied: string;
+}
 
-const BRIDGE_PHRASES: Record<LanguageOption, string> = {
-  uk: '«Гарне питання — якщо подивитися на це з погляду продакшн-навантаження та компромісів, ключова механіка тут така…»',
-  en: '"Great question — from a production architecture and trade-offs perspective, let me break this down into two layers…"',
-  bilingual: '"Great question — looking at production trade-offs (з погляду продакшн-компромісів), I would break this into two layers…"',
-  auto: '«Гарне питання — якщо розкласти це на архітектурні рівні та компроміси в продакшені, суть така…»',
+const SIM_UI: Record<'ua' | 'en', SimUiCopy> = {
+  ua: {
+    quickChips: [
+      'React + SQL',
+      'Docker vs VM',
+      'Event Loop у JS',
+      'Проектування Rate Limiter',
+      'REST vs gRPC',
+    ],
+    modifiers: [
+      { id: 'shorter', keyHint: '1', label: 'Коротше', title: 'Клавіша 1 — Стиснути до 3 коротких тез', Icon: Zap, tint: 'text-amber-300' },
+      { id: 'simpler', keyHint: '2', label: 'Простіше', title: 'Клавіша 2 — Пояснити без складного жаргону', Icon: Lightbulb, tint: 'text-emerald-300' },
+      { id: 'code', keyHint: '3', label: 'Код', title: 'Клавіша 3 — Чистий робочий код + складність', Icon: Code2, tint: 'text-sky-300' },
+      { id: 're_angle', keyHint: '4', label: 'Інший підхід', title: 'Клавіша 4 — Альтернативна архітектура', Icon: Scale, tint: 'text-violet-300' },
+    ],
+    bridgePhrases: {
+      uk: '«Гарне питання — якщо подивитися на це з погляду продакшн-навантаження та компромісів, ключова механіка тут така…»',
+      en: '"Great question — from a production architecture and trade-offs perspective, let me break this down into two layers…"',
+      bilingual: '"Great question — looking at production trade-offs (з погляду продакшн-компромісів), I would break this into two layers…"',
+      auto: '«Гарне питання — якщо розкласти це на архітектурні рівні та компроміси в продакшені, суть така…»',
+    },
+    seed: {
+      question: 'Як влаштовані B-Tree індекси в PostgreSQL і коли вони стають неефективними?',
+      activeQuestionShort: 'Як влаштовані B-Tree індекси в PostgreSQL?',
+      hook: 'Індекси в Postgres — це окремі збалансовані B-Tree структури, що вказують на TID сторінок Heap за O(log N).',
+      pillars: [
+        '**B-Tree Механіка**: Швидкий бінарний пошук діапазонів значень без повного сканування таблиці.',
+        '**HOT Updates**: Heap-Only Tuples дозволяють уникнути оновлення індексу при зміні неіндексованих полів.',
+        '**Write Overhead**: Кожен INSERT/UPDATE оновлює сторінки індексу та створює Table Bloat.',
+      ],
+      deepDive: '```sql\nCREATE INDEX CONCURRENTLY idx_users_org ON users (org_id)\nWHERE deleted_at IS NULL;\n```',
+      metaRaw: 'Databases • PostgreSQL • Senior',
+      metaLang: 'UK',
+    },
+    interviewerLabel: "Інтерв'юер",
+    youLabel: 'Ви',
+    answerBadge: 'Відповідь',
+    askBadge: 'Запитати',
+    phase1Label: 'Фаза 1 · Hook (Кажи одразу)',
+    phase2Label: 'Фаза 2 · Ключові тези (Pillars)',
+    phase3Label: 'Фаза 3 · Код / Deep Dive',
+    copiedCheck: 'Скопійовано ✓',
+    copyLabel: 'Копіювати',
+    candidateToggleLabel: 'Режим кандидата',
+    candidateToggleSub: 'Ви бачите суфлер',
+    recruiterToggleLabel: 'Режим рекрутера (Zoom / Meet)',
+    recruiterToggleSub: 'Zoom бачить лише код',
+    recruiterBannerPrefix: 'Recruiter Screen Share Filter — суфлер розчинено через',
+    recruiterInvisibleBadge: '100% INVISIBLE TO RECRUITER',
+    vuTitle: 'Рівень аудіосигналу',
+    channelTitle: 'Перемкнути режим аудіоканалів',
+    channelInterviewer: "Інтерв'юер",
+    channelDual: '2 Канали',
+    statusListening: 'Слухаю',
+    statusStreaming: 'Стрімінг',
+    statusPaused: 'Пауза',
+    statusReady: 'Готово',
+    queueTitle: 'Натисніть або Space щоб розморозити та обробити чергу',
+    queueSuffix: 'в черзі',
+    focusTitle: 'Фокус на телесуфлері (Tab)',
+    focusLabel: 'Фокус (Tab)',
+    viewToggleTitleCandidate: 'Перемкнути на Режим рекрутера',
+    viewToggleTitleRecruiter: 'Повернути вигляд кандидата',
+    viewCandidateShort: 'Кандидат',
+    viewRecruiterShort: 'Рекрутер',
+    optionsLabel: 'Опції',
+    responseLangLabel: 'Мова відповіді',
+    bilingualBtn: 'Білінгв',
+    fontSizeLabel: 'Розмір шрифту',
+    opacityLabel: 'Прозорість',
+    screenshotDoneMsg: 'Екран проаналізовано • контекст оновлено',
+    screenshotBtn: 'Скріншот',
+    resumeBtn: 'Далі',
+    pauseBtn: 'Пауза',
+    closeLabel: 'Закрити',
+    recruiterCleanTitle: 'Суфлер Ghostboard виключено з кадру (WDA_EXCLUDEFROMCAPTURE)',
+    recruiterCleanPrefix: 'Композитор ОС (Windows DWM / macOS',
+    recruiterCleanMiddle: ') вирізає вікно телесуфлера до передачі в Zoom або Google Meet. Інтервʼюер бачить лише редактор коду вище.',
+    recruiterCleanSuffix: '',
+    returnCandidateBtn: 'Повернутися до режиму кандидата',
+    dialogueHeader: 'Живий діалог',
+    searchPlaceholder: 'Пошук у репліках...',
+    recognizingLive: 'Розпізнавання наживо...',
+    quickTestLabel: 'Тест в 1 клік:',
+    returnLatestBtn: 'Повернутися до поточної відповіді',
+    copiedHook: 'Скопійовано',
+    copyHook: 'Копіювати хук',
+    bridgeBannerTitle: 'Пауза-місток (читайте одразу, поки формулюєте думку)',
+    dismissLabel: 'Прибрати',
+    errorTitlePrefix: 'Помилка генерації',
+    retryBtn: 'Спробувати знову',
+    emptyTitle: 'Готовий генерувати відповіді',
+    emptySub: 'Задайте запитання нижче (`Ctrl+K` або `/`) чи клікніть будь-яку репліку зліва.',
+    buyTimeLabel: 'Тягнути час',
+    buyTimeTitle: 'Клавіша 5 — Миттєва пауза-місток',
+    hotkeySpace: 'Space Пауза',
+    hotkeyMic: 'Ctrl+M Мікрофон',
+    hotkeyFocus: 'Ctrl+K Ввід',
+    inputPlaceholder: 'Запитати ШІ або перевірити своє питання... (Ctrl+K або /)',
+    micStopTitle: 'Зупинити запис (Ctrl+M)',
+    micStartTitle: 'Запитати голосом (Ctrl+M)',
+    askBtn: 'Запитати',
+    firstTokenPrefix: 'Перший токен за',
+    firstTokenSuffix: '• Відповідь надруковано наживо.',
+    desktopAutoSub: 'У десктопній версії Ghostboard це працює автоматично через захоплення аудіо поверх Zoom/Meet.',
+    downloadDesktopBtn: 'Завантажити Ghostboard Desktop',
+    switchCandidateBtn: 'Вигляд кандидата',
+    switchRecruiterBtn: 'Перевірити Режим рекрутера',
+    errConnect: "Помилка з'єднання з ШІ-сервісом",
+    errEmptyBody: 'Отримано порожнє тіло відповіді від сервера.',
+    errAiGen: 'Помилка генерації відповіді ШІ.',
+    errGeneric: 'Не вдалося отримати відповідь від ШІ. Спробуйте ще раз.',
+    errSpeechUnsupported: 'Розпізнавання голосу не підтримується цим браузером. Використовуйте Chrome, Edge або текстовий ввід.',
+    errMicDenied: 'Доступ до мікрофона заблоковано в браузері. Дозвольте доступ для запитань голосом.',
+  },
+  en: {
+    quickChips: [
+      'React + SQL',
+      'Docker vs VM',
+      'JS Event Loop',
+      'Rate Limiter Design',
+      'REST vs gRPC',
+    ],
+    modifiers: [
+      { id: 'shorter', keyHint: '1', label: 'Shorter', title: 'Key 1 — Compress to 3 concise bullets', Icon: Zap, tint: 'text-amber-300' },
+      { id: 'simpler', keyHint: '2', label: 'Simpler', title: 'Key 2 — Explain clearly without jargon', Icon: Lightbulb, tint: 'text-emerald-300' },
+      { id: 'code', keyHint: '3', label: 'Code', title: 'Key 3 — Clean runnable code + complexity', Icon: Code2, tint: 'text-sky-300' },
+      { id: 're_angle', keyHint: '4', label: 'Re-angle', title: 'Key 4 — Alternative architecture trade-offs', Icon: Scale, tint: 'text-violet-300' },
+    ],
+    bridgePhrases: {
+      uk: '«Гарне питання — якщо подивитися на це з погляду продакшн-навантаження та компромісів, ключова механіка тут така…»',
+      en: '"Great question — from a production architecture and trade-offs perspective, let me break this down into two layers…"',
+      bilingual: '"Great question — looking at production trade-offs, I would break this into two layers…"',
+      auto: '"Great question — looking at production scale and trade-offs, the core mechanic works like this…"',
+    },
+    seed: {
+      question: 'How do PostgreSQL B-Tree indexes work internally and when do they degrade?',
+      activeQuestionShort: 'How do PostgreSQL B-Tree indexes work?',
+      hook: 'PostgreSQL B-Tree indexes are balanced self-sorting trees pointing directly to heap page TIDs in O(log N) lookups.',
+      pillars: [
+        '**B-Tree Mechanics**: Fast binary range and equality scans without sequential full-table reads.',
+        '**HOT Updates**: Heap-Only Tuples skip index rewrites when updated columns are not indexed.',
+        '**Write Overhead**: Every INSERT or non-HOT UPDATE writes index pages and introduces Table Bloat.',
+      ],
+      deepDive: '```sql\nCREATE INDEX CONCURRENTLY idx_users_org ON users (org_id)\nWHERE deleted_at IS NULL;\n```',
+      metaRaw: 'Databases • PostgreSQL • Senior',
+      metaLang: 'EN',
+    },
+    interviewerLabel: 'Interviewer',
+    youLabel: 'You',
+    answerBadge: 'Answer',
+    askBadge: 'Ask',
+    phase1Label: 'Phase 1 · Hook (Say immediately)',
+    phase2Label: 'Phase 2 · Key Pillars',
+    phase3Label: 'Phase 3 · Code / Deep Dive',
+    copiedCheck: 'Copied ✓',
+    copyLabel: 'Copy',
+    candidateToggleLabel: 'Candidate View',
+    candidateToggleSub: 'You see HUD',
+    recruiterToggleLabel: 'Recruiter View (Zoom / Meet)',
+    recruiterToggleSub: 'Zoom sees clean IDE',
+    recruiterBannerPrefix: 'Recruiter Screen Share Filter — prompter excluded via',
+    recruiterInvisibleBadge: '100% INVISIBLE TO RECRUITER',
+    vuTitle: 'Audio signal level',
+    channelTitle: 'Switch audio channel mode',
+    channelInterviewer: 'Interviewer',
+    channelDual: '2 Channels',
+    statusListening: 'Listening',
+    statusStreaming: 'Streaming',
+    statusPaused: 'Paused',
+    statusReady: 'Ready',
+    queueTitle: 'Click or press Space to unfreeze and process queue',
+    queueSuffix: 'queued',
+    focusTitle: 'Focus teleprompter (Tab)',
+    focusLabel: 'Focus (Tab)',
+    viewToggleTitleCandidate: 'Switch to Recruiter View',
+    viewToggleTitleRecruiter: 'Return to Candidate View',
+    viewCandidateShort: 'Candidate',
+    viewRecruiterShort: 'Recruiter',
+    optionsLabel: 'Options',
+    responseLangLabel: 'Response Language',
+    bilingualBtn: 'Bilingual',
+    fontSizeLabel: 'Font Size',
+    opacityLabel: 'Opacity',
+    screenshotDoneMsg: 'Screen analyzed • context updated',
+    screenshotBtn: 'Screenshot',
+    resumeBtn: 'Resume',
+    pauseBtn: 'Pause',
+    closeLabel: 'Close',
+    recruiterCleanTitle: 'Ghostboard HUD Excluded From Frame (WDA_EXCLUDEFROMCAPTURE)',
+    recruiterCleanPrefix: 'The OS display compositor (Windows DWM / macOS',
+    recruiterCleanMiddle: ') strips the teleprompter window before Zoom or Google Meet captures frames. The interviewer sees only your IDE above.',
+    recruiterCleanSuffix: '',
+    returnCandidateBtn: 'Return to Candidate View',
+    dialogueHeader: 'Live Dialogue',
+    searchPlaceholder: 'Search transcript...',
+    recognizingLive: 'Transcribing live...',
+    quickTestLabel: '1-Click Test:',
+    returnLatestBtn: 'Jump to latest answer',
+    copiedHook: 'Copied',
+    copyHook: 'Copy Hook',
+    bridgeBannerTitle: 'Bridge Phrase (speak immediately while structuring your thoughts)',
+    dismissLabel: 'Dismiss',
+    errorTitlePrefix: 'Generation Error',
+    retryBtn: 'Try Again',
+    emptyTitle: 'Ready to generate answers',
+    emptySub: 'Ask a question below (Ctrl+K or /) or click any transcript line on the left.',
+    buyTimeLabel: 'Buy Time',
+    buyTimeTitle: 'Key 5 — Instant conversational bridge phrase',
+    hotkeySpace: 'Space Freeze',
+    hotkeyMic: 'Ctrl+M Mic',
+    hotkeyFocus: 'Ctrl+K Input',
+    inputPlaceholder: 'Ask AI or test your own interview question... (Ctrl+K or /)',
+    micStopTitle: 'Stop recording (Ctrl+M)',
+    micStartTitle: 'Ask by voice (Ctrl+M)',
+    askBtn: 'Ask AI',
+    firstTokenPrefix: 'First token in',
+    firstTokenSuffix: '• Streamed live.',
+    desktopAutoSub: 'In Ghostboard Desktop this runs automatically via system loopback audio over Zoom/Meet.',
+    downloadDesktopBtn: 'Download Ghostboard Desktop',
+    switchCandidateBtn: 'Candidate View',
+    switchRecruiterBtn: 'Test Recruiter View',
+    errConnect: 'Connection error with AI service',
+    errEmptyBody: 'Received an empty response stream from the server.',
+    errAiGen: 'AI answer generation failed.',
+    errGeneric: 'Unable to fetch AI response. Please try again.',
+    errSpeechUnsupported: 'Voice recognition is not supported in this browser. Use Chrome, Edge, or text input.',
+    errMicDenied: 'Microphone permission denied in browser. Allow access to ask questions by voice.',
+  },
 };
 
 const VU_MULTIPLIERS = [0.45, 0.85, 1.0, 0.72, 0.5] as const;
@@ -234,11 +541,13 @@ const SimulatorDialogueRow = React.memo(function SimulatorDialogueRow({
   msg,
   isSelected,
   isMounted,
+  ui,
   onSelect,
 }: {
   msg: DialogueMessage;
   isSelected: boolean;
   isMounted: boolean;
+  ui: SimUiCopy;
   onSelect: (msg: DialogueMessage) => void;
 }) {
   const isInterlocutor = msg.speaker === 'interlocutor';
@@ -258,24 +567,24 @@ const SimulatorDialogueRow = React.memo(function SimulatorDialogueRow({
         {isInterlocutor ? (
           <span className="liquid-glass-pill text-zinc-100 px-2 py-0.5 rounded-full font-semibold inline-flex items-center gap-1.5 text-xs">
             <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.85)]" />
-            <span>Інтерв&apos;юер</span>
+            <span>{ui.interviewerLabel}</span>
           </span>
         ) : (
           <span className="liquid-glass-pill text-zinc-200 px-2 py-0.5 rounded-full font-semibold inline-flex items-center gap-1.5 text-xs">
             <Mic className="w-3 h-3 text-emerald-300" />
-            <span>Ви</span>
+            <span>{ui.youLabel}</span>
           </span>
         )}
         <div className="flex items-center gap-1.5 text-xs text-zinc-400 tabular-nums">
           {msg.qaItemId ? (
             <span className="inline-flex items-center gap-1 text-emerald-300">
               <Zap className="w-3 h-3" />
-              <span>Відповідь</span>
+              <span>{ui.answerBadge}</span>
             </span>
           ) : (
             <span className="inline-flex items-center gap-1 text-zinc-300">
               <Sparkles className="w-3 h-3 text-cyan-300" />
-              <span>Запитати</span>
+              <span>{ui.askBadge}</span>
             </span>
           )}
           <span suppressHydrationWarning>
@@ -296,11 +605,13 @@ const SimulatorCodeBlock = React.memo(function SimulatorCodeBlock({
   rawDeepDive,
   isGenerating,
   copiedCode,
+  ui,
   onCopy,
 }: {
   rawDeepDive: string;
   isGenerating: boolean;
   copiedCode: boolean;
+  ui: SimUiCopy;
   onCopy: (code: string) => void;
 }) {
   const cleanText = useMemo(() => cleanStreamText(holdUnclosedTagBuffer(rawDeepDive)).trim(), [rawDeepDive]);
@@ -311,7 +622,7 @@ const SimulatorCodeBlock = React.memo(function SimulatorCodeBlock({
     <div className="liquid-glass-card rounded-2xl p-4 space-y-2.5">
       <div className="flex items-center justify-between border-b border-white/[0.08] pb-2">
         <span className="text-xs font-mono uppercase tracking-wider text-sky-300 font-semibold flex items-center gap-1.5">
-          <Code2 className="w-3.5 h-3.5 text-sky-300" /> Фаза 3 · Код / Deep Dive
+          <Code2 className="w-3.5 h-3.5 text-sky-300" /> {ui.phase3Label}
         </span>
         {copyPayload && (
           <button
@@ -320,7 +631,7 @@ const SimulatorCodeBlock = React.memo(function SimulatorCodeBlock({
             className="liquid-glass-pill text-xs font-mono text-zinc-200 hover:text-white px-2.5 py-1 rounded-lg flex items-center gap-1.5 transition cursor-pointer"
           >
             {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
-            <span>{copiedCode ? 'Скопійовано ✓' : 'Копіювати'}</span>
+            <span>{copiedCode ? ui.copiedCheck : ui.copyLabel}</span>
           </button>
         )}
       </div>
@@ -349,7 +660,7 @@ const SimulatorCodeBlock = React.memo(function SimulatorCodeBlock({
                     className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
                   >
                     {copiedCode ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedCode ? 'Скопійовано ✓' : 'Копіювати'}</span>
+                    <span>{copiedCode ? ui.copiedCheck : ui.copyLabel}</span>
                   </button>
                 </div>
                 <pre className="bg-[#09090b] p-3 font-mono text-[13px] leading-relaxed overflow-x-auto text-zinc-100">
@@ -417,6 +728,7 @@ const SimulatorAnswerView = React.memo(function SimulatorAnswerView({
   isBilingual,
   fontScale,
   copiedCode,
+  ui,
   onCopyCode,
 }: {
   displayedHook: string;
@@ -426,6 +738,7 @@ const SimulatorAnswerView = React.memo(function SimulatorAnswerView({
   isBilingual: boolean;
   fontScale: FontScale;
   copiedCode: boolean;
+  ui: SimUiCopy;
   onCopyCode: (code: string) => void;
 }) {
   const hookSizeClass =
@@ -442,31 +755,53 @@ const SimulatorAnswerView = React.memo(function SimulatorAnswerView({
       ? 'text-[14px] leading-[22px]'
       : 'text-[15px] leading-[24px]';
 
+  // Defensive isolation: ensure fenced code never renders inline inside Hook or Pillars
+  const { safeHook, safePillars, safeDeepDive } = useMemo(() => {
+    const extraCode: string[] = [];
+    const hookRes = extractFencedCodeBlocks(displayedHook);
+    if (hookRes.codeBlocks.length > 0) extraCode.push(...hookRes.codeBlocks);
+
+    const cleanedPillars = displayedPillars
+      .map((p) => {
+        const res = extractFencedCodeBlocks(p);
+        if (res.codeBlocks.length > 0) extraCode.push(...res.codeBlocks);
+        return res.prose;
+      })
+      .filter(Boolean);
+
+    const combinedDeepDive = [...extraCode, displayedDeepDive].filter(Boolean).join('\n\n');
+    return {
+      safeHook: hookRes.prose,
+      safePillars: cleanedPillars,
+      safeDeepDive: combinedDeepDive,
+    };
+  }, [displayedHook, displayedPillars, displayedDeepDive]);
+
   return (
     <div className="space-y-4 pb-6">
-      {displayedHook && (
+      {safeHook && (
         <div className="liquid-glass-card liquid-glass-card-active p-4 rounded-2xl">
           <div className="flex items-center justify-between mb-2">
             <span className="text-xs font-mono uppercase tracking-wider text-emerald-300 font-semibold flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5 text-emerald-300" /> Фаза 1 · Hook (Кажи одразу)
+              <Zap className="w-3.5 h-3.5 text-emerald-300" /> {ui.phase1Label}
             </span>
           </div>
           <div className={`border-l-2 border-emerald-400/80 pl-3.5 font-medium text-[#ffffff] font-sans ${hookSizeClass}`}>
-            {renderBilingualPhrase(displayedHook, isBilingual)}
-            {isGenerating && displayedPillars.length === 0 && (
+            {renderBilingualPhrase(safeHook, isBilingual)}
+            {isGenerating && safePillars.length === 0 && !safeDeepDive && (
               <span className="inline-block w-1.5 h-4 ml-1 rounded-sm bg-emerald-300 animate-pulse align-middle" />
             )}
           </div>
         </div>
       )}
 
-      {displayedPillars.length > 0 && (
+      {safePillars.length > 0 && (
         <div className="liquid-glass-card rounded-2xl p-4 space-y-2.5">
           <span className="text-xs font-mono uppercase tracking-wider text-cyan-300 font-semibold flex items-center gap-1.5">
-            <Layers className="w-3.5 h-3.5 text-cyan-300" /> Фаза 2 · Ключові тези (Pillars)
+            <Layers className="w-3.5 h-3.5 text-cyan-300" /> {ui.phase2Label}
           </span>
           <div className="grid grid-cols-1 gap-2">
-            {displayedPillars.map((pillar, idx) => (
+            {safePillars.map((pillar, idx) => (
               <div
                 key={idx}
                 className="p-3.5 rounded-xl bg-white/[0.03] border border-white/[0.09] hover:border-white/20 flex items-start gap-3 transition-colors"
@@ -476,7 +811,7 @@ const SimulatorAnswerView = React.memo(function SimulatorAnswerView({
                 </span>
                 <div className={`flex-1 text-zinc-100 font-sans ${pillarSizeClass}`}>
                   {renderPillarWithAnchor(pillar, isBilingual)}
-                  {isGenerating && idx === displayedPillars.length - 1 && !displayedDeepDive && (
+                  {isGenerating && idx === safePillars.length - 1 && !safeDeepDive && (
                     <span className="inline-block w-1.5 h-4 ml-1 rounded-sm bg-cyan-300 animate-pulse align-middle" />
                   )}
                 </div>
@@ -486,11 +821,12 @@ const SimulatorAnswerView = React.memo(function SimulatorAnswerView({
         </div>
       )}
 
-      {displayedDeepDive && (
+      {safeDeepDive && (
         <SimulatorCodeBlock
-          rawDeepDive={displayedDeepDive}
+          rawDeepDive={safeDeepDive}
           isGenerating={isGenerating}
           copiedCode={copiedCode}
+          ui={ui}
           onCopy={onCopyCode}
         />
       )}
@@ -500,6 +836,8 @@ const SimulatorAnswerView = React.memo(function SimulatorAnswerView({
 
 export function InteractiveHudSimulator({ t }: Props) {
   const { locale } = useLocale();
+  const ui = locale === 'ua' ? SIM_UI.ua : SIM_UI.en;
+  const hasUserInteractedRef = useRef(false);
 
   // Mode and Views
   const [viewMode, setViewMode] = useState<ViewMode>('candidate');
@@ -510,7 +848,9 @@ export function InteractiveHudSimulator({ t }: Props) {
   const [isOptionsOpen, setIsOptionsOpen] = useState(false);
 
   // Settings & Language
-  const [selectedLanguage, setSelectedLanguage] = useState<LanguageOption>('uk');
+  const [selectedLanguage, setSelectedLanguage] = useState<LanguageOption>(
+    locale === 'ua' ? 'uk' : 'en'
+  );
   const [activeModifier, setActiveModifier] = useState<DirectorModifier>('normal');
   const [channelMode, setChannelMode] = useState<ChannelMode>('interviewer');
   const [hudOpacity, setHudOpacity] = useState<number>(100);
@@ -526,13 +866,13 @@ export function InteractiveHudSimulator({ t }: Props) {
     {
       id: 'init-msg',
       speaker: 'interlocutor',
-      text: 'Як влаштовані B-Tree індекси в PostgreSQL і коли вони стають неефективними?',
+      text: ui.seed.question,
       timestamp: 1710000000000,
       qaItemId: 'qa-init',
     },
   ]);
   const [liveInterim, setLiveInterim] = useState('');
-  const [activeQuestion, setActiveQuestion] = useState('Як влаштовані B-Tree індекси в PostgreSQL?');
+  const [activeQuestion, setActiveQuestion] = useState(ui.seed.activeQuestionShort);
 
   // Voice Recognition & CSS-variable VU meter (zero React re-renders per frame)
   const [isListening, setIsListening] = useState(false);
@@ -546,35 +886,25 @@ export function InteractiveHudSimulator({ t }: Props) {
   const [aiMeta, setAiMeta] = useState<MetaTagInfo | null>({
     domain: 'Backend',
     level: 'Senior',
-    language: 'UK',
-    raw: 'Databases • PostgreSQL • Senior',
+    language: ui.seed.metaLang,
+    raw: ui.seed.metaRaw,
   });
   const [hudError, setHudError] = useState<{ code: string; message: string } | null>(null);
   const [copiedCode, setCopiedCode] = useState(false);
   const [copiedHook, setCopiedHook] = useState(false);
 
-  const initialHook =
-    'Індекси в Postgres — це окремі збалансовані B-Tree структури, що вказують на TID сторінок Heap за O(log N).';
-  const initialPillars = [
-    '**B-Tree Механіка**: Швидкий бінарний пошук діапазонів значень без повного сканування таблиці.',
-    '**HOT Updates**: Heap-Only Tuples дозволяють уникнути оновлення індексу при зміні неіндексованих полів.',
-    '**Write Overhead**: Кожен INSERT/UPDATE оновлює сторінки індексу та створює Table Bloat.',
-  ];
-  const initialDeepDive =
-    '```sql\nCREATE INDEX CONCURRENTLY idx_users_org ON users (org_id)\nWHERE deleted_at IS NULL;\n```';
-
   const [qaHistory, setQaHistory] = useState<Record<string, QaSnapshot>>({
     'qa-init': {
       id: 'qa-init',
-      question: 'Як влаштовані B-Tree індекси в PostgreSQL і коли вони стають неефективними?',
-      hook: initialHook,
-      pillars: initialPillars,
-      deepDive: initialDeepDive,
+      question: ui.seed.question,
+      hook: ui.seed.hook,
+      pillars: ui.seed.pillars,
+      deepDive: ui.seed.deepDive,
       meta: {
         domain: 'Backend',
         level: 'Senior',
-        language: 'UK',
-        raw: 'Databases • PostgreSQL • Senior',
+        language: ui.seed.metaLang,
+        raw: ui.seed.metaRaw,
       },
       ttftMs: 180,
       modifier: 'normal',
@@ -586,9 +916,9 @@ export function InteractiveHudSimulator({ t }: Props) {
   const [queuedQueries, setQueuedQueries] = useState<Array<{ query: string; modifier: DirectorModifier; lang: LanguageOption; messageId?: string }>>([]);
 
   // Typewriter progressive display state
-  const [displayedHook, setDisplayedHook] = useState(initialHook);
-  const [displayedPillars, setDisplayedPillars] = useState<string[]>(initialPillars);
-  const [displayedDeepDive, setDisplayedDeepDive] = useState(initialDeepDive);
+  const [displayedHook, setDisplayedHook] = useState(ui.seed.hook);
+  const [displayedPillars, setDisplayedPillars] = useState<string[]>(ui.seed.pillars);
+  const [displayedDeepDive, setDisplayedDeepDive] = useState(ui.seed.deepDive);
 
   // Targets from real streaming parser
   const targetAnswerRef = useRef<{
@@ -596,9 +926,9 @@ export function InteractiveHudSimulator({ t }: Props) {
     pillars: string[];
     deepDive: string;
   }>({
-    hook: initialHook,
-    pillars: initialPillars,
-    deepDive: initialDeepDive,
+    hook: ui.seed.hook,
+    pillars: ui.seed.pillars,
+    deepDive: ui.seed.deepDive,
   });
 
   const abortControllerRef = useRef<AbortController | null>(null);
@@ -613,6 +943,56 @@ export function InteractiveHudSimulator({ t }: Props) {
   useEffect(() => {
     setIsMounted(true);
   }, []);
+
+  // Sync seed snapshot cleanly when locale resolves or changes before user interacts
+  useEffect(() => {
+    const nextUi = locale === 'ua' ? SIM_UI.ua : SIM_UI.en;
+    setSelectedLanguage(locale === 'ua' ? 'uk' : 'en');
+    if (hasUserInteractedRef.current) return;
+
+    setDialogueMessages([
+      {
+        id: 'init-msg',
+        speaker: 'interlocutor',
+        text: nextUi.seed.question,
+        timestamp: 1710000000000,
+        qaItemId: 'qa-init',
+      },
+    ]);
+    setActiveQuestion(nextUi.seed.activeQuestionShort);
+    setAiMeta({
+      domain: 'Backend',
+      level: 'Senior',
+      language: nextUi.seed.metaLang,
+      raw: nextUi.seed.metaRaw,
+    });
+    setQaHistory((prev) => ({
+      ...prev,
+      'qa-init': {
+        id: 'qa-init',
+        question: nextUi.seed.question,
+        hook: nextUi.seed.hook,
+        pillars: nextUi.seed.pillars,
+        deepDive: nextUi.seed.deepDive,
+        meta: {
+          domain: 'Backend',
+          level: 'Senior',
+          language: nextUi.seed.metaLang,
+          raw: nextUi.seed.metaRaw,
+        },
+        ttftMs: 180,
+        modifier: 'normal',
+      },
+    }));
+    targetAnswerRef.current = {
+      hook: nextUi.seed.hook,
+      pillars: nextUi.seed.pillars,
+      deepDive: nextUi.seed.deepDive,
+    };
+    setDisplayedHook(nextUi.seed.hook);
+    setDisplayedPillars(nextUi.seed.pillars);
+    setDisplayedDeepDive(nextUi.seed.deepDive);
+  }, [locale]);
 
   useEffect(() => {
     frozenRef.current = isFrozen;
@@ -726,6 +1106,7 @@ export function InteractiveHudSimulator({ t }: Props) {
     ) => {
       const q = queryText.trim();
       if (!q) return;
+      hasUserInteractedRef.current = true;
 
       if (frozenRef.current) {
         setQueuedQueries((prev) => [...prev, { query: q, modifier, lang, messageId: linkedMessageId }]);
@@ -794,18 +1175,18 @@ export function InteractiveHudSimulator({ t }: Props) {
             question: q,
             directorModifier: modifier,
             outputLanguage: lang,
-            helperLanguage: 'uk',
+            helperLanguage: locale === 'ua' ? 'uk' : 'en',
           }),
           signal: abortController.signal,
         });
 
         if (!response.ok) {
           const errData = await response.json().catch(() => ({}));
-          throw new Error(errData.error || `HTTP ${response.status}: Помилка з'єднання з ШІ-сервісом`);
+          throw new Error(errData.error || `HTTP ${response.status}: ${ui.errConnect}`);
         }
 
         if (!response.body) {
-          throw new Error('Отримано порожнє тіло відповіді від сервера.');
+          throw new Error(ui.errEmptyBody);
         }
 
         const reader = response.body.getReader();
@@ -849,7 +1230,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                   latestMeta = {
                     domain: parsed.domain || 'Engineering',
                     level: parsed.level || 'Senior',
-                    language: parsed.language || 'UA',
+                    language: parsed.language || (locale === 'ua' ? 'UA' : 'EN'),
                     raw: parsed.raw || `${parsed.domain} • ${parsed.level}`,
                   };
                   setAiMeta(latestMeta);
@@ -882,23 +1263,27 @@ export function InteractiveHudSimulator({ t }: Props) {
                     setAiMeta(structured.meta);
                   }
                 } else if (currentEvent === 'error') {
-                  throw new Error(parsed.message || 'Помилка генерації відповіді ШІ.');
+                  throw new StreamPayloadError(parsed.message || ui.errAiGen);
                 }
               } catch (e: unknown) {
-                if ((e as Error)?.message?.includes('Помилка')) throw e;
+                if (e instanceof StreamPayloadError) throw e;
               }
             }
           }
         }
 
-        // Finalize parsed structured content cleanly
-        const finalStructured = parseStructuredGhostboardOutput(cleanStreamText(fullText));
-        const finalHook = cleanStreamText(finalStructured.hook) || sanitizeRenderText(fullText.slice(0, 160));
+        // Finalize parsed structured content cleanly (preserve phase tags for parser!)
+        const finalStructured = parseStructuredGhostboardOutput(holdUnclosedTagBuffer(fullText));
+        const finalDeepDive = cleanStreamText(finalStructured.deepDive);
+        const finalHook =
+          cleanStreamText(finalStructured.hook) ||
+          (finalDeepDive ? '' : sanitizeRenderText(fullText.slice(0, 160)));
         const finalPillars =
           finalStructured.pillars.length > 0
             ? finalStructured.pillars.map((p) => cleanStreamText(p)).filter(Boolean)
+            : finalDeepDive
+            ? []
             : [sanitizeRenderText(fullText.slice(160, 320))].filter(Boolean);
-        const finalDeepDive = cleanStreamText(finalStructured.deepDive);
 
         targetAnswerRef.current = {
           hook: finalHook,
@@ -921,14 +1306,14 @@ export function InteractiveHudSimulator({ t }: Props) {
         }));
       } catch (err: unknown) {
         if ((err as Error)?.name === 'AbortError') return;
-        const msg = (err as Error)?.message || 'Не вдалося отримати відповідь від ШІ. Спробуйте ще раз.';
+        const msg = (err as Error)?.message || ui.errGeneric;
         setHudError({ code: 'AI_STREAM_ERROR', message: msg });
       } finally {
         setIsGenerating(false);
         if (ttftTimerRef.current) clearInterval(ttftTimerRef.current);
       }
     },
-    [activeModifier, aiMeta, locale, selectedLanguage, startSmoothPacer, viewMode]
+    [activeModifier, aiMeta, locale, selectedLanguage, startSmoothPacer, ui, viewMode]
   );
 
   // Toggle Freeze + process latest queued question on unfreeze
@@ -1008,6 +1393,7 @@ export function InteractiveHudSimulator({ t }: Props) {
     (e?: React.FormEvent) => {
       if (e) e.preventDefault();
       if (!manualInput.trim() || isGenerating) return;
+      hasUserInteractedRef.current = true;
 
       const q = manualInput.trim();
       const msgId = `user-${Date.now()}`;
@@ -1029,6 +1415,7 @@ export function InteractiveHudSimulator({ t }: Props) {
   // Click quick chip
   const handleChipClick = useCallback(
     (chip: string) => {
+      hasUserInteractedRef.current = true;
       const msgId = `chip-${Date.now()}`;
       setDialogueMessages((prev) => [
         ...prev,
@@ -1054,11 +1441,13 @@ export function InteractiveHudSimulator({ t }: Props) {
     [activeQuestion, selectedLanguage, triggerAiQuery]
   );
 
-  // Bridge Phrase ("5 — Тягнути час")
+  // Bridge Phrase
   const handleTriggerBridge = useCallback(() => {
     setIsAnswerFocused(true);
-    setBridgePhrase((prev) => (prev ? null : BRIDGE_PHRASES[selectedLanguage] || BRIDGE_PHRASES.uk));
-  }, [selectedLanguage]);
+    setBridgePhrase((prev) =>
+      prev ? null : ui.bridgePhrases[selectedLanguage] || ui.bridgePhrases.en
+    );
+  }, [selectedLanguage, ui.bridgePhrases]);
 
   // Language switch
   const handleLanguageChange = (lang: LanguageOption) => {
@@ -1075,7 +1464,7 @@ export function InteractiveHudSimulator({ t }: Props) {
     if (!SpeechRecognitionAPI) {
       setHudError({
         code: 'SPEECH_UNSUPPORTED',
-        message: 'Розпізнавання голосу не підтримується цим браузером. Використовуйте Chrome, Edge або текстовий ввід.',
+        message: ui.errSpeechUnsupported,
       });
       return;
     }
@@ -1120,7 +1509,7 @@ export function InteractiveHudSimulator({ t }: Props) {
         if (e.error === 'not-allowed') {
           setHudError({
             code: 'MIC_DENIED',
-            message: 'Доступ до мікрофона заблоковано в браузері. Дозвольте доступ для запитань голосом.',
+            message: ui.errMicDenied,
           });
         }
       };
@@ -1129,6 +1518,7 @@ export function InteractiveHudSimulator({ t }: Props) {
         setIsListening(false);
         setLiveInterim((latest) => {
           if (latest.trim().length > 3) {
+            hasUserInteractedRef.current = true;
             const spoken = latest.trim();
             const msgId = `voice-${Date.now()}`;
             setDialogueMessages((prev) => [
@@ -1150,7 +1540,7 @@ export function InteractiveHudSimulator({ t }: Props) {
     } catch {
       setIsListening(false);
     }
-  }, [activeModifier, isListening, selectedLanguage, triggerAiQuery]);
+  }, [activeModifier, isListening, selectedLanguage, triggerAiQuery, ui.errMicDenied, ui.errSpeechUnsupported]);
 
   // Keyboard Shortcuts: 1-5, Space (Freeze), Ctrl+M (Mic), Ctrl+K or / (Focus Input), Tab (Focus)
   useEffect(() => {
@@ -1245,7 +1635,10 @@ export function InteractiveHudSimulator({ t }: Props) {
   const isViewingHistory = Boolean(activeQaId && latestQaId && activeQaId !== latestQaId);
 
   return (
-    <section id="simulator" className="relative py-16 sm:py-24 px-4 sm:px-6 scroll-mt-24">
+    <section
+      id="simulator"
+      className="relative py-16 sm:py-24 px-4 sm:px-6 border-t border-white/[0.06] scroll-mt-24"
+    >
       <div className="max-w-6xl mx-auto">
         {/* Section Header + Mode Segmented Switcher */}
         <div className="text-center max-w-3xl mx-auto mb-8">
@@ -1257,25 +1650,28 @@ export function InteractiveHudSimulator({ t }: Props) {
             {t.simulator.title}
           </h2>
           <p className="mt-3 text-sm sm:text-base text-zinc-300 leading-relaxed">
-            Живий редактор коду під вебкамерою та плаваючий Eyeline-суфлер Ghostboard. Перемкніть режим, щоб побачити, як{' '}
-            <code className="font-mono text-emerald-300 bg-emerald-500/10 px-1.5 py-0.5 rounded">WDA_EXCLUDEFROMCAPTURE</code>{' '}
-            приховує суфлер для рекрутера.
+            {t.simulator.subtitle}
           </p>
 
-          {/* Prominent Candidate <-> Recruiter Hardware Switcher */}
+          {/* Prominent Candidate <-> Recruiter Hardware Switcher with Micro-Captions */}
           <div className="mt-6 flex flex-wrap items-center justify-center gap-3">
             <div className="inline-flex items-center p-1.5 rounded-2xl bg-[#0b0d12]/90 border border-white/12 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]">
               {[
                 {
                   id: 'candidate' as ViewMode,
-                  label: '👁 Режим кандидата',
+                  label: ui.candidateToggleLabel,
+                  sub: ui.candidateToggleSub,
+                  Icon: Eye,
                 },
                 {
                   id: 'recruiter' as ViewMode,
-                  label: '🖥 Режим рекрутера (Zoom / Meet)',
+                  label: ui.recruiterToggleLabel,
+                  sub: ui.recruiterToggleSub,
+                  Icon: Monitor,
                 },
               ].map((item) => {
                 const isSelected = viewMode === item.id;
+                const Icon = item.Icon;
                 return (
                   <button
                     key={item.id}
@@ -1284,7 +1680,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                       setViewMode(item.id);
                       trackFunnelEvent('stealth_toggle_switched', { locale, mode: item.id });
                     }}
-                    className={`relative px-4 py-2 rounded-xl text-xs font-mono font-semibold transition-colors cursor-pointer ${
+                    className={`relative px-4 py-2 rounded-xl text-left transition-colors cursor-pointer ${
                       isSelected ? 'text-zinc-950' : 'text-zinc-300 hover:text-white'
                     }`}
                   >
@@ -1295,7 +1691,21 @@ export function InteractiveHudSimulator({ t }: Props) {
                         className="absolute inset-0 rounded-xl bg-white shadow-[0_0_24px_rgba(255,255,255,0.25)]"
                       />
                     )}
-                    <span className="relative z-10">{item.label}</span>
+                    <span className="relative z-10 flex items-center gap-2">
+                      <Icon className="w-4 h-4 shrink-0" />
+                      <span>
+                        <span className="block text-xs font-mono font-semibold leading-tight">
+                          {item.label}
+                        </span>
+                        <span
+                          className={`block text-[10px] font-mono leading-tight mt-0.5 ${
+                            isSelected ? 'text-zinc-600' : 'text-zinc-400'
+                          }`}
+                        >
+                          {item.sub}
+                        </span>
+                      </span>
+                    </span>
                   </button>
                 );
               })}
@@ -1409,13 +1819,14 @@ export function InteractiveHudSimulator({ t }: Props) {
                     <div className="flex items-center gap-2">
                       <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping shrink-0" />
                       <span>
-                        Recruiter Screen Share Filter — суфлер розчинено через <code className="font-mono text-emerald-300">WDA_EXCLUDEFROMCAPTURE</code>
+                        {ui.recruiterBannerPrefix}{' '}
+                        <code className="font-mono text-emerald-300">WDA_EXCLUDEFROMCAPTURE</code>
                       </span>
                     </div>
                     <div className="flex items-center gap-2">
                       <span className="inline-flex items-center gap-1.5 font-mono text-xs bg-emerald-500/15 text-emerald-200 px-2.5 py-0.5 rounded-md border border-emerald-400/30">
                         <ShieldCheck className="w-3.5 h-3.5 text-emerald-300" />
-                        <span>100% INVISIBLE TO RECRUITER</span>
+                        <span>{ui.recruiterInvisibleBadge}</span>
                       </span>
                     </div>
                   </div>
@@ -1423,7 +1834,7 @@ export function InteractiveHudSimulator({ t }: Props) {
               )}
             </AnimatePresence>
 
-          {/* 1. DECLUTTERED TOP ISLAND (4 core items + Опції popover) */}
+          {/* 1. DECLUTTERED TOP ISLAND (4 core items + Options popover) */}
           <div className="min-h-[42px] flex flex-wrap items-center justify-between gap-2 px-3.5 py-2 border-b border-white/[0.10] bg-white/[0.025] backdrop-blur-xl select-none">
             {/* Core Item 1: Audio Equalizer (CSS var ref) + Channel Mode */}
             <div className="flex items-center gap-2 min-w-0">
@@ -1431,7 +1842,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                 ref={vuMeterRef}
                 style={{ '--vu-level': '0' } as React.CSSProperties}
                 className="liquid-glass-pill inline-flex items-center gap-[3px] min-h-7 px-2.5 py-1 rounded-lg"
-                title="Рівень аудіосигналу"
+                title={ui.vuTitle}
                 aria-label="Audio level meter"
               >
                 {VU_MULTIPLIERS.map((mult, idx) => (
@@ -1454,17 +1865,17 @@ export function InteractiveHudSimulator({ t }: Props) {
                 type="button"
                 onClick={() => setChannelMode((m) => (m === 'interviewer' ? 'dual' : 'interviewer'))}
                 className="liquid-glass-pill px-2.5 py-1 rounded-lg hover:bg-white/[0.12] text-xs font-mono text-zinc-100 inline-flex items-center gap-1.5 transition cursor-pointer whitespace-nowrap"
-                title="Перемкнути режим аудіоканалів"
+                title={ui.channelTitle}
               >
                 {channelMode === 'interviewer' ? (
                   <>
                     <Crosshair className="w-3.5 h-3.5 text-emerald-300" />
-                    <span>Інтерв&apos;юер</span>
+                    <span>{ui.channelInterviewer}</span>
                   </>
                 ) : (
                   <>
                     <GitMerge className="w-3.5 h-3.5 text-sky-300" />
-                    <span>2 Канали</span>
+                    <span>{ui.channelDual}</span>
                   </>
                 )}
               </button>
@@ -1477,12 +1888,12 @@ export function InteractiveHudSimulator({ t }: Props) {
                   <span className={`w-1.5 h-1.5 rounded-full ${isFrozen ? 'bg-cyan-300' : isGenerating ? 'bg-sky-300 animate-ping' : 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]'}`} />
                   <span>
                     {isListening
-                      ? 'Слухаю'
+                      ? ui.statusListening
                       : isGenerating
-                      ? 'Стрімінг'
+                      ? ui.statusStreaming
                       : isFrozen
-                      ? 'Пауза'
-                      : 'Готово'}
+                      ? ui.statusPaused
+                      : ui.statusReady}
                   </span>
                 </span>
                 <span className="text-zinc-500">·</span>
@@ -1497,19 +1908,19 @@ export function InteractiveHudSimulator({ t }: Props) {
                   type="button"
                   onClick={toggleFreeze}
                   className="px-2.5 py-1 rounded-full bg-cyan-300 text-zinc-950 text-xs font-mono font-bold transition cursor-pointer tabular-nums"
-                  title="Натисніть або Space щоб розморозити та обробити чергу"
+                  title={ui.queueTitle}
                 >
-                  +{queuedQueries.length} в черзі
+                  +{queuedQueries.length} {ui.queueSuffix}
                 </button>
               )}
             </div>
 
-            {/* Core Item 3 + 4: Layout Switcher and Опції popover */}
+            {/* Core Item 3 + 4: Layout Switcher and Options popover */}
             <div className="flex items-center gap-1.5 shrink-0">
               <button
                 type="button"
                 onClick={() => setIsFocusMode((f) => !f)}
-                title="Фокус на телесуфлері (Tab)"
+                title={ui.focusTitle}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono border transition cursor-pointer ${
                   isFocusMode
                     ? 'bg-white text-zinc-950 border-white font-semibold shadow-[0_0_16px_rgba(255,255,255,0.2)]'
@@ -1517,7 +1928,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                 }`}
               >
                 <Columns className="w-3.5 h-3.5" />
-                <span className="hidden sm:inline">Фокус (Tab)</span>
+                <span className="hidden sm:inline">{ui.focusLabel}</span>
               </button>
 
               <button
@@ -1527,7 +1938,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                   setViewMode(next);
                   trackFunnelEvent('stealth_toggle_switched', { locale, mode: next });
                 }}
-                title={viewMode === 'candidate' ? 'Перемкнути на Режим рекрутера' : 'Повернути вигляд кандидата'}
+                title={viewMode === 'candidate' ? ui.viewToggleTitleCandidate : ui.viewToggleTitleRecruiter}
                 className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono border transition cursor-pointer ${
                   viewMode === 'recruiter'
                     ? 'bg-white text-zinc-950 font-semibold border-white'
@@ -1537,17 +1948,17 @@ export function InteractiveHudSimulator({ t }: Props) {
                 {viewMode === 'candidate' ? (
                   <>
                     <Eye className="w-3.5 h-3.5 text-cyan-300" />
-                    <span className="hidden sm:inline">Кандидат</span>
+                    <span className="hidden sm:inline">{ui.viewCandidateShort}</span>
                   </>
                 ) : (
                   <>
                     <Monitor className="w-3.5 h-3.5" />
-                    <span>Рекрутер</span>
+                    <span>{ui.viewRecruiterShort}</span>
                   </>
                 )}
               </button>
 
-              {/* Secondary Controls inside Опції popover */}
+              {/* Secondary Controls inside Options popover */}
               <div className="relative" ref={optionsMenuRef}>
                 <button
                   type="button"
@@ -1560,15 +1971,15 @@ export function InteractiveHudSimulator({ t }: Props) {
                   }`}
                 >
                   <Settings2 className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">Опції</span>
+                  <span className="hidden sm:inline">{ui.optionsLabel}</span>
                 </button>
 
                 {isOptionsOpen && (
                   <div className="liquid-glass-dock absolute right-0 mt-2 w-72 p-4 rounded-2xl shadow-2xl z-40 space-y-3.5 text-xs">
-                    {/* Мова */}
+                    {/* Language */}
                     <div className="space-y-1.5">
                       <span className="text-xs font-mono text-zinc-300 uppercase tracking-wider block">
-                        Мова відповіді
+                        {ui.responseLangLabel}
                       </span>
                       <div className="grid grid-cols-3 gap-1 bg-black/35 p-1 rounded-xl border border-white/[0.10]">
                         {(['uk', 'en', 'bilingual'] as const).map((lng) => (
@@ -1582,16 +1993,16 @@ export function InteractiveHudSimulator({ t }: Props) {
                                 : 'text-zinc-300 hover:text-white'
                             }`}
                           >
-                            {lng === 'uk' ? 'UA' : lng === 'en' ? 'EN' : 'Білінгв'}
+                            {lng === 'uk' ? 'UA' : lng === 'en' ? 'EN' : ui.bilingualBtn}
                           </button>
                         ))}
                       </div>
                     </div>
 
-                    {/* Розмір шрифту */}
+                    {/* Font Size */}
                     <div className="space-y-1.5">
                       <span className="text-xs font-mono text-zinc-300 uppercase tracking-wider block">
-                        Розмір шрифту
+                        {ui.fontSizeLabel}
                       </span>
                       <div className="grid grid-cols-3 gap-1 bg-black/35 p-1 rounded-xl border border-white/[0.10]">
                         {(['sm', 'md', 'lg'] as const).map((sz) => (
@@ -1611,10 +2022,10 @@ export function InteractiveHudSimulator({ t }: Props) {
                       </div>
                     </div>
 
-                    {/* Прозорість */}
+                    {/* Opacity */}
                     <div className="space-y-1.5">
                       <div className="flex items-center justify-between text-xs font-mono text-zinc-300">
-                        <span className="uppercase tracking-wider">Прозорість</span>
+                        <span className="uppercase tracking-wider">{ui.opacityLabel}</span>
                         <span className="text-white tabular-nums">{hudOpacity}%</span>
                       </div>
                       <input
@@ -1627,19 +2038,19 @@ export function InteractiveHudSimulator({ t }: Props) {
                       />
                     </div>
 
-                    {/* Скріншот + Freeze */}
+                    {/* Screenshot + Freeze */}
                     <div className="grid grid-cols-2 gap-1.5 pt-2 border-t border-white/[0.10]">
                       <button
                         type="button"
                         onClick={() => {
-                          setScreenshotNotice('Екран проаналізовано • контекст оновлено');
+                          setScreenshotNotice(ui.screenshotDoneMsg);
                           setTimeout(() => setScreenshotNotice(null), 2600);
                           setIsOptionsOpen(false);
                         }}
                         className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-xs font-mono text-zinc-100 flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                       >
                         <Camera className="w-3.5 h-3.5 text-sky-300" />
-                        <span>Скріншот</span>
+                        <span>{ui.screenshotBtn}</span>
                       </button>
 
                       <button
@@ -1651,7 +2062,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                         className="px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.12] border border-white/[0.10] text-xs font-mono text-zinc-100 flex items-center justify-center gap-1.5 cursor-pointer transition-colors"
                       >
                         {isFrozen ? <Play className="w-3.5 h-3.5 text-emerald-300" /> : <Pause className="w-3.5 h-3.5 text-cyan-300" />}
-                        <span>{isFrozen ? 'Далі' : 'Пауза'}</span>
+                        <span>{isFrozen ? ui.resumeBtn : ui.pauseBtn}</span>
                       </button>
                     </div>
                   </div>
@@ -1671,7 +2082,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                 onClick={() => setScreenshotNotice(null)}
                 className="text-zinc-400 hover:text-white cursor-pointer text-xs"
               >
-                Закрити
+                {ui.closeLabel}
               </button>
             </div>
           )}
@@ -1692,10 +2103,12 @@ export function InteractiveHudSimulator({ t }: Props) {
                   </div>
                   <div className="space-y-1">
                     <h3 className="font-display text-base sm:text-lg font-bold text-white">
-                      Суфлер Ghostboard виключено з кадру (WDA_EXCLUDEFROMCAPTURE)
+                      {ui.recruiterCleanTitle}
                     </h3>
                     <p className="text-xs sm:text-sm text-zinc-300 max-w-xl leading-relaxed">
-                      Композитор ОС (Windows DWM / macOS <code className="font-mono text-emerald-300">NSWindowSharingNone</code>) вирізає вікно телесуфлера до передачі в Zoom або Google Meet. Інтервʼюер бачить лише редактор коду вище.
+                      {ui.recruiterCleanPrefix}{' '}
+                      <code className="font-mono text-emerald-300">NSWindowSharingNone</code>
+                      {ui.recruiterCleanMiddle}
                     </p>
                   </div>
                 </div>
@@ -1704,7 +2117,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                   onClick={() => setViewMode('candidate')}
                   className="shrink-0 px-5 py-2.5 rounded-xl bg-white hover:bg-zinc-100 text-zinc-950 font-semibold text-xs transition cursor-pointer shadow-[0_0_24px_rgba(255,255,255,0.2)]"
                 >
-                  Повернутися до режиму кандидата
+                  {ui.returnCandidateBtn}
                 </button>
               </motion.div>
             ) : (
@@ -1722,7 +2135,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                       <div className="flex items-center gap-2">
                         <MessageSquare className="w-3.5 h-3.5 text-cyan-300" />
                         <span className="font-display text-xs font-bold tracking-wider uppercase text-zinc-200">
-                          Живий діалог
+                          {ui.dialogueHeader}
                         </span>
                       </div>
                       <span className="text-xs text-zinc-400 font-mono tabular-nums">
@@ -1738,7 +2151,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                           type="text"
                           value={searchDialogue}
                           onChange={(e) => setSearchDialogue(e.target.value)}
-                          placeholder="Пошук у репліках..."
+                          placeholder={ui.searchPlaceholder}
                           className="w-full pl-8 pr-3 py-1.5 text-xs bg-white/[0.04] border border-white/[0.10] rounded-xl text-zinc-100 placeholder-zinc-400 focus:outline-none focus:border-white/30"
                         />
                       </div>
@@ -1755,6 +2168,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                           msg={msg}
                           isSelected={Boolean(msg.qaItemId && msg.qaItemId === activeQaId)}
                           isMounted={isMounted}
+                          ui={ui}
                           onSelect={handleSelectDialogueMessage}
                         />
                       ))}
@@ -1763,7 +2177,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                         <div className="liquid-glass-card p-3.5 rounded-2xl border-dashed border-cyan-400/35 text-xs text-zinc-100 animate-pulse">
                           <div className="flex items-center gap-2 mb-1 text-xs font-mono text-cyan-300 font-semibold">
                             <span className="w-1.5 h-1.5 rounded-full bg-cyan-300 animate-ping" />
-                            <span>Розпізнавання наживо...</span>
+                            <span>{ui.recognizingLive}</span>
                           </div>
                           <p className="italic text-xs text-zinc-200">{liveInterim}▍</p>
                         </div>
@@ -1774,10 +2188,10 @@ export function InteractiveHudSimulator({ t }: Props) {
                     <div className="pt-2.5 border-t border-white/[0.08] mt-auto">
                       <div className="text-xs font-mono text-zinc-400 mb-1.5 flex items-center gap-1">
                         <Zap className="w-3 h-3 text-emerald-300" />
-                        <span>Тест в 1 клік:</span>
+                        <span>{ui.quickTestLabel}</span>
                       </div>
                       <div className="flex flex-wrap gap-1.5">
-                        {QUICK_CHIPS.map((chip) => (
+                        {ui.quickChips.map((chip) => (
                           <button
                             key={chip}
                             type="button"
@@ -1837,7 +2251,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                           className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full border-emerald-400/35 text-xs font-mono text-white transition cursor-pointer"
                         >
                           <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-                          <span>Повернутися до поточної відповіді</span>
+                          <span>{ui.returnLatestBtn}</span>
                         </button>
                       )}
                       {displayedHook && (
@@ -1847,7 +2261,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                           className="liquid-glass-pill flex items-center gap-1.5 text-xs text-zinc-200 hover:text-white px-2.5 py-1 rounded-lg transition cursor-pointer"
                         >
                           {copiedHook ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
-                          <span>{copiedHook ? 'Скопійовано' : 'Копіювати хук'}</span>
+                          <span>{copiedHook ? ui.copiedHook : ui.copyHook}</span>
                         </button>
                       )}
                     </div>
@@ -1866,7 +2280,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                       <div className="space-y-1">
                         <span className="text-xs font-mono uppercase tracking-wider text-cyan-300 inline-flex items-center gap-1.5">
                           <MessageCircle className="w-3.5 h-3.5" />
-                          <span>Пауза-місток (читайте одразу, поки формулюєте думку)</span>
+                          <span>{ui.bridgeBannerTitle}</span>
                         </span>
                         <p className="text-[15px] leading-[24px] font-medium text-white">
                           {bridgePhrase}
@@ -1877,7 +2291,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                         onClick={() => setBridgePhrase(null)}
                         className="liquid-glass-pill text-xs font-mono text-zinc-300 hover:text-white px-2.5 py-1 rounded-lg shrink-0 cursor-pointer"
                       >
-                        Прибрати
+                        {ui.dismissLabel}
                       </button>
                     </div>
                   )}
@@ -1891,7 +2305,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                       <div className="liquid-glass-card p-4 rounded-2xl border-amber-400/30 text-zinc-200 space-y-3">
                         <div className="flex items-center gap-2 text-white font-semibold text-xs">
                           <AlertTriangle className="w-4 h-4 shrink-0 text-amber-300" />
-                          <span>Помилка генерації ({hudError.code})</span>
+                          <span>{ui.errorTitlePrefix} ({hudError.code})</span>
                         </div>
                         <p className="text-xs text-zinc-300 leading-relaxed font-mono whitespace-pre-wrap bg-black/40 p-3 rounded-xl border border-white/[0.08]">
                           {hudError.message}
@@ -1902,15 +2316,15 @@ export function InteractiveHudSimulator({ t }: Props) {
                           className="px-3.5 py-1.5 rounded-lg bg-white text-zinc-950 hover:bg-zinc-100 text-xs font-semibold transition flex items-center gap-1.5 cursor-pointer"
                         >
                           <RefreshCw className="w-3.5 h-3.5" />
-                          <span>Спробувати знову</span>
+                          <span>{ui.retryBtn}</span>
                         </button>
                       </div>
                     ) : !displayedHook && !isGenerating ? (
                       <div className="h-full flex flex-col items-center justify-center text-center p-8 text-zinc-400">
                         <Sparkles className="w-9 h-9 mb-3 text-cyan-300/60" />
-                        <p className="text-sm font-medium text-zinc-200">Готовий генерувати відповіді</p>
+                        <p className="text-sm font-medium text-zinc-200">{ui.emptyTitle}</p>
                         <p className="text-xs text-zinc-400 mt-1 max-w-xs">
-                          Задайте запитання нижче (`Ctrl+K` або `/`) чи клікніть будь-яку репліку зліва.
+                          {ui.emptySub}
                         </p>
                       </div>
                     ) : (
@@ -1922,6 +2336,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                         isBilingual={selectedLanguage === 'bilingual'}
                         fontScale={fontScale}
                         copiedCode={copiedCode}
+                        ui={ui}
                         onCopyCode={handleCopyCode}
                       />
                     )}
@@ -1936,7 +2351,7 @@ export function InteractiveHudSimulator({ t }: Props) {
             {/* Quick Modifiers Row (1-5 keyboard shortcuts) */}
             <div className="flex items-center justify-between gap-2 overflow-x-auto">
               <div className="flex items-center gap-1.5 flex-wrap">
-                {MODIFIERS.map((mod) => {
+                {ui.modifiers.map((mod) => {
                   const Icon = mod.Icon;
                   return (
                     <button
@@ -1961,7 +2376,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                 <button
                   type="button"
                   onClick={handleTriggerBridge}
-                  title="Клавіша 5 — Миттєва пауза-місток"
+                  title={ui.buyTimeTitle}
                   className={`px-2.5 py-1.5 rounded-xl text-xs font-medium border transition cursor-pointer flex items-center gap-1.5 ${
                     bridgePhrase
                       ? 'bg-white text-zinc-950 border-white font-semibold'
@@ -1969,17 +2384,17 @@ export function InteractiveHudSimulator({ t }: Props) {
                   }`}
                 >
                   <MessageCircle className={`w-3.5 h-3.5 ${bridgePhrase ? 'text-zinc-900' : 'text-cyan-300'}`} />
-                  <span>Тягнути час</span>
+                  <span>{ui.buyTimeLabel}</span>
                   <span className="font-mono text-[11px] opacity-65">[5]</span>
                 </button>
               </div>
 
               <div className="hidden md:flex items-center gap-2 text-xs font-mono text-zinc-400 shrink-0">
-                <span>Space Пауза</span>
+                <span>{ui.hotkeySpace}</span>
                 <span className="text-zinc-600">•</span>
-                <span>Ctrl+M Мікрофон</span>
+                <span>{ui.hotkeyMic}</span>
                 <span className="text-zinc-600">•</span>
-                <span>Ctrl+K Ввід</span>
+                <span>{ui.hotkeyFocus}</span>
               </div>
             </div>
 
@@ -1997,13 +2412,13 @@ export function InteractiveHudSimulator({ t }: Props) {
                       handleManualSubmit();
                     }
                   }}
-                  placeholder="Запитати ШІ або перевірити своє питання... (Ctrl+K або /)"
+                  placeholder={ui.inputPlaceholder}
                   className="w-full bg-white/[0.045] border border-white/[0.11] rounded-xl pl-3.5 pr-10 py-2 text-xs sm:text-sm text-white placeholder-zinc-400 focus:outline-none focus:border-cyan-400/45 transition"
                 />
                 <button
                   type="button"
                   onClick={toggleSpeech}
-                  title={isListening ? 'Зупинити запис (Ctrl+M)' : 'Запитати голосом (Ctrl+M)'}
+                  title={isListening ? ui.micStopTitle : ui.micStartTitle}
                   className={`absolute right-2 p-1.5 rounded-lg transition cursor-pointer ${
                     isListening
                       ? 'bg-emerald-400 text-zinc-950 animate-pulse'
@@ -2020,7 +2435,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                 disabled={!manualInput.trim() || isGenerating}
                 className="px-4 py-2 rounded-xl bg-white hover:bg-zinc-100 disabled:bg-white/[0.05] disabled:text-zinc-500 disabled:border disabled:border-white/[0.08] text-zinc-950 font-semibold text-xs transition cursor-pointer flex items-center gap-1.5 shrink-0"
               >
-                <span>Запитати</span>
+                <span>{ui.askBtn}</span>
                 <Send className="w-3.5 h-3.5" />
               </button>
             </form>
@@ -2044,26 +2459,26 @@ export function InteractiveHudSimulator({ t }: Props) {
                 </div>
                 <div className="text-xs leading-snug">
                   <span className="font-semibold text-white tabular-nums">
-                    Перший токен за {ttftMs ? `${(ttftMs / 1000).toFixed(2)}с` : liveTtftCounter} • Відповідь надруковано наживо.
+                    {ui.firstTokenPrefix} {ttftMs ? `${(ttftMs / 1000).toFixed(2)}s` : liveTtftCounter} {ui.firstTokenSuffix}
                   </span>
                   <span className="block text-xs text-zinc-300">
-                    У десктопній версії Ghostboard це працює автоматично через захоплення аудіо поверх Zoom/Meet.
+                    {ui.desktopAutoSub}
                   </span>
                 </div>
               </div>
               <div className="flex items-center gap-2 shrink-0 w-full sm:w-auto">
-                <a
+                <Link
                   href="/download"
                   className="flex-1 sm:flex-initial text-center px-4 py-2 rounded-xl bg-white hover:bg-zinc-100 text-zinc-950 font-semibold text-xs transition cursor-pointer"
                 >
-                  Завантажити Ghostboard Desktop
-                </a>
+                  {ui.downloadDesktopBtn}
+                </Link>
                 <button
                   type="button"
                   onClick={() => setViewMode(viewMode === 'recruiter' ? 'candidate' : 'recruiter')}
                   className="liquid-glass-pill flex-1 sm:flex-initial px-3.5 py-2 rounded-xl hover:bg-white/[0.12] text-white font-medium text-xs transition cursor-pointer"
                 >
-                  {viewMode === 'recruiter' ? 'Вигляд кандидата' : 'Перевірити Режим рекрутера'}
+                  {viewMode === 'recruiter' ? ui.switchCandidateBtn : ui.switchRecruiterBtn}
                 </button>
               </div>
             </motion.div>

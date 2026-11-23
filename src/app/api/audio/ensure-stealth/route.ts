@@ -1,12 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { exec } from 'child_process';
+import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { getSessionUser } from '@/lib/serverDb';
+import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
 
-const execAsync = promisify(exec);
+const execFileAsync = promisify(execFile);
 
 async function requireAuth(req: NextRequest): Promise<NextResponse | null> {
-  const token = req.cookies.get('ghostboard_session')?.value;
+  const token =
+    req.cookies.get('ghostboard_session')?.value ||
+    req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
   const isProd = process.env.NODE_ENV === 'production';
   const clientToken = !isProd ? req.headers.get('x-ghostboard-client') : null;
   if (!token && !clientToken) {
@@ -15,6 +18,9 @@ async function requireAuth(req: NextRequest): Promise<NextResponse | null> {
   if (token) {
     const user = await getSessionUser(token);
     if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    if (user.isBanned) {
+      return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+    }
   } else if (isProd) {
     return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
   }
@@ -22,26 +28,56 @@ async function requireAuth(req: NextRequest): Promise<NextResponse | null> {
 }
 
 export async function POST(req: NextRequest) {
+  if (!validateOrigin(req)) {
+    return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+  }
+  const rateLimit = await checkRateLimit(req, 15, 60000, 'audio_ensure_stealth');
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Rate limit exceeded' },
+      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+    );
+  }
   const authError = await requireAuth(req);
   if (authError) return authError;
   return handleEnsureAudio();
 }
 
 export async function GET(req: NextRequest) {
+  const rateLimit = await checkRateLimit(req, 15, 60000, 'audio_ensure_stealth');
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Rate limit exceeded' },
+      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+    );
+  }
   const authError = await requireAuth(req);
   if (authError) return authError;
   return handleEnsureAudio();
 }
 
-
 async function handleEnsureAudio() {
+  if (process.env.NODE_ENV === 'production') {
+    return NextResponse.json({
+      success: true,
+      disabled: true,
+      message: 'Virtual sinks disabled. Ghostboard captures directly from default system audio device.',
+      running: false,
+    });
+  }
+
   try {
-    // If any legacy ghostboard virtual modules are lingering, safely unload them
-    const { stdout: modsOut } = await execAsync('pactl list modules short 2>/dev/null | grep -E "ghostboard" || true').catch(() => ({ stdout: '' }));
+    // If any legacy ghostboard virtual modules are lingering, safely unload them without shell interpolation
+    const { stdout: modsOut } = await execFileAsync('pactl', ['list', 'modules', 'short']).catch(() => ({ stdout: '' }));
     if (modsOut.trim()) {
-      const modIds = modsOut.trim().split('\n').map((line) => line.split(/\s+/)[0]).filter(Boolean);
+      const modIds = modsOut
+        .trim()
+        .split('\n')
+        .filter((line) => line.includes('ghostboard'))
+        .map((line) => line.split(/\s+/)[0])
+        .filter((id) => /^\d+$/.test(id));
       for (const modId of modIds) {
-        await execAsync(`pactl unload-module ${modId} 2>/dev/null || true`).catch(() => {});
+        await execFileAsync('pactl', ['unload-module', modId]).catch(() => {});
       }
     }
 

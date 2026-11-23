@@ -53,6 +53,13 @@ export async function POST(req: NextRequest) {
     const token = req.cookies.get('ghostboard_session')?.value;
     const sessionUser = token ? await getSessionUser(token) : null;
 
+    if (sessionUser?.isBanned) {
+      return NextResponse.json(
+        { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403 },
+      );
+    }
+
     const userId =
       sessionUser?.id || `guest_${Date.now().toString(36)}`;
     const email =
@@ -60,16 +67,22 @@ export async function POST(req: NextRequest) {
       parsed.data.email?.trim().toLowerCase() ||
       `guest_${Date.now().toString(36)}@ghostboard.pro`;
 
-    // Prevent open-redirect: accept success/cancel URLs only if same-origin
+    // Prevent open-redirect: accept success/cancel URLs only if exact origin matches
     const origin = req.nextUrl.origin;
-    const safeSuccessUrl =
-      parsed.data.successUrl && parsed.data.successUrl.startsWith(origin)
-        ? parsed.data.successUrl
-        : undefined;
-    const safeCancelUrl =
-      parsed.data.cancelUrl && parsed.data.cancelUrl.startsWith(origin)
-        ? parsed.data.cancelUrl
-        : undefined;
+    const isSameOriginUrl = (candidate?: string): string | undefined => {
+      if (!candidate) return undefined;
+      try {
+        const parsedUrl = new URL(candidate);
+        if (parsedUrl.origin === origin) {
+          return parsedUrl.toString();
+        }
+      } catch {
+        // invalid URL
+      }
+      return undefined;
+    };
+    const safeSuccessUrl = isSameOriginUrl(parsed.data.successUrl);
+    const safeCancelUrl = isSameOriginUrl(parsed.data.cancelUrl);
 
     const result = await createBillingCheckout({
       origin,

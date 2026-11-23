@@ -31,9 +31,39 @@ function setSpotlightCoords(e: React.PointerEvent<HTMLElement>) {
   e.currentTarget.style.setProperty('--mouse-y', `${e.clientY - rect.top}px`);
 }
 
+type KernelOsId = 'windows' | 'macos' | 'linux';
+
+const KERNEL_OS_SPECS: Record<
+  KernelOsId,
+  {
+    label: string;
+    flag: string;
+    layerNote: string;
+  }
+> = {
+  windows: {
+    label: 'Windows',
+    flag: 'WDA_EXCLUDEFROMCAPTURE',
+    layerNote: 'SetWindowDisplayAffinity · Win10/11 DWM',
+  },
+  macos: {
+    label: 'macOS',
+    flag: 'NSWindowSharingNone',
+    layerNote: 'AppKit Window Server · macOS 12+',
+  },
+  linux: {
+    label: 'Linux',
+    flag: 'PipeWire + Compositor Layer',
+    layerNote: 'Wayland / X11 Window Isolation',
+  },
+};
+
 export function EngineeringBentoGrid({ t }: Props) {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
+
+  // Widget 0: Kernel Stealth OS selector state
+  const [kernelOs, setKernelOs] = useState<KernelOsId>('windows');
 
   // Widget 1: Latency Race state
   const [raceSeed, setRaceSeed] = useState(1);
@@ -63,7 +93,7 @@ export function EngineeringBentoGrid({ t }: Props) {
 
         {/* Interactive Awwwards Bento Grid */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* CARD 1: OS Kernel Stealth + Live Video PiP Switcher (Span 7) */}
+          {/* CARD 1: OS Kernel Stealth + Interactive OS Compositor Flag Selector (Span 7) */}
           <motion.div
             initial={{ opacity: 0, y: 18 }}
             whileInView={{ opacity: 1, y: 0 }}
@@ -73,14 +103,37 @@ export function EngineeringBentoGrid({ t }: Props) {
             className="bento-card lg:col-span-7 rounded-3xl p-6 sm:p-7 flex flex-col justify-between gap-5"
           >
             <div className="space-y-3">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="inline-flex items-center gap-1.5 text-xs font-mono uppercase tracking-wider text-emerald-300 font-semibold px-3 py-1 rounded-full bg-emerald-500/10 border border-emerald-500/25">
                   <ShieldCheck className="w-3.5 h-3.5" />
                   {t.bento.cardKernel.tag}
                 </span>
-                <span className="text-xs font-mono text-zinc-400">
-                  {t.bento.cardKernel.badge}
-                </span>
+
+                {/* OS Compositor Switcher */}
+                <div className="inline-flex p-1 rounded-xl bg-black/50 border border-white/10">
+                  {(['windows', 'macos', 'linux'] as KernelOsId[]).map((osKey) => {
+                    const active = kernelOs === osKey;
+                    return (
+                      <button
+                        key={osKey}
+                        type="button"
+                        onClick={() => setKernelOs(osKey)}
+                        className={`relative px-2.5 py-1 rounded-lg text-xs font-mono transition-colors cursor-pointer ${
+                          active ? 'text-zinc-950 font-semibold' : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {active && (
+                          <motion.span
+                            layoutId="bento-kernel-os-pill"
+                            transition={SPRING}
+                            className="absolute inset-0 rounded-lg bg-white"
+                          />
+                        )}
+                        <span className="relative z-10">{KERNEL_OS_SPECS[osKey].label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               <h3 className="font-display text-xl sm:text-2xl font-bold text-white tracking-tight">
@@ -96,7 +149,9 @@ export function EngineeringBentoGrid({ t }: Props) {
 
             <div className="rounded-2xl bg-black/50 border border-white/10 p-4 sm:p-5 space-y-3 shadow-inner">
               <div className="flex items-center justify-between text-xs font-mono">
-                <span className="text-zinc-300 font-semibold">OS Compositor Layer Isolation</span>
+                <span className="text-zinc-300 font-semibold">
+                  {KERNEL_OS_SPECS[kernelOs].layerNote}
+                </span>
                 <span className="inline-flex items-center gap-1.5 text-emerald-300">
                   <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
                   0px Capture Leak
@@ -112,9 +167,9 @@ export function EngineeringBentoGrid({ t }: Props) {
                 </div>
                 <div className="p-3 rounded-xl bg-emerald-500/[0.08] border border-emerald-400/25 space-y-1">
                   <div className="text-emerald-300/90">Candidate Display Buffer</div>
-                  <div className="text-white font-semibold flex items-center justify-between">
-                    <span>WDA_EXCLUDEFROMCAPTURE</span>
-                    <span className="text-emerald-300">ACTIVE</span>
+                  <div className="text-white font-semibold flex items-center justify-between gap-2">
+                    <span className="truncate">{KERNEL_OS_SPECS[kernelOs].flag}</span>
+                    <span className="text-emerald-300 shrink-0">ACTIVE</span>
                   </div>
                 </div>
               </div>
@@ -187,14 +242,18 @@ export function EngineeringBentoGrid({ t }: Props) {
                   />
                 </div>
                 <div className="text-xs font-mono text-emerald-300/90">
-                  ✓ Phase 1 (Hook) готовий — читайте вголос
+                  {isUa
+                    ? '✓ Phase 1 (Hook) готовий — читайте вголос'
+                    : '✓ Phase 1 (Hook) ready — speak immediately'}
                 </div>
               </div>
 
               {/* Legacy AI track */}
               <div className="space-y-1.5 pt-2 border-t border-white/[0.08]">
                 <div className="flex items-center justify-between text-xs font-mono">
-                  <span className="text-zinc-400">Звичайний ChatGPT / Whisper</span>
+                  <span className="text-zinc-400">
+                    {isUa ? 'Звичайний ChatGPT / Whisper' : 'Standard ChatGPT / Whisper'}
+                  </span>
                   <span className="text-zinc-400 tabular-nums">2 400+ ms</span>
                 </div>
                 <div className="h-2.5 rounded-full bg-white/[0.04] overflow-hidden p-0.5 border border-white/[0.06]">
@@ -206,7 +265,9 @@ export function EngineeringBentoGrid({ t }: Props) {
                   />
                 </div>
                 <div className="text-xs font-mono text-zinc-500">
-                  ⏳ Чекає завершення тиші та повної відповіді…
+                  {isUa
+                    ? '⏳ Чекає завершення тиші та повної відповіді…'
+                    : '⏳ Waiting for silence & full response…'}
                 </div>
               </div>
             </div>

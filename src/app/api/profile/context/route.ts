@@ -1,37 +1,90 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser, updateUserResumeContext, updateUserCandidateProfile } from '@/lib/serverDb';
+import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+
+const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store' };
 
 export async function GET(req: NextRequest) {
-  const token = req.cookies.get('ghostboard_session')?.value || req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-  if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  const token =
+    req.cookies.get('ghostboard_session')?.value ||
+    req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+  if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE_HEADERS });
 
   const user = await getSessionUser(token);
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE_HEADERS });
+  if (user.isBanned) {
+    return NextResponse.json(
+      { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
 
-  return NextResponse.json({
-    resumeContext: user.resumeContext || '',
-    candidateProfile: user.candidateProfile || null,
-  });
+  let safeProfile: Record<string, unknown> | null = null;
+  if (user.candidateProfile && typeof user.candidateProfile === 'object' && !Array.isArray(user.candidateProfile)) {
+    const { _billing: _omitted, ...rest } = user.candidateProfile as Record<string, unknown>;
+    safeProfile = rest;
+  }
+
+  return NextResponse.json(
+    {
+      resumeContext: user.resumeContext || '',
+      candidateProfile: safeProfile,
+    },
+    { headers: NO_STORE_HEADERS }
+  );
 }
 
 export async function POST(req: NextRequest) {
-  const token = req.cookies.get('ghostboard_session')?.value || req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-  if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!validateOrigin(req)) {
+    return NextResponse.json({ error: 'Forbidden origin' }, { status: 403, headers: NO_STORE_HEADERS });
+  }
+
+  const rateLimit = await checkRateLimit(req, 30, 60000, 'profile_context_write');
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Rate limit exceeded' },
+      { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(rateLimit.retryAfterSec) } }
+    );
+  }
+
+  const token =
+    req.cookies.get('ghostboard_session')?.value ||
+    req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+  if (!token) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE_HEADERS });
 
   const user = await getSessionUser(token);
-  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+  if (!user) return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE_HEADERS });
+  if (user.isBanned) {
+    return NextResponse.json(
+      { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
 
   try {
     const body = await req.json().catch(() => ({}));
     const { resumeContext, candidateProfile } = body;
     if (resumeContext !== undefined) {
-      await updateUserResumeContext(user.id, resumeContext || '');
+      if (typeof resumeContext !== 'string' && resumeContext !== null) {
+        return NextResponse.json({ error: 'Invalid resumeContext format' }, { status: 400, headers: NO_STORE_HEADERS });
+      }
+      const cleanResume = typeof resumeContext === 'string' ? resumeContext.slice(0, 20000) : '';
+      await updateUserResumeContext(user.id, cleanResume);
     }
     if (candidateProfile !== undefined) {
+      if (
+        candidateProfile !== null &&
+        (typeof candidateProfile !== 'object' || Array.isArray(candidateProfile))
+      ) {
+        return NextResponse.json({ error: 'Invalid candidateProfile format' }, { status: 400, headers: NO_STORE_HEADERS });
+      }
+      if (candidateProfile !== null && JSON.stringify(candidateProfile).length > 20000) {
+        return NextResponse.json({ error: 'candidateProfile exceeds size limit' }, { status: 400, headers: NO_STORE_HEADERS });
+      }
       await updateUserCandidateProfile(user.id, candidateProfile);
     }
-    return NextResponse.json({ success: true });
+    return NextResponse.json({ success: true }, { headers: NO_STORE_HEADERS });
   } catch (err: unknown) {
-    return NextResponse.json({ error: (err as { message?: string })?.message }, { status: 500 });
+    return NextResponse.json({ error: (err as { message?: string })?.message }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

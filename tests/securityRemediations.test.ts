@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import { POST as copilotPost, CopilotPayloadSchema } from '../src/app/api/ai/interview-copilot/route';
 import { POST as dualStreamPost } from '../src/app/api/ai/dual-stream/route';
@@ -9,6 +9,7 @@ import { POST as resumeParsePost } from '../src/app/api/resume/parse/route';
 import { POST as adminAuthPost } from '../src/app/api/admin/auth/route';
 import { GET as retentionGet } from '../src/app/api/cron/retention/route';
 import { getClientIp } from '../src/lib/rateLimit';
+import { createUser, createSession, deleteUser } from '../src/lib/serverDb';
 import { cleanStreamText } from '../desktop/src/lib/answerStream';
 
 describe('Security Audit Remediations & Zero-Trust Verifications', () => {
@@ -281,8 +282,115 @@ describe('Security Audit Remediations & Zero-Trust Verifications', () => {
         });
         const res = await deepgramGet(req);
         expect(res.status).toBe(401);
+        expect(res.headers.get('cache-control')).toContain('no-store');
       } finally {
         (process.env as Record<string, string | undefined>).NODE_ENV = prevEnv;
+      }
+    });
+
+    it('blocks ?demo=1 auth bypass on GET /api/ai/deepgram in production', async () => {
+      const prevEnv = process.env.NODE_ENV;
+      try {
+        (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
+        const req = new NextRequest('http://localhost:3000/api/ai/deepgram?demo=1');
+        const res = await deepgramGet(req);
+        expect(res.status).toBe(401);
+        expect(res.headers.get('cache-control')).toContain('no-store');
+      } finally {
+        (process.env as Record<string, string | undefined>).NODE_ENV = prevEnv;
+      }
+    });
+
+    it('never leaks master key in production when Deepgram Projects API fails (returns 503) and deduplicates concurrent ephemeral key minting with TTL <= 60', async () => {
+      const prevEnv = process.env.NODE_ENV;
+      const prevKey = process.env.DEEPGRAM_API_KEY;
+      const prevAllowMemDb = process.env.ALLOW_MEMORY_DB;
+      const u1 = await createUser(`dg_fail_${Date.now()}@ghostboard.ai`, 'DG Fail', 'pro');
+      const s1 = await createSession(u1.id);
+      const u2 = await createUser(`dg_dedup_${Date.now()}@ghostboard.ai`, 'DG Dedup', 'pro');
+      const s2 = await createSession(u2.id);
+
+      try {
+        (process.env as Record<string, string | undefined>).NODE_ENV = 'production';
+        process.env.ALLOW_MEMORY_DB = 'true';
+        process.env.DEEPGRAM_API_KEY = 'dg_master_secret_never_leak_999';
+
+        // 1. Upstream Projects failure -> 503, no master key leaked
+        vi.stubGlobal(
+          'fetch',
+          vi.fn().mockResolvedValue({
+            ok: false,
+            status: 500,
+            text: async () => 'upstream down',
+          })
+        );
+        const failReq = new NextRequest('http://localhost:3000/api/ai/deepgram', {
+          headers: { authorization: `Bearer ${s1.token}` },
+        });
+        const failRes = await deepgramGet(failReq);
+        expect(failRes.status).toBe(503);
+        const failBody = await failRes.json();
+        expect(failBody.apiKey).toBeUndefined();
+        expect(JSON.stringify(failBody)).not.toContain('dg_master_secret_never_leak_999');
+
+        // 2. Concurrent dual-stream requests for same user share a single Projects + Keys minting roundtrip with TTL <= 60
+        let projectsCalls = 0;
+        let keysCalls = 0;
+        let seenTtl = 0;
+        vi.stubGlobal(
+          'fetch',
+          vi.fn().mockImplementation(async (url: string, init?: RequestInit) => {
+            if (url.endsWith('/v1/projects')) {
+              projectsCalls++;
+              return {
+                ok: true,
+                status: 200,
+                json: async () => ({ projects: [{ project_id: 'proj_1' }] }),
+              };
+            }
+            if (url.includes('/keys')) {
+              keysCalls++;
+              const parsed = JSON.parse(String(init?.body || '{}'));
+              seenTtl = parsed.time_to_live_in_seconds;
+              await new Promise((r) => setTimeout(r, 25));
+              return {
+                ok: true,
+                status: 200,
+                json: async () => ({ key: 'ephemeral_scoped_60s_token' }),
+              };
+            }
+            return { ok: false, status: 404 };
+          })
+        );
+
+        const reqA = new NextRequest('http://localhost:3000/api/ai/deepgram', {
+          headers: { authorization: `Bearer ${s2.token}` },
+        });
+        const reqB = new NextRequest('http://localhost:3000/api/ai/deepgram', {
+          headers: { authorization: `Bearer ${s2.token}` },
+        });
+        const [resA, resB] = await Promise.all([deepgramGet(reqA), deepgramGet(reqB)]);
+
+        expect(resA.status).toBe(200);
+        expect(resB.status).toBe(200);
+        expect(resA.headers.get('cache-control')).toContain('no-store');
+        const [bodyA, bodyB] = await Promise.all([resA.json(), resB.json()]);
+        expect(bodyA.apiKey).toBe('ephemeral_scoped_60s_token');
+        expect(bodyB.apiKey).toBe('ephemeral_scoped_60s_token');
+        expect(bodyA.isEphemeral).toBe(true);
+        expect(bodyA.ttlSeconds).toBeLessThanOrEqual(60);
+        expect(seenTtl).toBe(60);
+        expect(projectsCalls).toBe(1);
+        expect(keysCalls).toBe(1);
+      } finally {
+        vi.unstubAllGlobals();
+        (process.env as Record<string, string | undefined>).NODE_ENV = prevEnv;
+        if (prevAllowMemDb === undefined) delete process.env.ALLOW_MEMORY_DB;
+        else process.env.ALLOW_MEMORY_DB = prevAllowMemDb;
+        if (prevKey === undefined) delete process.env.DEEPGRAM_API_KEY;
+        else process.env.DEEPGRAM_API_KEY = prevKey;
+        await deleteUser(u1.id).catch(() => {});
+        await deleteUser(u2.id).catch(() => {});
       }
     });
   });

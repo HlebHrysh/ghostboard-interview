@@ -17,6 +17,7 @@
  */
 
 import { normalizeTechnicalSpeech } from './techSpeechNormalizer';
+import { extractFencedCodeBlocks } from '../../../src/lib/aiPromptCore';
 
 export type DirectorModifier =
   | 'normal'
@@ -186,12 +187,24 @@ export function parseDualStreamDelimiters(rawText: string): {
     }
   }
 
+  // Isolate any fenced code blocks accidentally emitted inside Phase 1 or Phase 2
+  const extractedCodeBlocks: string[] = [];
+  const hookExtracted = extractFencedCodeBlocks(hook);
+  hook = hookExtracted.prose;
+  if (hookExtracted.codeBlocks.length > 0) {
+    extractedCodeBlocks.push(...hookExtracted.codeBlocks);
+  }
+
   // 3. PHASE 2: Core Architectural Pillars (case-insensitive)
   const pillarsMatch = textForPhases.match(
     /<<<PHASE_2:PILLARS>>>([\s\S]*?)(?:<<<PHASE_3:DEEP_DIVE>>>|<<<END>>>|\[DONE\]|$)/i
   );
   if (pillarsMatch) {
-    const rawPillars = cleanPhaseContent(pillarsMatch[1])
+    const pillarsExtracted = extractFencedCodeBlocks(pillarsMatch[1]);
+    if (pillarsExtracted.codeBlocks.length > 0) {
+      extractedCodeBlocks.push(...pillarsExtracted.codeBlocks);
+    }
+    const rawPillars = cleanPhaseContent(pillarsExtracted.prose)
       .replace(/([^\n])\s*•\s+/g, '$1\n- ')
       .replace(/^\s*•\s+/gm, '- ');
     pillars = rawPillars
@@ -220,6 +233,9 @@ export function parseDualStreamDelimiters(rawText: string): {
   if (deepDiveMatch) {
     const rawDeepDive = deepDiveMatch[1].replace(/(?:<<<END>>>|\[DONE\])\s*$/gi, '');
     deepDive = cleanPhaseContent(rawDeepDive);
+  }
+  if (extractedCodeBlocks.length > 0) {
+    deepDive = [...extractedCodeBlocks, deepDive].filter(Boolean).join('\n\n');
   }
 
   // Global safety guarantee: ensure neither [DONE] nor <<<END>>> nor <<<META>>> ever leaks in any phase

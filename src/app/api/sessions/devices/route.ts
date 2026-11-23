@@ -1,8 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser, listUserSessions, revokeUserSession, revokeAllOtherUserSessions } from '@/lib/serverDb';
-import { checkRateLimit } from '@/lib/rateLimit';
+import { checkRateLimit, getClientIp, validateOrigin } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
+
+const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store' };
 
 function parseUserAgent(ua: string | null) {
   if (!ua) return { os: 'Unknown OS', browser: 'Web Browser' };
@@ -26,17 +28,22 @@ export async function GET(req: NextRequest) {
   try {
     const token =
       req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('x-ghostboard-client') ||
       req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
 
     const user = token ? await getSessionUser(token) : null;
     if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE_HEADERS });
+    }
+    if (user.isBanned) {
+      return NextResponse.json(
+        { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
     }
 
     const currentUa = req.headers.get('user-agent') || '';
     const { os: currentOs, browser: currentBrowser } = parseUserAgent(currentUa);
-    const rawIp = req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || '127.0.0.1';
+    const rawIp = getClientIp(req);
     const clientIp = rawIp.replace(/(:\d+$)/, '');
 
     const rawSessions = await listUserSessions(user.id, token || undefined);
@@ -74,50 +81,68 @@ export async function GET(req: NextRequest) {
       };
     });
 
-    return NextResponse.json({ success: true, sessions });
+    return NextResponse.json({ success: true, sessions }, { headers: NO_STORE_HEADERS });
   } catch (err: unknown) {
-    return NextResponse.json({ error: (err as { message?: string })?.message || 'Server error' }, { status: 500 });
+    return NextResponse.json({ error: (err as { message?: string })?.message || 'Server error' }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }
 
 export async function POST(req: NextRequest) {
   try {
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Forbidden origin' }, { status: 403, headers: NO_STORE_HEADERS });
+    }
+
     const rateLimit = await checkRateLimit(req, 20, 60000, 'session_revoke');
     if (!rateLimit.allowed) {
-      return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
+      return NextResponse.json(
+        { error: 'Rate limit exceeded' },
+        { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(rateLimit.retryAfterSec) } }
+      );
     }
 
     const token =
       req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('x-ghostboard-client') ||
       req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
 
     const user = token ? await getSessionUser(token) : null;
     if (!user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401, headers: NO_STORE_HEADERS });
+    }
+    if (user.isBanned) {
+      return NextResponse.json(
+        { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      );
     }
 
     const body = await req.json().catch(() => ({}));
     const { action, sessionId } = body;
 
-    if (action === 'REVOKE' && sessionId) {
-      const revoked = await revokeUserSession(user.id, sessionId);
-      if (!revoked) {
-        return NextResponse.json({ error: 'Session not found' }, { status: 404 });
+    if (action === 'REVOKE') {
+      if (typeof sessionId !== 'string' || !sessionId.trim() || sessionId.length > 64) {
+        return NextResponse.json({ error: 'Valid sessionId is required' }, { status: 400, headers: NO_STORE_HEADERS });
       }
-      return NextResponse.json({ success: true, message: 'Session revoked' });
+      const revoked = await revokeUserSession(user.id, sessionId.trim());
+      if (!revoked) {
+        return NextResponse.json({ error: 'Session not found' }, { status: 404, headers: NO_STORE_HEADERS });
+      }
+      return NextResponse.json({ success: true, message: 'Session revoked' }, { headers: NO_STORE_HEADERS });
     }
 
     if (action === 'REVOKE_ALL_OTHERS') {
       if (!token) {
-        return NextResponse.json({ error: 'Cannot revoke others without current token' }, { status: 400 });
+        return NextResponse.json({ error: 'Cannot revoke others without current token' }, { status: 400, headers: NO_STORE_HEADERS });
       }
       const count = await revokeAllOtherUserSessions(user.id, token);
-      return NextResponse.json({ success: true, message: `${count} other sessions terminated`, revokedCount: count });
+      return NextResponse.json(
+        { success: true, message: `${count} other sessions terminated`, revokedCount: count },
+        { headers: NO_STORE_HEADERS }
+      );
     }
 
-    return NextResponse.json({ error: 'Invalid action' }, { status: 400 });
+    return NextResponse.json({ error: 'Invalid action' }, { status: 400, headers: NO_STORE_HEADERS });
   } catch (err: unknown) {
-    return NextResponse.json({ error: (err as { message?: string })?.message || 'Server error' }, { status: 500 });
+    return NextResponse.json({ error: (err as { message?: string })?.message || 'Server error' }, { status: 500, headers: NO_STORE_HEADERS });
   }
 }

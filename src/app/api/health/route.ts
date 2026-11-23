@@ -37,6 +37,6 @@ export async function GET() {
       },
       version: '2.0.0',
     },
-    { status: isHealthy ? 200 : 503 }
+    { status: isHealthy ? 200 : 503, headers: { 'Cache-Control': 'no-store' } }
   );
 }

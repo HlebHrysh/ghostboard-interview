@@ -97,6 +97,13 @@ describe('Adversarial M2 Audio Engine & PCM Clamping Stress Harness', () => {
       expect(out[0]).toBe(16384);
       expect(state.phaseOffset).toBeCloseTo(0, 5);
     });
+
+    it('resampleAndQuantize guards invalid sampleRate <= 0 or NaN without throwing or looping', () => {
+      const input = new Float32Array([0.1, 0.2, 0.3]);
+      expect(resampleAndQuantize(input, 0, 16000, { phaseOffset: 0 }).length).toBe(0);
+      expect(resampleAndQuantize(input, 48000, 0, { phaseOffset: 0 }).length).toBe(0);
+      expect(resampleAndQuantize(input, NaN, 16000, { phaseOffset: 0 }).length).toBe(0);
+    });
   });
 
   describe('2. Teardown Resilience & Zero-Leak Lifecycle Stress Test', () => {

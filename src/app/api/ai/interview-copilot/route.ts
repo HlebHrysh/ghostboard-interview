@@ -3,7 +3,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { callGeminiWithFallback, FLASH_MODELS, getCleanGeminiKey } from '@/lib/geminiApi';
 import { normalizeTechnicalSpeech, detectQuestionLanguage, isolateTargetQuestionHeuristics } from '@/lib/techSpeechNormalizer';
-import { validateOrigin, checkRateLimit } from '@/lib/rateLimit';
+import { validateOrigin, checkRateLimit, getSafeCorsHeaders } from '@/lib/rateLimit';
+import { resolveEffectivePlan } from '@/lib/devGuard';
 import { syncStore } from '@/lib/interviewSyncStore';
 
 export const CopilotPayloadSchema = z.object({
@@ -31,14 +32,10 @@ export const CopilotPayloadSchema = z.object({
   sessionMode: z.enum(['interview', 'meeting']).optional().default('interview'),
 });
 
-export async function OPTIONS() {
+export async function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {
     status: 204,
-    headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'POST, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ghostboard-client',
-    },
+    headers: getSafeCorsHeaders(req, 'POST, OPTIONS'),
   });
 }
 
@@ -68,7 +65,8 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const isPro = user.plan === 'pro' || user.plan === 'lifetime' || user.plan === 'emergency';
+    const effectivePlan = resolveEffectivePlan(user);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
     const trialQuestionsUsed = user.trialQuestionsUsed || 0;
 
     if (!isPro && trialQuestionsUsed >= 5) {
@@ -380,35 +378,43 @@ Return ONLY valid JSON matching this schema:
     if (geminiApiKey) {
       try {
         const wantsCode = refinement === 'code';
+        const sanitizeOptionalField = (val: unknown): string | undefined => {
+          if (typeof val !== 'string') return undefined;
+          const trimmed = val.trim();
+          if (!trimmed || /^(?:null|none|undefined|n\/a)$/i.test(trimmed)) return undefined;
+          return trimmed;
+        };
+
         const responseSchema = {
           type: 'OBJECT',
           properties: {
             question: { type: 'STRING' },
             startHook: { type: 'STRING' },
             quickAnswer: { type: 'STRING' },
-            nativeTranslation: { type: 'STRING' },
+            nativeTranslation: { type: 'STRING', nullable: true },
             hints: {
               type: 'ARRAY',
               items: { type: 'STRING' },
             },
-            codeSnippet: { type: 'STRING' },
-            deliveryTip: { type: 'STRING' },
+            codeSnippet: { type: 'STRING', nullable: true },
+            deliveryTip: { type: 'STRING', nullable: true },
             tag: { type: 'STRING' },
             confidenceScore: { type: 'NUMBER' },
-            docReference: { type: 'STRING' },
+            docReference: { type: 'STRING', nullable: true },
           },
           required: ['question', 'startHook', 'quickAnswer', 'hints', 'tag', 'confidenceScore'],
         };
 
         const result = await callGeminiWithFallback({
           models: FLASH_MODELS,
-          contents: [{ parts: [{ text: systemPrompt }] }],
+          contents: [{ role: 'user', parts: [{ text: systemPrompt }] }],
           timeoutMs: 3000,
+          signal: req.signal,
           generationConfig: {
             responseMimeType: 'application/json',
             responseSchema,
             temperature: 0.2,
-            maxOutputTokens: wantsCode ? 950 : 520,
+            maxOutputTokens: (isConcise || refinement === 'shorter') ? 320 : wantsCode ? 950 : 520,
           },
         });
 
@@ -421,7 +427,9 @@ Return ONLY valid JSON matching this schema:
             throw new Error('Gemini returned empty answer');
           }
           // Never output code snippets for self-introduction / behavioral questions
-          const effectiveCodeSnippet = isIntroQuestion ? undefined : (parsed.codeSnippet || undefined);
+          const effectiveCodeSnippet = isIntroQuestion
+            ? undefined
+            : sanitizeOptionalField(parsed.codeSnippet);
 
           // Do not block the response on the DB write
           incrementUserTrialQuestions(user.id)?.catch?.((e: unknown) =>
@@ -433,13 +441,13 @@ Return ONLY valid JSON matching this schema:
             question: parsed.question || heuristic.isolatedQuestion || question,
             startHook: parsed.startHook || parsed.quickAnswer,
             quickAnswer: parsed.quickAnswer || parsed.startHook,
-            nativeTranslation: parsed.nativeTranslation || undefined,
+            nativeTranslation: sanitizeOptionalField(parsed.nativeTranslation),
             hints: Array.isArray(parsed.hints) ? parsed.hints : [],
             codeSnippet: effectiveCodeSnippet,
-            deliveryTip: parsed.deliveryTip || undefined,
+            deliveryTip: sanitizeOptionalField(parsed.deliveryTip),
             tag: parsed.tag || (isIntroQuestion ? '#Introduction' : '#TechnicalInterview'),
             confidenceScore: parsed.confidenceScore ?? 95,
-            docReference: parsed.docReference || undefined,
+            docReference: sanitizeOptionalField(parsed.docReference),
           };
 
           // Non-blocking background sync to multi-device room (0ms latency impact)

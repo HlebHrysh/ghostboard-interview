@@ -2,13 +2,7 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
-import {
-  motion,
-  AnimatePresence,
-  useMotionValue,
-  useSpring,
-  useTransform,
-} from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   ChevronDown,
   ChevronRight,
@@ -17,11 +11,14 @@ import {
   Apple,
   Monitor,
   Terminal,
+  Play,
+  Layers,
   Zap,
 } from 'lucide-react';
 import type { HomeTranslations } from '@/lib/homeI18n';
 import { trackFunnelEvent } from '@/lib/croTelemetry';
 import { useLocale } from '@/contexts/LocaleContext';
+import { GhostDetective3D } from '@/components/ui/GhostDetective3D';
 
 interface Props {
   t: HomeTranslations;
@@ -31,15 +28,6 @@ type ClientPlatform = 'mac-arm' | 'mac-intel' | 'windows' | 'linux';
 
 const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 300, damping: 26 };
 
-const AMBIENT_MOTES = [
-  { id: 1, x: '16%', y: '72%', delay: 0, duration: 5.2, size: 'w-1.5 h-1.5 bg-violet-400/75' },
-  { id: 2, x: '82%', y: '66%', delay: 1.1, duration: 6.0, size: 'w-1.5 h-1.5 bg-emerald-400/75' },
-  { id: 3, x: '24%', y: '30%', delay: 0.7, duration: 5.8, size: 'w-1 h-1 bg-sky-300/80' },
-  { id: 4, x: '76%', y: '26%', delay: 2.0, duration: 6.4, size: 'w-1.5 h-1.5 bg-violet-300/70' },
-  { id: 5, x: '48%', y: '14%', delay: 1.5, duration: 5.5, size: 'w-1 h-1 bg-emerald-300/80' },
-  { id: 6, x: '64%', y: '80%', delay: 0.4, duration: 6.2, size: 'w-1 h-1 bg-white/60' },
-];
-
 export function LandingHero({ t }: Props) {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
@@ -47,26 +35,7 @@ export function LandingHero({ t }: Props) {
   const [platform, setPlatform] = useState<ClientPlatform>('windows');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [mounted, setMounted] = useState(false);
-  const [pulseCount, setPulseCount] = useState(0);
-
-  // Interactive 3D Pointer Parallax & Cursor Halo for Open Ghost Logo Stage
-  const stageRef = useRef<HTMLDivElement>(null);
-  const pointerX = useMotionValue(0);
-  const pointerY = useMotionValue(0);
-
-  const springX = useSpring(pointerX, { stiffness: 220, damping: 24 });
-  const springY = useSpring(pointerY, { stiffness: 220, damping: 24 });
-
-  const rotateX = useTransform(springY, [-0.5, 0.5], [14, -14]);
-  const rotateY = useTransform(springX, [-0.5, 0.5], [-16, 16]);
-  const ghostShiftX = useTransform(springX, [-0.5, 0.5], [-20, 20]);
-  const ghostShiftY = useTransform(springY, [-0.5, 0.5], [-16, 16]);
-  const ringShiftX = useTransform(springX, [-0.5, 0.5], [14, -14]);
-  const ringShiftY = useTransform(springY, [-0.5, 0.5], [12, -12]);
-  const badgeShiftX = useTransform(springX, [-0.5, 0.5], [24, -24]);
-  const badgeShiftY = useTransform(springY, [-0.5, 0.5], [16, -16]);
-  const haloLeft = useTransform(springX, [-0.5, 0.5], ['25%', '75%']);
-  const haloTop = useTransform(springY, [-0.5, 0.5], ['25%', '75%']);
+  const dropdownContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setMounted(true);
@@ -80,19 +49,29 @@ export function LandingHero({ t }: Props) {
     }
   }, []);
 
-  const handleStageMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = stageRef.current?.getBoundingClientRect();
-    if (!rect) return;
-    const nx = (e.clientX - rect.left) / rect.width - 0.5;
-    const ny = (e.clientY - rect.top) / rect.height - 0.5;
-    pointerX.set(Math.max(-0.5, Math.min(0.5, nx)));
-    pointerY.set(Math.max(-0.5, Math.min(0.5, ny)));
-  };
-
-  const handleStageMouseLeave = () => {
-    pointerX.set(0);
-    pointerY.set(0);
-  };
+  // Close OS dropdown on outside click or Escape
+  useEffect(() => {
+    if (!dropdownOpen) return;
+    const onPointerDown = (e: MouseEvent) => {
+      if (
+        dropdownContainerRef.current &&
+        !dropdownContainerRef.current.contains(e.target as Node)
+      ) {
+        setDropdownOpen(false);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setDropdownOpen(false);
+      }
+    };
+    document.addEventListener('mousedown', onPointerDown);
+    window.addEventListener('keydown', onKeyDown);
+    return () => {
+      document.removeEventListener('mousedown', onPointerDown);
+      window.removeEventListener('keydown', onKeyDown);
+    };
+  }, [dropdownOpen]);
 
   const getPlatformLabel = () => {
     switch (platform) {
@@ -128,8 +107,34 @@ export function LandingHero({ t }: Props) {
     });
   };
 
+  const cleanBadge = t.hero.badge.replace(/^[●•]\s*/, '');
+  const cleanLaunchLabel = t.ctaLaunch.replace(/\s*→\s*$/, '');
+
+  const metrics = [
+    {
+      val: t.hero.proofCounters.metric1Value,
+      label: t.hero.proofCounters.metric1Label,
+      sub: t.hero.proofCounters.metric1Sub,
+    },
+    {
+      val: t.hero.proofCounters.metric2Value,
+      label: t.hero.proofCounters.metric2Label,
+      sub: t.hero.proofCounters.metric2Sub,
+    },
+    {
+      val: t.hero.proofCounters.metric3Value,
+      label: t.hero.proofCounters.metric3Label,
+      sub: t.hero.proofCounters.metric3Sub,
+    },
+    {
+      val: t.hero.proofCounters.metric4Value,
+      label: t.hero.proofCounters.metric4Label,
+      sub: t.hero.proofCounters.metric4Sub,
+    },
+  ];
+
   return (
-    <section className="relative pt-24 sm:pt-32 pb-16 sm:pb-24 px-4 sm:px-6 overflow-hidden">
+    <section className="relative pt-20 sm:pt-28 pb-16 sm:pb-24 px-4 sm:px-6 overflow-hidden">
       {/* Ambient Radial Aura keeping global BlackHoleCanvas background visible */}
       <div
         aria-hidden="true"
@@ -137,7 +142,7 @@ export function LandingHero({ t }: Props) {
       />
 
       <div className="max-w-6xl mx-auto">
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-6 items-center">
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-8 items-center">
           {/* LEFT COLUMN: Precision Editorial Copy & Magnetic Actions */}
           <div className="lg:col-span-6 flex flex-col items-center lg:items-start text-center lg:text-left">
             {/* Stealth Status Pill */}
@@ -151,9 +156,7 @@ export function LandingHero({ t }: Props) {
                 <span className="animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75" />
                 <span className="relative inline-flex rounded-full h-2 w-2 bg-emerald-400" />
               </span>
-              <span className="font-mono tracking-tight font-medium">
-                {t.hero.badge}
-              </span>
+              <span className="font-mono tracking-tight font-medium">{cleanBadge}</span>
             </motion.div>
 
             {/* High-Contrast Typographic H1 */}
@@ -161,7 +164,7 @@ export function LandingHero({ t }: Props) {
               initial={{ opacity: 0, y: 18 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ ...SPRING_SNAPPY, delay: 0.05 }}
-              className="font-display text-4xl sm:text-5xl xl:text-[3.75rem] font-extrabold tracking-[-0.035em] text-white leading-[1.05]"
+              className="font-display text-4xl sm:text-5xl xl:text-[3.75rem] font-extrabold tracking-[-0.035em] text-white leading-[1.04]"
             >
               {t.hero.title}{' '}
               <span className="bg-gradient-to-r from-emerald-300 via-teal-200 to-sky-300 bg-clip-text text-transparent">
@@ -169,23 +172,14 @@ export function LandingHero({ t }: Props) {
               </span>
             </motion.h1>
 
-            {/* Subtitle */}
+            {/* Localized Clear Subtitle */}
             <motion.p
               initial={{ opacity: 0, y: 18 }}
               animate={{ opacity: 1, y: 0 }}
               transition={{ ...SPRING_SNAPPY, delay: 0.1 }}
               className="mt-5 text-base sm:text-lg text-zinc-300 max-w-xl leading-relaxed"
             >
-              <span className="block font-medium text-zinc-100">
-                {isUa
-                  ? 'Невидимий для рекрутерів телесуфлер на рівні ядра ОС.'
-                  : 'Undetectable OS-level prompter for live technical interviews.'}
-              </span>
-              <span className="block text-zinc-400 mt-1.5">
-                {isUa
-                  ? 'Миттєві відповіді за вашим резюме за ~180 мс прямо під вебкамерою.'
-                  : 'Instant resume-tailored answers in ~180ms right under your webcam.'}
-              </span>
+              {t.hero.subtitle}
             </motion.p>
 
             {/* Primary Magnetic Actions */}
@@ -196,7 +190,7 @@ export function LandingHero({ t }: Props) {
               className="mt-8 flex flex-col sm:flex-row items-stretch sm:items-center gap-3.5 w-full sm:w-auto"
             >
               {/* Action 1: Smart OS-Aware Download Button with Dropdown */}
-              <div className="relative">
+              <div className="relative" ref={dropdownContainerRef}>
                 <motion.div
                   data-magnetic
                   whileHover={{ scale: 1.02 }}
@@ -229,6 +223,7 @@ export function LandingHero({ t }: Props) {
                   <button
                     type="button"
                     onClick={() => setDropdownOpen((v) => !v)}
+                    aria-expanded={dropdownOpen}
                     className="px-3.5 py-4 border-l border-zinc-200 hover:bg-zinc-100 rounded-r-2xl transition-colors cursor-pointer text-zinc-700"
                     aria-label="Select alternative platform"
                   >
@@ -298,228 +293,115 @@ export function LandingHero({ t }: Props) {
                   className="w-full sm:w-auto inline-flex items-center justify-center gap-2.5 px-6 py-4 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/14 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.16),0_12px_32px_rgba(0,0,0,0.45)] text-sm font-semibold text-white transition-colors backdrop-blur-xl cursor-pointer"
                 >
                   <Sparkles className="w-4 h-4 text-emerald-400" />
-                  <span>{isUa ? 'Запустити Копайлот' : 'Launch Copilot'}</span>
+                  <span>{cleanLaunchLabel}</span>
                   <ChevronRight className="w-4 h-4 text-zinc-400" />
                 </Link>
               </motion.div>
             </motion.div>
 
-            {/* Safety Subtext */}
+            {/* Micro-Action 3: Watch Desktop & Web Video Demo Anchor + Safety Subtext */}
             <motion.div
               initial={{ opacity: 0 }}
               animate={{ opacity: 1 }}
-              transition={{ duration: 0.5, delay: 0.25 }}
-              className="mt-5 flex flex-wrap items-center justify-center lg:justify-start gap-x-4 gap-y-2 text-xs text-zinc-400"
+              transition={{ duration: 0.5, delay: 0.22 }}
+              className="mt-5 flex flex-wrap items-center justify-center lg:justify-start gap-x-4 gap-y-2.5 text-xs text-zinc-400"
             >
+              <a
+                href="#demo-video"
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-full bg-emerald-500/10 hover:bg-emerald-500/20 border border-emerald-400/25 text-emerald-300 font-mono font-semibold transition-colors"
+              >
+                <Play className="w-3 h-3 fill-current" />
+                <span>
+                  {isUa
+                    ? 'Дивитись відео-демо (Desktop & Web)'
+                    : 'Watch Desktop & Web Demo'}
+                </span>
+              </a>
               <span className="inline-flex items-center gap-1.5 text-zinc-300">
                 <ShieldCheck className="w-4 h-4 text-emerald-400" />
                 {t.hero.proofSafety}
               </span>
-              <span className="text-zinc-600">•</span>
+              <span className="text-zinc-600 hidden sm:inline">•</span>
               <span className="text-zinc-400 font-mono">{t.downloadCta.versionInfo}</span>
             </motion.div>
 
-            {/* Compact Telemetry Strip */}
+            {/* Unified Architectural Hairline Telemetry Strip */}
             <motion.div
               initial={{ opacity: 0, y: 16 }}
               animate={{ opacity: 1, y: 0 }}
-              transition={{ ...SPRING_SNAPPY, delay: 0.3 }}
-              className="mt-8 w-full grid grid-cols-2 sm:grid-cols-4 gap-2.5"
+              transition={{ ...SPRING_SNAPPY, delay: 0.28 }}
+              className="mt-8 w-full rounded-2xl border border-white/[0.1] bg-white/[0.025] backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] grid grid-cols-2 sm:grid-cols-4 divide-y sm:divide-y-0 sm:divide-x divide-white/[0.08] overflow-hidden"
             >
-              {[
-                {
-                  val: t.hero.proofCounters.metric1Value,
-                  label: t.hero.proofCounters.metric1Label,
-                },
-                {
-                  val: t.hero.proofCounters.metric2Value,
-                  label: t.hero.proofCounters.metric2Label,
-                },
-                {
-                  val: t.hero.proofCounters.metric3Value,
-                  label: t.hero.proofCounters.metric3Label,
-                },
-                {
-                  val: t.hero.proofCounters.metric4Value,
-                  label: t.hero.proofCounters.metric4Label,
-                },
-              ].map((metric, idx) => (
+              {metrics.map((metric, idx) => (
                 <div
                   key={idx}
-                  className="bento-card p-3 sm:p-3.5 rounded-2xl text-center lg:text-left"
+                  className="group p-3.5 sm:p-4 text-center lg:text-left hover:bg-white/[0.03] transition-colors"
                 >
                   <div className="font-display tabular-nums text-lg sm:text-xl font-extrabold tracking-tight text-white">
                     {metric.val}
                   </div>
-                  <div className="text-xs font-medium text-zinc-400 mt-0.5 leading-snug">
+                  <div className="text-xs font-medium text-zinc-300 mt-0.5 leading-snug">
                     {metric.label}
+                  </div>
+                  <div className="hidden sm:block text-[11px] font-mono text-zinc-500 group-hover:text-zinc-400 mt-1 transition-colors truncate">
+                    {metric.sub}
                   </div>
                 </div>
               ))}
             </motion.div>
           </div>
 
-          {/* RIGHT COLUMN: Open Monumental Ghost Logo Mascot with Spatial Orbitals & Interactive Effects */}
+          {/* RIGHT COLUMN: Spatial Telemetry Frame + Stealth Wraith */}
           <div className="lg:col-span-6 flex items-center justify-center">
             <div
-              ref={stageRef}
-              onMouseMove={handleStageMouseMove}
-              onMouseLeave={handleStageMouseLeave}
-              onClick={() => setPulseCount((c) => c + 1)}
-              title={isUa ? 'Клікніть по Ghostboard для імпульсу стелсу' : 'Click for stealth spectral pulse'}
-              className="relative w-full max-w-[500px] h-[390px] sm:h-[470px] lg:h-[520px] flex items-center justify-center cursor-pointer select-none"
-              style={{ perspective: 1200 }}
+              title={
+                isUa
+                  ? 'Клікніть по призраку для перемикання аури стелсу'
+                  : 'Click the ghost for stealth pulse'
+              }
+              className="relative w-full max-w-[480px] h-[380px] sm:h-[450px] lg:h-[510px] flex items-center justify-center"
             >
-              {/* Reactive Cursor-Tracking Spectral Nebula Halo */}
-              <motion.div
+              {/* Delicate Orbital Hairline Frame */}
+              <div
                 aria-hidden="true"
-                style={{ left: haloLeft, top: haloTop }}
-                animate={{
-                  scale: [1, 1.12, 1],
-                  opacity: [0.55, 0.78, 0.55],
-                }}
-                transition={{ duration: 5.5, repeat: Infinity, ease: 'easeInOut' }}
-                className="pointer-events-none absolute -translate-x-1/2 -translate-y-1/2 w-[320px] h-[320px] sm:w-[400px] sm:h-[400px] rounded-full bg-gradient-to-tr from-violet-600/30 via-fuchsia-500/20 to-emerald-400/25 blur-[90px]"
+                className="pointer-events-none absolute inset-6 sm:inset-8 rounded-full border border-white/[0.08]"
+              />
+              <div
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-12 sm:inset-16 rounded-full border border-dashed border-emerald-400/15"
               />
 
-              {/* Gyroscope Outer Orbit Ring (Depth Layer -1) */}
+              <GhostDetective3D className="relative w-full h-full flex items-center justify-center cursor-pointer select-none pointer-events-auto" />
+
+              {/* Restrained Floating Glass Telemetry Chips */}
               <motion.div
-                aria-hidden="true"
-                style={{ x: ringShiftX, y: ringShiftY }}
-                className="pointer-events-none absolute inset-0 flex items-center justify-center"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ ...SPRING_SNAPPY, delay: 0.25 }}
+                className="pointer-events-none hidden sm:flex items-center gap-2 absolute top-6 left-2 px-3 py-1.5 rounded-full bg-[#0b0e16]/85 border border-emerald-400/25 backdrop-blur-xl shadow-xl text-[11px] font-mono text-emerald-300"
               >
-                <motion.div
-                  animate={{ rotate: 360 }}
-                  transition={{ duration: 28, repeat: Infinity, ease: 'linear' }}
-                  className="relative w-[300px] h-[300px] sm:w-[390px] sm:h-[390px] rounded-full border border-white/[0.08]"
-                >
-                  <span className="absolute -top-1 left-1/2 -translate-x-1/2 w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_14px_rgba(52,211,153,0.95)]" />
-                  <span className="absolute bottom-8 right-6 w-1.5 h-1.5 rounded-full bg-violet-400 shadow-[0_0_12px_rgba(167,139,250,0.95)]" />
-                </motion.div>
-
-                {/* Counter-rotating Inner Dashed Scanner Circle */}
-                <motion.div
-                  animate={{ rotate: -360 }}
-                  transition={{ duration: 20, repeat: Infinity, ease: 'linear' }}
-                  className="absolute w-[240px] h-[240px] sm:w-[310px] sm:h-[310px] rounded-full border border-dashed border-violet-300/18"
-                />
-
-                {/* Inclined 3D Orbital Belt */}
-                <motion.div
-                  animate={{ rotateZ: [-14, -10, -14] }}
-                  transition={{ duration: 6, repeat: Infinity, ease: 'easeInOut' }}
-                  style={{ rotateX: 72 }}
-                  className="absolute w-[330px] h-[330px] sm:w-[420px] sm:h-[420px] rounded-full border border-emerald-400/20 shadow-[0_0_30px_rgba(52,211,153,0.1)]"
-                />
-              </motion.div>
-
-              {/* Ambient Spectral Particle Motes */}
-              {AMBIENT_MOTES.map((mote) => (
-                <motion.span
-                  key={mote.id}
-                  aria-hidden="true"
-                  style={{ left: mote.x, top: mote.y }}
-                  animate={{
-                    y: [0, -34, -64],
-                    opacity: [0, 0.9, 0],
-                    scale: [0.6, 1.15, 0.4],
-                  }}
-                  transition={{
-                    duration: mote.duration,
-                    delay: mote.delay,
-                    repeat: Infinity,
-                    ease: 'easeOut',
-                  }}
-                  className={`pointer-events-none absolute rounded-full blur-[0.5px] ${mote.size}`}
-                />
-              ))}
-
-              {/* Interactive Click Spectral Shockwave Ripples */}
-              <AnimatePresence>
-                {pulseCount > 0 && (
-                  <motion.div
-                    key={pulseCount}
-                    aria-hidden="true"
-                    initial={{ scale: 0.4, opacity: 0.75 }}
-                    animate={{ scale: 1.7, opacity: 0 }}
-                    exit={{ opacity: 0 }}
-                    transition={{ duration: 0.9, ease: [0.16, 1, 0.3, 1] }}
-                    className="pointer-events-none absolute w-64 h-64 sm:w-80 sm:h-80 rounded-full border border-violet-300/60 shadow-[0_0_40px_rgba(167,139,250,0.45)]"
-                  />
-                )}
-              </AnimatePresence>
-
-              {/* Main Large 3D Ghost PNG Logo Subject */}
-              <motion.div
-                style={{
-                  x: ghostShiftX,
-                  y: ghostShiftY,
-                  rotateX,
-                  rotateY,
-                  transformStyle: 'preserve-3d',
-                }}
-                whileTap={{ scale: 0.96 }}
-                className="relative z-10 flex flex-col items-center justify-center"
-              >
-                <motion.div
-                  animate={{
-                    y: [0, -18, 4, -12, 0],
-                    rotateZ: [-2.2, 2.2, -1.2, 1.8, -2.2],
-                    rotateY: [-5, 5, -3, 4, -5],
-                    scale: [1, 1.028, 0.995, 1.02, 1],
-                  }}
-                  transition={{
-                    duration: 7,
-                    repeat: Infinity,
-                    ease: 'easeInOut',
-                  }}
-                  className="relative"
-                >
-                  {/* Chromatic aura bloom tightly hugging the ghost PNG */}
-                  <div
-                    aria-hidden="true"
-                    className="pointer-events-none absolute inset-8 rounded-full bg-gradient-to-tr from-violet-500/35 via-indigo-400/20 to-emerald-400/25 blur-3xl opacity-80"
-                  />
-
-                  <img
-                    src="/ghost-transparent.png"
-                    alt="Ghostboard Holographic Mascot Logo"
-                    draggable={false}
-                    className="relative z-10 w-64 h-64 sm:w-80 sm:h-80 lg:w-[410px] lg:h-[410px] object-contain drop-shadow-[0_32px_65px_rgba(139,92,246,0.42)]"
-                  />
-                </motion.div>
-
-                {/* Synchronized Floor Levitation Shadow */}
-                <motion.div
-                  animate={{
-                    scale: [1, 0.78, 1.02, 0.84, 1],
-                    opacity: [0.6, 0.25, 0.55, 0.3, 0.6],
-                  }}
-                  transition={{
-                    duration: 7,
-                    repeat: Infinity,
-                    ease: 'easeInOut',
-                  }}
-                  aria-hidden="true"
-                  className="w-48 sm:w-64 h-6 rounded-full bg-gradient-to-r from-violet-500/45 via-emerald-400/30 to-sky-400/40 blur-xl -mt-3"
-                />
-              </motion.div>
-
-              {/* Minimal Parallax Telemetry Badges (Open Floating Glass Pills) */}
-              <motion.div
-                style={{ x: badgeShiftX, y: badgeShiftY }}
-                className="hidden sm:flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#0c0f16]/75 border border-white/15 backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.16),0_14px_34px_rgba(0,0,0,0.6)] absolute top-10 left-2 sm:left-4 z-20 pointer-events-none"
-              >
-                <Zap className="w-3.5 h-3.5 text-emerald-400" />
-                <span className="text-xs font-mono text-zinc-100">~180ms Edge Stream</span>
+                <ShieldCheck className="w-3.5 h-3.5 shrink-0" />
+                <span>WDA_EXCLUDEFROMCAPTURE · ACTIVE</span>
               </motion.div>
 
               <motion.div
-                style={{ x: ringShiftX, y: badgeShiftY }}
-                className="hidden sm:flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-[#0c0f16]/75 border border-white/15 backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.16),0_14px_34px_rgba(0,0,0,0.6)] absolute bottom-16 right-0 sm:right-2 z-20 pointer-events-none"
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ ...SPRING_SNAPPY, delay: 0.35 }}
+                className="pointer-events-none hidden sm:flex items-center gap-2 absolute top-1/2 -translate-y-1/2 right-0 px-3 py-1.5 rounded-full bg-[#0b0e16]/85 border border-white/12 backdrop-blur-xl shadow-xl text-[11px] font-mono text-zinc-200"
               >
-                <ShieldCheck className="w-3.5 h-3.5 text-violet-300" />
-                <span className="text-xs font-mono text-zinc-100">0% Screen Capture</span>
+                <Zap className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>&lt;0.6s TTFT</span>
+              </motion.div>
+
+              <motion.div
+                initial={{ opacity: 0, y: 10 }}
+                animate={{ opacity: 1, y: 0 }}
+                transition={{ ...SPRING_SNAPPY, delay: 0.45 }}
+                className="pointer-events-none hidden sm:flex items-center gap-2 absolute bottom-7 left-6 px-3 py-1.5 rounded-full bg-[#0b0e16]/85 border border-sky-400/25 backdrop-blur-xl shadow-xl text-[11px] font-mono text-sky-300"
+              >
+                <Layers className="w-3.5 h-3.5 shrink-0" />
+                <span>Desktop + Web Sync</span>
               </motion.div>
             </div>
           </div>

@@ -116,7 +116,7 @@ export default async function RootLayout({
             initialEffectivePlan={initialEffectivePlan}
           />
         )}
-        {process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_QA_MODE === 'true' && <QaTestDock />}
+        {process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_QA_MODE === 'true' && <QaTestDock />}
       </body>
     </html>
   );

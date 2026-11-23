@@ -12,24 +12,40 @@ export async function GET(req: NextRequest) {
     }
 
     if (!sessionToken) {
-      return NextResponse.json({ authenticated: false });
+      return NextResponse.json(
+        { authenticated: false },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
     }
 
     const user = await getSessionUser(sessionToken);
     if (!user) {
-      return NextResponse.json({ authenticated: false });
+      return NextResponse.json(
+        { authenticated: false },
+        { headers: { 'Cache-Control': 'private, no-store' } }
+      );
     }
 
-    return NextResponse.json({
-      authenticated: true,
-      user: {
-        id: user.id,
-        email: user.email,
-        name: user.name ?? null,
-        plan: user.plan,
-        role: user.role ?? null,
+    if (user.isBanned) {
+      return NextResponse.json(
+        { authenticated: false, code: 'ACCOUNT_SUSPENDED' },
+        { status: 403, headers: { 'Cache-Control': 'private, no-store' } }
+      );
+    }
+
+    return NextResponse.json(
+      {
+        authenticated: true,
+        user: {
+          id: user.id,
+          email: user.email,
+          name: user.name ?? null,
+          plan: user.plan,
+          role: user.role ?? null,
+        },
       },
-    });
+      { headers: { 'Cache-Control': 'private, no-store' } }
+    );
   } catch (err) {
     console.error('[/api/auth/me] Error:', err);
     return NextResponse.json({ authenticated: false });

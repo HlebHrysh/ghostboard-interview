@@ -93,14 +93,19 @@ export function SpecializationTab({
   else if (stackCount > 0) completeness += 10;
   if (hasCv) completeness += 35;
 
-  // PDF Upload & Extraction Handler
+  // PDF / DOCX Upload & Extraction Handler
   const processPdfFile = async (file: File) => {
-    if (!file.name.toLowerCase().endsWith(".pdf")) {
-      toast.error(isUa ? "Підтримуються лише файли PDF (до 15 МБ)" : "Only PDF files are supported (up to 15MB)");
+    const lowerName = file.name.toLowerCase();
+    const isPdf = lowerName.endsWith(".pdf") || file.type === "application/pdf";
+    const isDocx =
+      lowerName.endsWith(".docx") ||
+      file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+    if (!isPdf && !isDocx) {
+      toast.error(isUa ? "Підтримуються лише файли PDF або DOCX (до 10 МБ)" : "Only PDF or DOCX files are supported (up to 10MB)");
       return;
     }
-    if (file.size > 15 * 1024 * 1024) {
-      toast.error(isUa ? "Розмір файлу перевищує 15 МБ" : "File exceeds 15MB limit");
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error(isUa ? "Розмір файлу перевищує 10 МБ" : "File exceeds 10MB limit");
       return;
     }
 
@@ -343,7 +348,7 @@ export function SpecializationTab({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".pdf"
+          accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           className="hidden"
           onChange={(e) => {
             if (e.target.files && e.target.files[0]) {

@@ -5,6 +5,15 @@ import { logger } from './logger';
 const resend = new Resend(process.env.RESEND_API_KEY || 're_dummy_key');
 const log = logger.child({ component: 'mail' });
 
+function escapeHtml(str: string): string {
+  return str
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 export async function sendRetentionEmail(email: string, name: string = 'Кандидат') {
   if (!process.env.RESEND_API_KEY) {
     // Throws EnvConfigError in production unless ENABLE_PROD_SIMULATOR=true
@@ -15,6 +24,7 @@ export async function sendRetentionEmail(email: string, name: string = 'Канд
 
   const baseUrl = process.env.NEXT_PUBLIC_APP_URL || 'https://ghostboard.pro';
   const fromEmail = process.env.RESEND_FROM_EMAIL || 'hi@ghostboard.pro';
+  const safeName = escapeHtml(name.slice(0, 120));
 
   try {
     const { data, error } = await resend.emails.send({
@@ -23,7 +33,7 @@ export async function sendRetentionEmail(email: string, name: string = 'Канд
       subject: '🔥 Твої конкуренти вже тренуються!',
       html: `
         <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; color: #333;">
-          <h2>Привіт, ${name}! 👋</h2>
+          <h2>Привіт, ${safeName}! 👋</h2>
           <p>Ми помітили, що ти не заходив на Ghostboard вже кілька днів.</p>
           <p>Сьогодні <strong>142 кандидати</strong> успішно пройшли AI-співбесіди на твою позицію і покращили свої навички. Конкуренція на ринку дуже висока, тому важливо тримати себе в тонусі!</p>
           <p>Повертайся та пройди хоча б одне швидке мок-інтерв'ю на 3 запитання, щоб освіжити знання.</p>

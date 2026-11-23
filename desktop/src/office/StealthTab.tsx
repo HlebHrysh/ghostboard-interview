@@ -96,9 +96,9 @@ export const StealthTab: React.FC<StealthTabProps> = ({ settings, updateSettings
       <div className="flex flex-wrap items-center justify-between gap-3 pb-0.5">
         <div className="flex items-center gap-3.5">
           <CatalogHeaderBadge
-            src="./badges/ghost.webp"
+            src="./badges/ghost-stealth-monolith.jpg"
             label="Невидимість та гарячі клавіші"
-            tone="violet"
+            tone={settings.stealth ? 'emerald' : 'violet'}
             fallbackIcon={<Shield className="h-5 w-5 text-emerald-400" />}
           />
           <div>

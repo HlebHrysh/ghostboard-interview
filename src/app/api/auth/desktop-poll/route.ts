@@ -1,36 +1,46 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { pollDesktopHandshake } from '@/lib/desktopHandshakeStore';
-import { checkRateLimit } from '@/lib/rateLimit';
+import { checkRateLimit, getSafeCorsHeaders } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
 
-export async function OPTIONS() {
+export async function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {
     status: 204,
     headers: {
-      'Access-Control-Allow-Origin': '*',
-      'Access-Control-Allow-Methods': 'GET, OPTIONS',
-      'Access-Control-Allow-Headers': 'Content-Type, Authorization, x-ghostboard-client',
+      ...getSafeCorsHeaders(req, 'GET, OPTIONS'),
+      'Cache-Control': 'no-store',
     },
   });
 }
 
 export async function GET(req: NextRequest) {
+  const corsHeaders = {
+    ...getSafeCorsHeaders(req, 'GET, OPTIONS'),
+    'Cache-Control': 'no-store',
+  };
   try {
     const handshakeId = req.nextUrl.searchParams.get('handshake');
     if (!handshakeId) {
       return NextResponse.json(
         { error: 'Missing handshake parameter', code: 'MISSING_HANDSHAKE' },
-        { status: 400, headers: { 'Access-Control-Allow-Origin': '*' } }
+        { status: 400, headers: corsHeaders }
       );
     }
 
-    // Rate limit polling: allow up to 240 polls per minute per IP
-    const rateLimit = await checkRateLimit(req, 240, 60000, `desktop_poll_${handshakeId}`);
+    if (!/^[a-zA-Z0-9_-]{8,64}$/.test(handshakeId)) {
+      return NextResponse.json(
+        { error: 'Invalid handshake parameter', code: 'INVALID_HANDSHAKE' },
+        { status: 400, headers: corsHeaders }
+      );
+    }
+
+    // Rate limit polling: fixed bucket prevents attacker-controlled handshakeId from bypassing IP limit
+    const rateLimit = await checkRateLimit(req, 240, 60000, 'desktop_poll');
     if (!rateLimit.allowed) {
       return NextResponse.json(
         { error: 'Rate limit exceeded', retryAfterSec: rateLimit.retryAfterSec },
-        { status: 429, headers: { 'Access-Control-Allow-Origin': '*' } }
+        { status: 429, headers: corsHeaders }
       );
     }
 
@@ -38,7 +48,7 @@ export async function GET(req: NextRequest) {
     if (!record) {
       return NextResponse.json(
         { ready: false, error: 'Handshake expired or not found', code: 'HANDSHAKE_NOT_FOUND' },
-        { status: 404, headers: { 'Access-Control-Allow-Origin': '*' } }
+        { status: 404, headers: corsHeaders }
       );
     }
 
@@ -50,7 +60,7 @@ export async function GET(req: NextRequest) {
           token: record.token,
           user: record.user,
         },
-        { headers: { 'Access-Control-Allow-Origin': '*' } }
+        { headers: corsHeaders }
       );
     }
 
@@ -60,13 +70,13 @@ export async function GET(req: NextRequest) {
         status: 'pending',
         expiresAt: record.expiresAt,
       },
-      { headers: { 'Access-Control-Allow-Origin': '*' } }
+      { headers: corsHeaders }
     );
   } catch (err: unknown) {
     console.error('[/api/auth/desktop-poll] Error:', err);
     return NextResponse.json(
       { error: 'Polling error', ready: false },
-      { status: 500, headers: { 'Access-Control-Allow-Origin': '*' } }
+      { status: 500, headers: corsHeaders }
     );
   }
 }

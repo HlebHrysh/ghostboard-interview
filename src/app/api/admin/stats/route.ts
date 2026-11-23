@@ -114,22 +114,25 @@ export async function GET(req: NextRequest) {
   activities.sort((a, b) => b.timestamp - a.timestamp);
   const recentActivity = activities.slice(0, 8);
 
-  return NextResponse.json({
-    totalUsers,
-    proUsers,
-    lifetimeUsers,
-    paidUsers,
-    conversionRate,
-    totalSessions,
-    totalRevenueCents,
-    mrrCents,
-    totalQuestionsCount,
-    totalDurationSec,
-    avgDurationSec,
-    plans,
-    weekSessions,
-    weekLabels,
-    recentActivity,
-  });
+  return NextResponse.json(
+    {
+      totalUsers,
+      proUsers,
+      lifetimeUsers,
+      paidUsers,
+      conversionRate,
+      totalSessions,
+      totalRevenueCents,
+      mrrCents,
+      totalQuestionsCount,
+      totalDurationSec,
+      avgDurationSec,
+      plans,
+      weekSessions,
+      weekLabels,
+      recentActivity,
+    },
+    { headers: { 'Cache-Control': 'no-store, max-age=0' } }
+  );
 }
 

@@ -42,21 +42,26 @@ function SimulatorContent() {
   const [cardExpiry, setCardExpiry] = useState('12/28');
   const [cardCvc, setCardCvc] = useState('123');
   const [cardHolder, setCardHolder] = useState('Senior Developer');
-
-  useEffect(() => {
-    // Strictly gate payment simulator: never active in production unless simulator is explicitly enabled
-    const isProd = process.env.NODE_ENV === 'production';
-    const isQa = !isProd && process.env.NEXT_PUBLIC_QA_MODE === 'true';
-    const isSim = process.env.NEXT_PUBLIC_ENABLE_PROD_SIMULATOR === 'true' || process.env.ENABLE_PROD_SIMULATOR === 'true';
-    if (!isQa && !isSim) {
-      router.replace('/pricing');
-    }
-  }, [router]);
-  
   const [isProcessing, setIsProcessing] = useState(false);
   const [processStep, setProcessStep] = useState<string>('');
   const [paymentStatus, setPaymentStatus] = useState<'idle' | 'success' | 'declined'>('idle');
   const [errorMessage, setErrorMessage] = useState<string>('');
+
+  const isSimulatorAllowed =
+    (process.env.NODE_ENV !== 'production' && process.env.NEXT_PUBLIC_QA_MODE === 'true') ||
+    process.env.NEXT_PUBLIC_ENABLE_PROD_SIMULATOR === 'true' ||
+    process.env.ENABLE_PROD_SIMULATOR === 'true';
+
+  useEffect(() => {
+    // Strictly gate payment simulator: never active in production unless simulator is explicitly enabled
+    if (!isSimulatorAllowed) {
+      router.replace('/pricing');
+    }
+  }, [isSimulatorAllowed, router]);
+
+  if (!isSimulatorAllowed) {
+    return null;
+  }
 
   const TEST_CARDS = [
     { label: sim.testCards.successLabel, number: '4242 4242 4242 4242', status: 'ok', desc: sim.testCards.successDesc },

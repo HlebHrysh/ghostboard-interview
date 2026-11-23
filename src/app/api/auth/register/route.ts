@@ -11,15 +11,17 @@ import { validateOrigin, checkRateLimit, checkKeyRateLimit } from '@/lib/rateLim
  * Previously this used findOrCreateUser, which meant "registering" with someone else's
  * email silently logged you into their account. Now an existing email is rejected.
  */
+const EMAIL_REGEX = /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/;
+
 export async function POST(req: NextRequest) {
   try {
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Origin mismatch', code: 'ORIGIN_MISMATCH' }, { status: 403 });
+    }
+
     const body = await req.json().catch(() => ({}));
     const { email, password, name, role } = body;
     const client = body?.client === 'desktop' ? 'desktop' : 'web';
-
-    if (client === 'web' && !validateOrigin(req)) {
-      return NextResponse.json({ error: 'Origin mismatch', code: 'ORIGIN_MISMATCH' }, { status: 403 });
-    }
 
     // Anti-spam: max 5 registrations per minute per IP
     const rateLimit = await checkRateLimit(req, 5, 60000, 'auth_register');
@@ -30,12 +32,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!email || typeof email !== 'string' || !email.includes('@')) {
+    if (!email || typeof email !== 'string' || email.trim().length > 254 || !EMAIL_REGEX.test(email.trim())) {
       return NextResponse.json({ error: 'Invalid email', code: 'INVALID_EMAIL' }, { status: 400 });
     }
-    if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH) {
+    if (typeof password !== 'string' || password.length < MIN_PASSWORD_LENGTH || password.length > 128) {
       return NextResponse.json(
-        { error: `Password must be at least ${MIN_PASSWORD_LENGTH} characters`, code: 'WEAK_PASSWORD' },
+        { error: `Password must be between ${MIN_PASSWORD_LENGTH} and 128 characters`, code: 'WEAK_PASSWORD' },
         { status: 400 }
       );
     }

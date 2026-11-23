@@ -275,11 +275,11 @@ export default function LoginPage() {
         <div className="my-12 md:my-auto max-w-xl relative z-10">
           <div className="mb-6 inline-flex items-center gap-3 p-2.5 pr-4 rounded-2xl spatial-glass border border-white/[0.12]">
             <motion.img
-              src="/ghost-transparent.png"
+              src="/hero-ghost-stealth-monolith.jpg"
               alt="Ghostboard Mascot"
               animate={{ y: [0, -6, 0], rotateZ: [-1.5, 1.5, -1.5] }}
               transition={{ duration: 4.5, repeat: Infinity, ease: "easeInOut" }}
-              className="w-10 h-10 object-contain drop-shadow-[0_8px_16px_rgba(139,92,246,0.35)]"
+              className="w-10 h-10 rounded-xl object-cover border border-white/10"
             />
             <div className="text-left">
               <div className="text-xs font-mono text-white font-semibold flex items-center gap-1.5">

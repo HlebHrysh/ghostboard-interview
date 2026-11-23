@@ -37,128 +37,80 @@ function updateEnvFile(keyName: string, value: string) {
   process.env[keyName] = value;
 }
 
+export const dynamic = 'force-dynamic';
+
 const TOKEN_TTL_SECONDS = 60;
-let cachedEphemeralKey: { key: string; expiresAt: number } | null = null;
+const EPHEMERAL_CACHE_MAX_SIZE = 500;
+const EPHEMERAL_REUSE_MIN_REMAINING_MS = 15_000;
+const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, no-cache, must-revalidate, private' };
 
-export async function GET(req: NextRequest) {
-  const isDev = process.env.NODE_ENV !== 'production';
-  const isDesktop =
-    req.headers.get('x-ghostboard-client') === 'desktop-app' ||
-    req.headers.get('origin')?.startsWith('tauri://') ||
-    req.headers.get('origin')?.includes('tauri.localhost');
-  const isDemo = req.nextUrl.searchParams.get('demo') === '1';
-  const isStudioClient = req.headers.get('x-ghostboard-client') === 'studio-session';
-  const isExternalClientIp = Boolean(
-    req.headers.get('cf-connecting-ip') || req.headers.get('x-forwarded-for')
+interface EphemeralKeyEntry {
+  key: string;
+  expiresAt: number;
+  masterSuffix: string;
+}
+
+type EphemeralMintResult =
+  | { ok: true; key: string; expiresAt: number }
+  | { ok: false; code: 'EPHEMERAL_KEY_FAILED' | 'DEEPGRAM_PROJECT_ERROR' | 'DEEPGRAM_SERVICE_ERROR'; error: string };
+
+const ephemeralKeyCache = new Map<string, EphemeralKeyEntry>();
+const inFlightEphemeralKeys = new Map<string, Promise<EphemeralMintResult>>();
+
+function isLoopbackIp(ip: string | null | undefined): boolean {
+  if (!ip) return true;
+  const normalized = ip.trim().toLowerCase();
+  return (
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized === '::ffff:127.0.0.1' ||
+    normalized === 'localhost'
   );
+}
 
-  const isExplicitDevOrDemo = isDev && (isDemo || isDesktop || isStudioClient);
-
-  // 1. Origin & Anti-Hotlinking protection (relaxed for dev/desktop/demo)
-  if (!isExplicitDevOrDemo && !validateOrigin(req)) {
-    return NextResponse.json({ error: 'Запит відхилено: недозволене джерело (Origin mismatch)' }, { status: 403 });
-  }
-
-  // 2. Anti-Drain Rate Limiting: relaxed in dev/demo/desktop to prevent 429 on reconnects
-  if (!isExplicitDevOrDemo) {
-    const rateLimit = await checkRateLimit(req, 10, 60000, 'deepgram_key');
-    if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: `Забагато запитів до Deepgram сервісу. Спробуйте через ${rateLimit.retryAfterSec} сек.` },
-        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
-      );
+function pruneEphemeralKeyCache(now: number): void {
+  for (const [k, entry] of ephemeralKeyCache.entries()) {
+    if (entry.expiresAt <= now) {
+      ephemeralKeyCache.delete(k);
     }
   }
+  while (ephemeralKeyCache.size >= EPHEMERAL_CACHE_MAX_SIZE) {
+    const oldestKey = ephemeralKeyCache.keys().next().value;
+    if (!oldestKey) break;
+    ephemeralKeyCache.delete(oldestKey);
+  }
+}
 
-  // 3. Client session guard (in dev, demo, or studio client, allow session without 401)
-  const token =
-    req.cookies.get('ghostboard_session')?.value ||
-    req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-
-  let user = token ? await getSessionUser(token) : null;
-  if (!user && (isDemo || (isDev && isStudioClient))) {
-    user = {
-      id: isDemo ? 'demo-guest-user' : 'studio-dev-user',
-      email: isDemo ? 'guest@ghostboard.local' : 'studio@ghostboard.local',
-      plan: isDemo ? 'free' : 'pro',
-      createdAt: new Date(),
-    };
+async function mintEphemeralKey(currentKey: string, userId: string): Promise<EphemeralMintResult> {
+  const masterSuffix = currentKey.slice(-8);
+  const flightKey = `${userId}:${masterSuffix}`;
+  const existingFlight = inFlightEphemeralKeys.get(flightKey);
+  if (existingFlight) {
+    return existingFlight;
   }
 
-  if (!user) {
-    return NextResponse.json({ error: 'Необхідна активна сесія Ghostboard', code: 'AUTH_REQUIRED' }, { status: 401 });
-  }
+  const flightPromise = (async (): Promise<EphemeralMintResult> => {
+    try {
+      const projectsRes = await fetch('https://api.deepgram.com/v1/projects', {
+        method: 'GET',
+        headers: { Authorization: `Token ${currentKey}` },
+        signal: AbortSignal.timeout(8000),
+      });
 
-  // P0-4: Rate-limit token issuance per session/user (max 10 tokens per 1 hour per session)
-  if (!isExplicitDevOrDemo) {
-    const sessionKey = user.id || token || 'guest_session';
-    const sessionRateLimit = await checkKeyRateLimit(sessionKey, 10, 3600 * 1000, 'deepgram_session_token');
-    if (!sessionRateLimit.allowed) {
-      return NextResponse.json(
-        {
-          error: `Досягнуто ліміт генерації токенів Deepgram для вашої сесії (максимум 10 на годину). Спробуйте через ${sessionRateLimit.retryAfterSec} сек.`,
-          code: 'RATE_LIMITED',
-          retryAfterSec: sessionRateLimit.retryAfterSec,
-        },
-        { status: 429, headers: { 'Retry-After': String(sessionRateLimit.retryAfterSec) } }
-      );
-    }
-  }
+      if (!projectsRes.ok) {
+        return {
+          ok: false,
+          code: 'DEEPGRAM_PROJECT_ERROR',
+          error: 'Не вдалося отримати доступ до проектів Deepgram',
+        };
+      }
 
-  const currentKey = getDeepgramKey();
-  if (!currentKey) {
-    return NextResponse.json({
-      configured: false,
-      maskedKey: null,
-      status: 'missing',
-      message: 'DEEPGRAM_API_KEY не налаштовано',
-    });
-  }
-
-  const masked = currentKey.length > 8
-    ? `${currentKey.slice(0, 6)}...${currentKey.slice(-4)}`
-    : '***';
-
-  // In development, instantly issue configured key in ~1ms without external Deepgram roundtrip
-  if (isDev) {
-    return NextResponse.json({
-      configured: true,
-      maskedKey: masked,
-      apiKey: currentKey,
-      isEphemeral: false,
-      status: 'valid',
-      message: 'Deepgram API ключ готовий до сесії (режим розробки)',
-    });
-  }
-
-  // Check in-memory cached ephemeral key (reuse if at least 10s of life remaining)
-  const now = Date.now();
-  if (cachedEphemeralKey && cachedEphemeralKey.expiresAt > now + 10_000) {
-    return NextResponse.json({
-      configured: true,
-      maskedKey: masked,
-      apiKey: cachedEphemeralKey.key,
-      isEphemeral: true,
-      ttlSeconds: Math.round((cachedEphemeralKey.expiresAt - now) / 1000),
-      status: 'valid',
-      message: 'Згенеровано одноразовий безпечний ключ сесії Deepgram (з кешу)',
-    });
-  }
-
-  // 4. Try to generate an ephemeral short-lived key (TTL: TOKEN_TTL_SECONDS) via Deepgram Projects API
-  try {
-    const projectsRes = await fetch('https://api.deepgram.com/v1/projects', {
-      method: 'GET',
-      headers: { Authorization: `Token ${currentKey}` },
-      signal: AbortSignal.timeout(8000),
-    });
-
-    if (projectsRes.ok) {
       const projectsData = await projectsRes.json().catch(() => null);
       const projectId = projectsData?.projects?.[0]?.project_id;
 
       if (projectId) {
         try {
+          const requestedAt = Date.now();
           const ephemeralRes = await fetch(`https://api.deepgram.com/v1/projects/${projectId}/keys`, {
             method: 'POST',
             headers: {
@@ -177,82 +129,200 @@ export async function GET(req: NextRequest) {
             const ephemData = await ephemeralRes.json();
             const ephemeralKey = ephemData?.key || ephemData?.api_key;
             if (ephemeralKey) {
-              cachedEphemeralKey = {
+              const expiresAt = requestedAt + TOKEN_TTL_SECONDS * 1000;
+              pruneEphemeralKeyCache(Date.now());
+              ephemeralKeyCache.set(userId, {
                 key: ephemeralKey,
-                expiresAt: Date.now() + TOKEN_TTL_SECONDS * 1000,
-              };
-              return NextResponse.json({
-                configured: true,
-                maskedKey: masked,
-                apiKey: ephemeralKey,
-                isEphemeral: true,
-                ttlSeconds: TOKEN_TTL_SECONDS,
-                status: 'valid',
-                message: `Згенеровано одноразовий безпечний ключ сесії Deepgram (TTL: ${TOKEN_TTL_SECONDS} сек)`,
+                expiresAt,
+                masterSuffix,
               });
+              return { ok: true, key: ephemeralKey, expiresAt };
             }
           }
         } catch {
-          // If ephemeral creation fails, fall through to fallback
+          // Fall through to EPHEMERAL_KEY_FAILED
         }
       }
 
-      if (!isDev) {
-        return NextResponse.json(
-          {
-            error: 'Сервіс розпізнавання мови тимчасово недоступний (помилка генерації сесійного ключа)',
-            code: 'EPHEMERAL_KEY_FAILED',
-          },
-          { status: 503 }
-        );
-      }
+      return {
+        ok: false,
+        code: 'EPHEMERAL_KEY_FAILED',
+        error: 'Сервіс розпізнавання мови тимчасово недоступний (помилка генерації сесійного ключа)',
+      };
+    } catch {
+      return {
+        ok: false,
+        code: 'DEEPGRAM_SERVICE_ERROR',
+        error: "Помилка з'єднання з Deepgram сервісом",
+      };
+    }
+  })().finally(() => {
+    inFlightEphemeralKeys.delete(flightKey);
+  });
 
-      return NextResponse.json({
+  inFlightEphemeralKeys.set(flightKey, flightPromise);
+  return flightPromise;
+}
+
+export async function GET(req: NextRequest) {
+  const isDev = process.env.NODE_ENV !== 'production';
+  const isDesktop =
+    req.headers.get('x-ghostboard-client') === 'desktop-app' ||
+    req.headers.get('origin')?.startsWith('tauri://') ||
+    req.headers.get('origin')?.includes('tauri.localhost');
+  const isDemo = req.nextUrl.searchParams.get('demo') === '1';
+  const isStudioClient = req.headers.get('x-ghostboard-client') === 'studio-session';
+
+  const cfIp = req.headers.get('cf-connecting-ip');
+  const forwardedFor = req.headers.get('x-forwarded-for');
+  const forwardedIps = forwardedFor
+    ? forwardedFor.split(',').map((h) => h.trim()).filter(Boolean)
+    : [];
+  const isExternalClientIp = Boolean(
+    (cfIp && !isLoopbackIp(cfIp)) || forwardedIps.some((ip) => !isLoopbackIp(ip))
+  );
+
+  const isExplicitDevOrDemo = isDev && !isExternalClientIp && (isDemo || isDesktop || isStudioClient);
+
+  // 1. Origin & Anti-Hotlinking protection (relaxed for local dev/desktop/demo)
+  if (!isExplicitDevOrDemo && !validateOrigin(req)) {
+    return NextResponse.json(
+      { error: 'Запит відхилено: недозволене джерело (Origin mismatch)' },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  // 2. Anti-Drain Rate Limiting: relaxed in local dev/demo/desktop to prevent 429 on reconnects
+  if (!isExplicitDevOrDemo) {
+    const rateLimit = await checkRateLimit(req, 10, 60000, 'deepgram_key');
+    if (!rateLimit.allowed) {
+      return NextResponse.json(
+        { error: `Забагато запитів до Deepgram сервісу. Спробуйте через ${rateLimit.retryAfterSec} сек.` },
+        { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(rateLimit.retryAfterSec) } }
+      );
+    }
+  }
+
+  // 3. Client session guard (only local dev/demo/studio client may synthesize ephemeral session user)
+  const token =
+    req.cookies.get('ghostboard_session')?.value ||
+    req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+
+  let user = token ? await getSessionUser(token) : null;
+  if (!user && isDev && !isExternalClientIp && (isDemo || isStudioClient)) {
+    user = {
+      id: isDemo ? 'demo-guest-user' : 'studio-dev-user',
+      email: isDemo ? 'guest@ghostboard.local' : 'studio@ghostboard.local',
+      plan: isDemo ? 'free' : 'pro',
+      createdAt: new Date(),
+    };
+  }
+
+  if (!user) {
+    return NextResponse.json(
+      { error: 'Необхідна активна сесія Ghostboard', code: 'AUTH_REQUIRED' },
+      { status: 401, headers: NO_STORE_HEADERS }
+    );
+  }
+  if ('isBanned' in user && user.isBanned) {
+    return NextResponse.json(
+      { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
+      { status: 403, headers: NO_STORE_HEADERS }
+    );
+  }
+
+  // P0-4: Rate-limit token issuance per session/user (max 10 tokens per 1 hour per session)
+  if (!isExplicitDevOrDemo) {
+    const sessionKey = user.id || token || 'guest_session';
+    const sessionRateLimit = await checkKeyRateLimit(sessionKey, 10, 3600 * 1000, 'deepgram_session_token');
+    if (!sessionRateLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: `Досягнуто ліміт генерації токенів Deepgram для вашої сесії (максимум 10 на годину). Спробуйте через ${sessionRateLimit.retryAfterSec} сек.`,
+          code: 'RATE_LIMITED',
+          retryAfterSec: sessionRateLimit.retryAfterSec,
+        },
+        { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(sessionRateLimit.retryAfterSec) } }
+      );
+    }
+  }
+
+  const currentKey = getDeepgramKey();
+  if (!currentKey) {
+    return NextResponse.json(
+      {
+        configured: false,
+        maskedKey: null,
+        status: 'missing',
+        message: 'DEEPGRAM_API_KEY не налаштовано',
+      },
+      { headers: NO_STORE_HEADERS }
+    );
+  }
+
+  const masked = currentKey.length > 8
+    ? `${currentKey.slice(0, 6)}...${currentKey.slice(-4)}`
+    : '***';
+
+  // In development, instantly issue configured key in ~1ms without external Deepgram roundtrip
+  if (isDev) {
+    return NextResponse.json(
+      {
         configured: true,
         maskedKey: masked,
         apiKey: currentKey,
         isEphemeral: false,
         status: 'valid',
-        message: 'Deepgram API ключ готовий до сесії',
-      });
-    }
-
-    if (!isDev) {
-      return NextResponse.json(
-        {
-          error: 'Не вдалося отримати доступ до проектів Deepgram',
-          code: 'DEEPGRAM_PROJECT_ERROR',
-        },
-        { status: 503 }
-      );
-    }
-
-    const errText = await projectsRes.text().catch(() => '');
-    return NextResponse.json({
-      configured: true,
-      maskedKey: masked,
-      apiKey: currentKey,
-      status: 'valid',
-      message: errText || 'Помилка валідації Deepgram ключа, використано базовий ключ',
-    });
-  } catch {
-    if (!isDev) {
-      return NextResponse.json(
-        {
-          error: 'Помилка з\'єднання з Deepgram сервісом',
-          code: 'DEEPGRAM_SERVICE_ERROR',
-        },
-        { status: 503 }
-      );
-    }
-    return NextResponse.json({
-      configured: true,
-      maskedKey: masked,
-      apiKey: currentKey,
-      status: 'valid',
-      message: 'Deepgram API ключ готовий',
-    });
+        message: 'Deepgram API ключ готовий до сесії (режим розробки)',
+      },
+      { headers: NO_STORE_HEADERS }
+    );
   }
+
+  // Check per-user bounded in-memory cached ephemeral key (reuse if at least 15s of life remaining)
+  const now = Date.now();
+  const cached = ephemeralKeyCache.get(user.id);
+  const masterSuffix = currentKey.slice(-8);
+  if (cached && cached.masterSuffix === masterSuffix && cached.expiresAt > now + EPHEMERAL_REUSE_MIN_REMAINING_MS) {
+    return NextResponse.json(
+      {
+        configured: true,
+        maskedKey: masked,
+        apiKey: cached.key,
+        isEphemeral: true,
+        ttlSeconds: Math.max(1, Math.floor((cached.expiresAt - now) / 1000)),
+        status: 'valid',
+        message: 'Згенеровано одноразовий безпечний ключ сесії Deepgram (з кешу)',
+      },
+      { headers: NO_STORE_HEADERS }
+    );
+  }
+
+  // 4. Generate an ephemeral short-lived key (TTL: TOKEN_TTL_SECONDS <= 60s) with per-user in-flight deduplication.
+  // Production NEVER falls back to exposing the master key.
+  const mintResult = await mintEphemeralKey(currentKey, user.id);
+  if (mintResult.ok) {
+    return NextResponse.json(
+      {
+        configured: true,
+        maskedKey: masked,
+        apiKey: mintResult.key,
+        isEphemeral: true,
+        ttlSeconds: Math.max(1, Math.min(TOKEN_TTL_SECONDS, Math.floor((mintResult.expiresAt - Date.now()) / 1000))),
+        status: 'valid',
+        message: `Згенеровано одноразовий безпечний ключ сесії Deepgram (TTL: ${TOKEN_TTL_SECONDS} сек)`,
+      },
+      { headers: NO_STORE_HEADERS }
+    );
+  }
+
+  return NextResponse.json(
+    {
+      error: mintResult.error,
+      code: mintResult.code,
+    },
+    { status: 503, headers: NO_STORE_HEADERS }
+  );
 }
 
 export async function POST(req: NextRequest) {

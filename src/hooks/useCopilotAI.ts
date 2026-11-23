@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback } from 'react';
+import { useState, useRef, useCallback, useEffect } from 'react';
 import { toast } from 'sonner';
 import { InterviewQAItem } from '@/types/interview';
 import { normalizeTechnicalSpeech, hasTechnicalKeyword, isFillerOrNoise } from '@/lib/techSpeechNormalizer';
@@ -254,8 +254,25 @@ export function useCopilotAI({
   const speculativeInFlightQuestionRef = useRef<string | null>(null);
   const refineAbortRef = useRef<AbortController | null>(null);
   const mainStreamAbortRef = useRef<AbortController | null>(null);
+  const followUpRetryTimerRef = useRef<NodeJS.Timeout | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
+      if (speculativeDebounceRef.current) clearTimeout(speculativeDebounceRef.current);
+      if (followUpRetryTimerRef.current) clearTimeout(followUpRetryTimerRef.current);
+      mainStreamAbortRef.current?.abort();
+      speculativeAbortRef.current?.abort();
+      refineAbortRef.current?.abort();
+      isCopilotGeneratingRef.current = false;
+    };
+  }, []);
 
   const abortInFlight = useCallback(() => {
+    if (followUpRetryTimerRef.current) {
+      clearTimeout(followUpRetryTimerRef.current);
+      followUpRetryTimerRef.current = null;
+    }
     if (mainStreamAbortRef.current) {
       mainStreamAbortRef.current.abort();
       mainStreamAbortRef.current = null;
@@ -565,12 +582,10 @@ export function useCopilotAI({
     ]);
 
     if (isFrozenRef.current) {
-      setPendingNewCount((prev) => {
-        const next = prev + 1;
-        pendingNewCountRef.current = next;
-        return next;
-      });
-      toast.info(msg.queued(pendingNewCountRef.current + 1), {
+      const nextPending = pendingNewCountRef.current + 1;
+      pendingNewCountRef.current = nextPending;
+      setPendingNewCount(nextPending);
+      toast.info(msg.queued(nextPending), {
         id: 'freeze-queue-toast',
         duration: 4000,
       });
@@ -854,8 +869,12 @@ export function useCopilotAI({
           isListening: true,
         });
         if (pendingFragmentsRef.current.length > 0 && triggerModeRef.current === 'auto') {
-          setTimeout(() => {
-            processAggregatedQuestion();
+          if (followUpRetryTimerRef.current) {
+            clearTimeout(followUpRetryTimerRef.current);
+          }
+          followUpRetryTimerRef.current = setTimeout(() => {
+            followUpRetryTimerRef.current = null;
+            void processAggregatedQuestion();
           }, 500);
         }
       }
@@ -1027,7 +1046,6 @@ export function useCopilotAI({
         const targetQuestion = evaluation.normalizedQuestion || clean;
         interviewerStoryClausesRef.current = [];
         interviewerStoryBufferRef.current = '';
-        pendingFragmentsRef.current = [];
         clearSpeculativeDebounce();
         if (debounceTimerRef.current) {
           clearTimeout(debounceTimerRef.current);
@@ -1043,12 +1061,27 @@ export function useCopilotAI({
             mergeContinuationQuestion(interviewQAsRef.current[0].question, targetQuestion).addedConstraint;
 
           if (isShortPauseContinuation) {
+            pendingFragmentsRef.current = [];
             abortInFlight();
           } else if (elapsedSinceLastAuto < 2200 || isCopilotGeneratingRef.current) {
+            // Backpressure: keep only the latest queued question so it runs when current generation/cooldown finishes
+            pendingFragmentsRef.current = [targetQuestion];
+            if (!isCopilotGeneratingRef.current) {
+              const waitMs = Math.max(150, 2200 - elapsedSinceLastAuto);
+              if (followUpRetryTimerRef.current) clearTimeout(followUpRetryTimerRef.current);
+              followUpRetryTimerRef.current = setTimeout(() => {
+                followUpRetryTimerRef.current = null;
+                void processAggregatedQuestion();
+              }, waitMs);
+            }
             return { decision: 'WAIT_FOR_COMPLETION' as const, evaluation };
+          } else {
+            pendingFragmentsRef.current = [];
           }
           lastAutoVoiceTriggerTimeRef.current = now;
           void processAggregatedQuestion(targetQuestion, false);
+        } else {
+          pendingFragmentsRef.current = [targetQuestion];
         }
         return { decision: 'TRIGGER_NOW' as const, evaluation };
       }
@@ -1381,6 +1414,8 @@ export function useCopilotAI({
       };
       setInterviewQAs((prev) => prev.map((q) => (q.id === qaId ? pendingQA : q)));
 
+      const explainController = new AbortController();
+      const explainTimeoutId = setTimeout(() => explainController.abort(), 12_000);
       try {
         const res = await fetch('/api/ai/dual-stream', {
           method: 'POST',
@@ -1388,6 +1423,7 @@ export function useCopilotAI({
             'Content-Type': 'application/json',
             'x-ghostboard-client': 'studio-session',
           },
+          signal: explainController.signal,
           body: JSON.stringify({
             question: `Поясни цей рядок коду: "${lineText.trim()}". Надай 2 стислих речення: суть та часову/просторову складність.`,
             directorModifier: 'explain_line',
@@ -1423,7 +1459,9 @@ export function useCopilotAI({
           );
           return;
         }
-      } catch {}
+      } catch {} finally {
+        clearTimeout(explainTimeoutId);
+      }
 
       setInterviewQAs((prev) =>
         prev.map((q) => {

@@ -2,7 +2,7 @@
 
 import React, { useRef, useState } from 'react';
 import Image from 'next/image';
-import { motion, AnimatePresence, useMotionValue, useSpring, useTransform } from 'framer-motion';
+import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, useReducedMotion } from 'framer-motion';
 
 export function BrandLogo() {
   return (
@@ -31,18 +31,20 @@ export function BrandLogo() {
 }
 
 const AURA_THEMES = [
-  'radial-gradient(circle, rgba(56,189,248,0.22) 0%, rgba(167,139,250,0.12) 45%, transparent 72%)',
-  'radial-gradient(circle, rgba(52,211,153,0.24) 0%, rgba(34,211,238,0.12) 45%, transparent 72%)',
-  'radial-gradient(circle, rgba(167,139,250,0.24) 0%, rgba(56,189,248,0.12) 45%, transparent 72%)',
+  'radial-gradient(circle, rgba(48,128,255,0.2) 0%, rgba(141,84,255,0.12) 44%, rgba(255,255,255,0.04) 62%, transparent 74%)',
+  'radial-gradient(circle, rgba(0,210,148,0.18) 0%, rgba(48,128,255,0.12) 46%, transparent 74%)',
+  'radial-gradient(circle, rgba(215,239,248,0.18) 0%, rgba(141,84,255,0.14) 46%, transparent 74%)',
 ] as const;
 
-// ── Stealth Telemetry Wraith (Liquid Glass) ──
+// ── Stealth Telemetry Wraith (Obsidian & Iridescent Prism) ──
 // Pure mascot with 60 FPS GPU-composited levitation, magnetic 3D cursor tracking,
 // hover lift, and interactive click stealth-phase shift.
 export function GhostDetective3D({ className }: { className?: string } = {}) {
   const containerRef = useRef<HTMLDivElement>(null);
+  const rectRef = useRef<DOMRect | null>(null);
   const [hovered, setHovered] = useState(false);
   const [phasePulse, setPhasePulse] = useState(0);
+  const prefersReducedMotion = useReducedMotion();
 
   const mouseX = useMotionValue(0);
   const mouseY = useMotionValue(0);
@@ -51,20 +53,28 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
   const smoothX = useSpring(mouseX, springConfig);
   const smoothY = useSpring(mouseY, springConfig);
 
-  const rotateY = useTransform(smoothX, [-0.5, 0.5], [-14, 14]);
-  const rotateX = useTransform(smoothY, [-0.5, 0.5], [12, -12]);
-  const shiftX = useTransform(smoothX, [-0.5, 0.5], [-14, 14]);
-  const shiftY = useTransform(smoothY, [-0.5, 0.5], [-10, 10]);
+  const rotateY = useTransform(smoothX, [-0.5, 0.5], [-12, 12]);
+  const rotateX = useTransform(smoothY, [-0.5, 0.5], [10, -10]);
+  const shiftX = useTransform(smoothX, [-0.5, 0.5], [-12, 12]);
+  const shiftY = useTransform(smoothY, [-0.5, 0.5], [-8, 8]);
+
+  const handleMouseEnter = () => {
+    setHovered(true);
+    rectRef.current = containerRef.current?.getBoundingClientRect() ?? null;
+  };
 
   const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    const rect = containerRef.current?.getBoundingClientRect();
-    if (!rect) return;
+    if (prefersReducedMotion) return;
+    const rect = rectRef.current || containerRef.current?.getBoundingClientRect();
+    if (!rect || rect.width <= 0 || rect.height <= 0) return;
+    rectRef.current = rect;
     mouseX.set((e.clientX - rect.left) / rect.width - 0.5);
     mouseY.set((e.clientY - rect.top) / rect.height - 0.5);
   };
 
   const handleMouseLeave = () => {
     setHovered(false);
+    rectRef.current = null;
     mouseX.set(0);
     mouseY.set(0);
   };
@@ -79,7 +89,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
     <div
       ref={containerRef}
       onMouseMove={handleMouseMove}
-      onMouseEnter={() => setHovered(true)}
+      onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
       onClick={handleClick}
       style={{ perspective: 1000 }}
@@ -91,21 +101,29 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
       {/* Soft ambient aura that reacts to hover & click */}
       <motion.div
         aria-hidden="true"
-        animate={{
-          opacity: hovered ? 0.9 : [0.45, 0.72, 0.45],
-          scale: hovered ? 1.08 : [0.96, 1.04, 0.96],
-        }}
-        transition={{
-          opacity: { duration: hovered ? 0.3 : 5.5, repeat: hovered ? 0 : Infinity, ease: 'easeInOut' },
-          scale: { duration: hovered ? 0.35 : 5.5, repeat: hovered ? 0 : Infinity, ease: 'easeInOut' },
-        }}
+        animate={
+          prefersReducedMotion
+            ? { opacity: 0.55, scale: 1 }
+            : {
+                opacity: hovered ? 0.9 : [0.45, 0.7, 0.45],
+                scale: hovered ? 1.06 : [0.97, 1.03, 0.97],
+              }
+        }
+        transition={
+          prefersReducedMotion
+            ? undefined
+            : {
+                opacity: { duration: hovered ? 0.3 : 5.5, repeat: hovered ? 0 : Infinity, ease: 'easeInOut' },
+                scale: { duration: hovered ? 0.35 : 5.5, repeat: hovered ? 0 : Infinity, ease: 'easeInOut' },
+              }
+        }
         style={{ background: auraBackground, x: shiftX, y: shiftY }}
-        className="pointer-events-none absolute w-[76%] h-[76%] rounded-full will-change-transform"
+        className="pointer-events-none absolute w-[76%] h-[76%] rounded-full"
       />
 
       {/* Interactive Stealth Phase Shockwave on Click */}
       <AnimatePresence>
-        {phasePulse > 0 && (
+        {phasePulse > 0 && !prefersReducedMotion && (
           <motion.div
             key={phasePulse}
             aria-hidden="true"
@@ -113,7 +131,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
             animate={{ scale: 1.45, opacity: 0 }}
             exit={{ opacity: 0 }}
             transition={{ duration: 0.75, ease: [0.16, 1, 0.3, 1] }}
-            className="pointer-events-none absolute w-56 h-56 sm:w-72 sm:h-72 rounded-full bg-[radial-gradient(circle,rgba(56,189,248,0.28)_0%,transparent_70%)] will-change-transform"
+            className="pointer-events-none absolute w-56 h-56 sm:w-72 sm:h-72 rounded-full bg-[radial-gradient(circle,rgba(48,128,255,0.24)_0%,rgba(141,84,255,0.14)_40%,transparent_72%)]"
           />
         )}
       </AnimatePresence>
@@ -121,49 +139,62 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
       {/* 3D Cursor-Tracking + Weightless Levitation */}
       <motion.div
         style={{
-          x: shiftX,
-          y: shiftY,
-          rotateX,
-          rotateY,
+          x: prefersReducedMotion ? 0 : shiftX,
+          y: prefersReducedMotion ? 0 : shiftY,
+          rotateX: prefersReducedMotion ? 0 : rotateX,
+          rotateY: prefersReducedMotion ? 0 : rotateY,
           transformStyle: 'preserve-3d',
         }}
         animate={
-          phasePulse > 0
+          phasePulse > 0 && !prefersReducedMotion
             ? {
-                scale: [1, 0.93, 1.06, 1],
-                opacity: [1, 0.45, 1],
+                scale: [1, 0.94, 1.05, 1],
+                opacity: [1, 0.5, 1],
               }
             : undefined
         }
         transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
-        className="relative z-10 w-full h-full flex items-center justify-center will-change-transform"
+        className="relative z-10 w-full h-full flex items-center justify-center"
       >
         <motion.div
-          animate={{
-            y: hovered ? [-6, -16, -6] : [0, -10, 0],
-            rotateZ: hovered ? [-1.8, 1.8, -1.8] : [-1, 1, -1],
-            scale: hovered ? 1.04 : 1,
-          }}
-          transition={{
-            y: { duration: hovered ? 3.2 : 5.2, repeat: Infinity, ease: 'easeInOut' },
-            rotateZ: { duration: hovered ? 3.6 : 6.0, repeat: Infinity, ease: 'easeInOut' },
-            scale: { duration: 0.35, ease: 'easeOut' },
-          }}
-          className="relative w-full h-full flex flex-col items-center justify-center will-change-transform"
+          animate={
+            prefersReducedMotion
+              ? { y: 0, rotateZ: 0, scale: 1 }
+              : {
+                  y: hovered ? [-6, -14, -6] : [0, -9, 0],
+                  rotateZ: hovered ? [-1.5, 1.5, -1.5] : [-0.8, 0.8, -0.8],
+                  scale: hovered ? 1.03 : 1,
+                }
+          }
+          transition={
+            prefersReducedMotion
+              ? undefined
+              : {
+                  y: { duration: hovered ? 3.2 : 5.2, repeat: Infinity, ease: 'easeInOut' },
+                  rotateZ: { duration: hovered ? 3.6 : 6.0, repeat: Infinity, ease: 'easeInOut' },
+                  scale: { duration: 0.35, ease: 'easeOut' },
+                }
+          }
+          className="relative w-full h-full flex flex-col items-center justify-center"
         >
-          <Image
-            src="/hero-ghost-stealth-monolith.jpg"
-            alt="Ghostboard Stealth Telemetry Wraith"
-            width={800}
-            height={800}
-            priority
-            draggable={false}
-            style={{
-              WebkitMaskImage: 'radial-gradient(circle at center, black 50%, transparent 82%)',
-              maskImage: 'radial-gradient(circle at center, black 50%, transparent 82%)',
-            }}
-            className="w-auto h-full object-contain max-h-[104%] rounded-full select-none"
-          />
+          <div className="gb-ghost-stage-frame relative w-[84%] max-w-[380px] aspect-square rounded-full flex items-center justify-center overflow-hidden">
+            <Image
+              src="/hero-ghost-stealth-monolith.jpg"
+              alt="Ghostboard Stealth Telemetry Wraith"
+              width={800}
+              height={800}
+              priority
+              fetchPriority="high"
+              draggable={false}
+              style={{
+                WebkitMaskImage:
+                  'radial-gradient(circle at center, black 42%, rgba(0, 0, 0, 0.9) 56%, transparent 78%)',
+                maskImage:
+                  'radial-gradient(circle at center, black 42%, rgba(0, 0, 0, 0.9) 56%, transparent 78%)',
+              }}
+              className="w-full h-full object-contain rounded-full select-none"
+            />
+          </div>
         </motion.div>
       </motion.div>
     </div>

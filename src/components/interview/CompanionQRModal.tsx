@@ -91,7 +91,7 @@ export const CompanionQRModal: React.FC<CompanionQRModalProps> = ({ isOpen, onCl
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 15 }}
           transition={{ duration: 0.25, ease: [0.16, 1, 0.3, 1] }}
-          className="relative w-full max-w-md overflow-hidden bento-card border border-white/[0.12] p-6 sm:p-7  text-zinc-100"
+          className="relative w-full max-w-md overflow-hidden surface-specular bg-[#0A0A0D]/95 rounded-3xl p-6 sm:p-7 text-zinc-100"
         >
           {/* Close button */}
           <button
@@ -155,16 +155,16 @@ export const CompanionQRModal: React.FC<CompanionQRModalProps> = ({ isOpen, onCl
               <button
                 type="button"
                 onClick={handleCopyLink}
-                className="btn-resend-glass flex-1 !py-2.5 !px-4 text-xs font-mono font-medium flex items-center justify-center gap-2 text-zinc-200"
+                className="gb-apple-pill flex-1 py-2.5 px-4 rounded-xl text-xs font-mono font-medium gap-2"
               >
-                {copied ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5" />}
+                {copied ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                 <span>{copied ? c.copied : c.copyLink}</span>
               </button>
 
               <button
                 type="button"
                 onClick={handleOpenLocal}
-                className="btn-resend-primary flex-1 !py-2.5 !px-4 text-xs font-mono font-bold flex items-center justify-center gap-2"
+                className="gb-apple-primary flex-1 py-2.5 px-4 rounded-xl text-xs font-mono gap-2"
               >
                 <ExternalLink className="w-3.5 h-3.5" />
                 <span>{c.popout}</span>

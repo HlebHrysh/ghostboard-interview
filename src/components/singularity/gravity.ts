@@ -42,11 +42,71 @@ export const WAVE_MS = 400;
 export const WAVE_RADIUS = 460;
 export const WAVE_AMPLITUDE = 26;
 export const WAVE_SIGMA = 34;
+export const MASS_NEAR_MULT = 2.5;
+export const WAVE_NEAR_SIGMAS = 4.5;
 
 export const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
 
 /** 1 / (1 + α·d²) with α = 1/R². */
 export const attenuation = (d2: number, r: number) => 1 / (1 + d2 / (r * r));
+
+/** Fast check whether an entire grid line passes near any mass or active wave ring. */
+export function lineHasNearCurvature(
+  fixed: number,
+  vertical: boolean,
+  masses: readonly Mass[],
+  waves: readonly Wave[],
+  now: number
+): boolean {
+  for (let i = 0; i < masses.length; i++) {
+    const m = masses[i];
+    const center = vertical ? m.x : m.y;
+    if (Math.abs(fixed - center) <= m.r * MASS_NEAR_MULT) return true;
+  }
+  const wavePad = WAVE_SIGMA * WAVE_NEAR_SIGMAS;
+  for (let i = 0; i < waves.length; i++) {
+    const w = waves[i];
+    const t = (now - w.t0) / WAVE_MS;
+    if (t < 0 || t >= 1) continue;
+    const center = vertical ? w.x : w.y;
+    const curR = WAVE_RADIUS * easeOutCubic(t);
+    if (Math.abs(fixed - center) <= curR + wavePad) return true;
+  }
+  return false;
+}
+
+/** Adaptive sampling step: dense near masses/shockwaves for smooth lensing, coarse elsewhere. */
+export function computeAdaptiveGridStep(
+  px: number,
+  py: number,
+  masses: readonly Mass[],
+  waves: readonly Wave[],
+  now: number,
+  nearStep: number,
+  farStep: number
+): number {
+  for (let i = 0; i < masses.length; i++) {
+    const m = masses[i];
+    const maxR = m.r * MASS_NEAR_MULT;
+    const dx = m.x - px;
+    const dy = m.y - py;
+    if (dx * dx + dy * dy <= maxR * maxR) return nearStep;
+  }
+  const halfBand = WAVE_SIGMA * WAVE_NEAR_SIGMAS;
+  for (let i = 0; i < waves.length; i++) {
+    const w = waves[i];
+    const t = (now - w.t0) / WAVE_MS;
+    if (t < 0 || t >= 1) continue;
+    const curR = WAVE_RADIUS * easeOutCubic(t);
+    const minD = curR > halfBand ? curR - halfBand : 0;
+    const maxD = curR + halfBand;
+    const dx = px - w.x;
+    const dy = py - w.y;
+    const d2 = dx * dx + dy * dy;
+    if (d2 >= minD * minD && d2 <= maxD * maxD) return nearStep;
+  }
+  return farStep;
+}
 
 export function warpPoint(
   px: number,

@@ -591,7 +591,7 @@ export const SoundCheckModal: React.FC<SoundCheckModalProps> = ({
               {/* Minimalist Audio-Wave Level Bar with Cubic-Bezier leveling and pure-white/titanium glow */}
               <div className="mt-2.5 h-1.5 w-full bg-white/[0.04] rounded-full overflow-hidden border border-white/[0.06]">
                 <div
-                  className="h-full   from-zinc-400 via-white to-zinc-200  transition-all"
+                  className="h-full rounded-full bg-gradient-to-r from-sky-400 via-violet-400 to-emerald-400 transition-all"
                   style={{
                     width: `${Math.min(100, Math.max(0, liveVolume))}%`,
                     transitionTimingFunction: 'cubic-bezier(0.22, 1, 0.36, 1)',

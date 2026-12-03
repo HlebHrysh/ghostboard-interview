@@ -273,7 +273,7 @@ export function QaTestDock() {
             <span
               className={`w-1.5 h-1.5 rounded-full ${
                 dbStatus === 'connected'
-                  ? 'bg-emerald-400'
+                  ? 'bg-red-500'
                   : dbStatus === 'fallback_memory'
                   ? 'bg-amber-400'
                   : 'bg-rose-500'
@@ -363,7 +363,7 @@ export function QaTestDock() {
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                         dbStatus === 'connected'
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                          ? 'bg-red-500/15 text-red-300 border border-red-500/25'
                           : dbStatus === 'fallback_memory'
                           ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                           : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
@@ -382,7 +382,7 @@ export function QaTestDock() {
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                         probeData?.infrastructure.redis.status === 'connected'
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                          ? 'bg-red-500/15 text-red-300 border border-red-500/25'
                           : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                       }`}
                     >
@@ -395,13 +395,13 @@ export function QaTestDock() {
                   {/* Gemini AI */}
                   <div className="p-2 rounded-xl bg-black/40 border border-white/6 flex items-center justify-between">
                     <span className="flex items-center gap-1.5 text-zinc-300">
-                      <Cpu className="w-3.5 h-3.5 text-violet-400" />
+                      <Cpu className="w-3.5 h-3.5 text-white" />
                       <span>Gemini AI</span>
                     </span>
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                         probeData?.infrastructure.gemini.configured
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                          ? 'bg-red-500/15 text-red-300 border border-red-500/25'
                           : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                       }`}
                     >
@@ -412,13 +412,13 @@ export function QaTestDock() {
                   {/* Deepgram STT */}
                   <div className="p-2 rounded-xl bg-black/40 border border-white/6 flex items-center justify-between">
                     <span className="flex items-center gap-1.5 text-zinc-300">
-                      <Radio className="w-3.5 h-3.5 text-emerald-400" />
+                      <Radio className="w-3.5 h-3.5 text-red-400" />
                       <span>Deepgram</span>
                     </span>
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                         probeData?.infrastructure.deepgram.configured
-                          ? 'bg-emerald-500/10 text-emerald-400 border border-emerald-500/20'
+                          ? 'bg-red-500/15 text-red-300 border border-red-500/25'
                           : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                       }`}
                     >
@@ -436,7 +436,7 @@ export function QaTestDock() {
                   </span>
                   <span className="text-zinc-400">
                     {probeData?.currentUser ? (
-                      <span className="text-emerald-400 font-mono">
+                      <span className="text-red-300 font-mono">
                         {probeData.currentUser.email}
                       </span>
                     ) : (
@@ -520,7 +520,7 @@ export function QaTestDock() {
                     title="Виконати повний пайплайн Stripe webhook checkout.session.completed з логуванням платежу"
                     className="py-1.5 px-2.5 rounded-lg bg-black/40 hover:bg-white/5 border border-white/6 text-zinc-300 flex items-center justify-center gap-1.5 text-[11px] transition cursor-pointer"
                   >
-                    <CreditCard className="w-3 h-3 text-emerald-400" />
+                    <CreditCard className="w-3 h-3 text-red-400" />
                     <span>💳 Test Webhook Sim</span>
                   </button>
                 </div>

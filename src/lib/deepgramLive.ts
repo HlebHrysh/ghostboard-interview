@@ -261,11 +261,14 @@ export function buildDeepgramWebSocketUrl(
     targetLang = 'uk';
   }
 
+  const safeSampleRate =
+    Number.isFinite(sampleRate) && sampleRate > 0 ? Math.round(sampleRate) : 16000;
+
   const params = new URLSearchParams({
     model,
     language: targetLang,
     encoding: 'linear16',
-    sample_rate: String(sampleRate),
+    sample_rate: String(safeSampleRate),
     channels: '1',
     interim_results: 'true',
     punctuate: 'true',

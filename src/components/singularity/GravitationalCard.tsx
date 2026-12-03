@@ -70,28 +70,34 @@ export function GravitationalCard({ children, className = "", tilt = 5, shockwav
         ["--gx" as string]: "50%",
         ["--gy" as string]: "50%",
       }}
-      className={`group relative isolate overflow-hidden rounded-2xl sg-glass backdrop-blur-xl ${className}`}
+      className={`group relative isolate overflow-hidden rounded-2xl surface-specular ${className}`}
     >
       {/* Static hairline */}
-      <span aria-hidden className="pointer-events-none absolute inset-0 rounded-[inherit] border border-white/[0.09]" />
-      {/* Kinetic 1px light-wrap */}
+      <span aria-hidden className="pointer-events-none absolute inset-0 rounded-[inherit] border border-white/[0.08]" />
+      {/* Kinetic 1px Iridescent Prism light-wrap */}
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-0 rounded-[inherit] transition-opacity duration-300"
+        className="pointer-events-none absolute inset-0 rounded-[inherit] transition-opacity duration-300 motion-reduce:transition-none"
         style={{
           opacity: ignited ? 1 : hover ? 1 : 0,
           padding: 1,
-          background: "radial-gradient(280px circle at var(--gx) var(--gy), rgb(var(--sg-ink) / 0.85), rgb(var(--sg-ink) / 0.12) 45%, transparent 70%)",
+          background:
+            "radial-gradient(280px circle at var(--gx) var(--gy), rgba(215, 239, 248, 0.88), rgba(48, 128, 255, 0.56) 38%, rgba(141, 84, 255, 0.36) 58%, transparent 75%)",
           WebkitMask: "linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)",
           WebkitMaskComposite: "xor",
           mask: "linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0)",
+          maskComposite: "exclude",
         }}
       />
       {/* Interior glare */}
       <span
         aria-hidden
-        className="pointer-events-none absolute inset-0 rounded-[inherit] transition-opacity duration-300"
-        style={{ opacity: hover ? 1 : 0, background: "radial-gradient(360px circle at var(--gx) var(--gy), rgb(var(--sg-ink) / 0.06), transparent 65%)" }}
+        className="pointer-events-none absolute inset-0 rounded-[inherit] transition-opacity duration-300 motion-reduce:transition-none"
+        style={{
+          opacity: hover ? 1 : 0,
+          background:
+            "radial-gradient(360px circle at var(--gx) var(--gy), rgba(48, 128, 255, 0.09), rgba(141, 84, 255, 0.05) 38%, rgba(0, 210, 148, 0.03) 56%, transparent 72%)",
+        }}
       />
       <div className={`relative z-10 ${contentClassName}`}>{children}</div>
       <AnimatePresence>
@@ -100,7 +106,7 @@ export function GravitationalCard({ children, className = "", tilt = 5, shockwav
             key={r.id}
             aria-hidden
             className="pointer-events-none absolute z-20 rounded-full border"
-            style={{ borderColor: "rgb(var(--sg-ink) / 0.6)", left: r.x, top: r.y, width: 24, height: 24, marginLeft: -12, marginTop: -12 }}
+            style={{ borderColor: "rgba(56, 189, 248, 0.58)", left: r.x, top: r.y, width: 24, height: 24, marginLeft: -12, marginTop: -12 }}
             initial={{ scale: 0.2, opacity: 0.8 }}
             animate={{ scale: 14, opacity: 0 }}
             exit={{ opacity: 0 }}

@@ -13,15 +13,20 @@ export const UnifiedFooter: React.FC = () => {
   const f = m.footer;
 
   return (
-    <footer className="w-full bg-[#050609]/80 backdrop-blur-2xl border-t border-white/[0.08] shadow-[inset_0_1px_0_rgba(255,255,255,0.06)] text-zinc-400 py-14 px-4 sm:px-8 select-none">
+    <footer className="relative w-full bg-[#000000] border-t border-[var(--gb-border-subtle)] text-zinc-400 py-14 px-4 sm:px-8 select-none">
+      {/* Subtle Top Iridescent Hairline */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#3080ff]/35 via-[#00d294]/35 via-[#8d54ff]/35 to-transparent"
+      />
       <div className="max-w-7xl mx-auto">
-        <div className="grid grid-cols-1 md:grid-cols-4 gap-10 pb-12 border-b border-white/[0.06]">
+        <div className="grid grid-cols-1 md:grid-cols-4 gap-10 pb-12 border-b border-[var(--gb-border-subtle)]">
           {/* Brand Column */}
           <div className="md:col-span-2 space-y-4">
-            <Link href="/" className="flex items-center gap-3 w-fit group">
+            <Link href="/" className="flex items-center gap-3 w-fit group cursor-pointer rounded-xl focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-white/85">
               <GhostDetectiveLogo size="md" />
               <div>
-                <span className="font-display font-extrabold text-base tracking-[0.22em] text-white group-hover:text-zinc-200 transition-colors">
+                <span className="font-display font-extrabold text-base tracking-[0.22em] gb-display-heading">
                   GHOSTBOARD
                 </span>
                 <span className="block text-[11px] font-mono text-zinc-400 uppercase tracking-widest mt-0.5">
@@ -33,77 +38,87 @@ export const UnifiedFooter: React.FC = () => {
               {f.desc}
             </p>
 
-            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-white/[0.09] text-zinc-200 text-xs font-mono">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-[var(--gb-border-subtle)] text-zinc-200 text-xs font-mono">
+              <ShieldCheck className="w-3.5 h-3.5 text-[#00d294]" aria-hidden="true" />
               <span>{f.ramBadge}</span>
             </div>
           </div>
 
           {/* Nav links */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <h4 className="text-xs font-mono font-bold text-white uppercase tracking-wider">
               {f.ecoTitle}
             </h4>
-            <ul className="space-y-2 text-xs font-mono">
+            <ul className="space-y-1 text-xs font-mono">
               <li>
-                <Link href="/#features" className="hover:text-white transition-colors">
+                <Link href="/#features" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
                   {f.featLink}
                 </Link>
               </li>
               <li>
-                <Link href="/pricing" className="hover:text-white transition-colors">
+                <Link href="/download" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
+                  {locale === 'ua' ? 'Завантажити додаток' : 'Download App'}
+                </Link>
+              </li>
+              <li>
+                <Link href="/pricing" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
                   {f.pricingLink}
                 </Link>
               </li>
               <li>
-                <Link href="/guide" className="hover:text-white transition-colors">
+                <Link href="/guide" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
                   {f.guideLink}
                 </Link>
               </li>
               <li>
-                <Link href="/mock-interview" className="text-zinc-300 hover:text-white transition-colors flex items-center gap-1.5">
+                <Link href="/mock-interview" className="inline-flex items-center gap-1.5 py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
                   <span>{t.nav.arena}</span>
-                  <span className="text-[11px] px-1.5 py-0.2 rounded bg-white/[0.08] text-zinc-200 border border-white/15 font-semibold">SCORECARD</span>
+                  <span className="text-[10px] px-1.5 py-0.5 rounded bg-white/[0.08] text-zinc-100 border border-[var(--gb-border-highlight)] font-semibold">SCORECARD</span>
                 </Link>
               </li>
               <li>
-                <Link href="/interview?modal=soundcheck" className="hover:text-white transition-colors">
+                <Link href="/profile" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
+                  {locale === 'ua' ? 'Профіль і резюме' : 'Profile & CV'}
+                </Link>
+              </li>
+              <li>
+                <Link href="/interview?modal=soundcheck" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
                   {m.soundcheck.title}
                 </Link>
               </li>
               <li>
-                <Link href="/interview" className="text-zinc-200 hover:text-white hover:underline font-bold flex items-center gap-1">
+                <Link href="/interview" className="inline-flex items-center gap-1 py-1.5 min-h-[36px] sm:min-h-[30px] text-white hover:text-sky-300 hover:underline font-bold cursor-pointer">
                   <span>{f.copilotLink}</span>
-                  <span>→</span>
+                  <span aria-hidden="true">→</span>
                 </Link>
               </li>
             </ul>
           </div>
 
           {/* Legal & Security */}
-          <div className="space-y-3">
+          <div className="space-y-2.5">
             <h4 className="text-xs font-mono font-bold text-white uppercase tracking-wider">
               {f.legalTitle}
             </h4>
-            <ul className="space-y-2 text-xs font-mono">
+            <ul className="space-y-1 text-xs font-mono">
               <li>
-                <Link href="/terms" className="hover:text-white transition-colors">
+                <Link href="/terms" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
                   {f.termsLink}
                 </Link>
               </li>
               <li>
-                <Link href="/privacy" className="hover:text-white transition-colors">
+                <Link href="/privacy" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
                   {f.privacyLink}
                 </Link>
               </li>
               <li>
-                <Link href="/settings" className="hover:text-white transition-colors">
+                <Link href="/settings" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
                   {f.settingsLink}
                 </Link>
               </li>
               <li className="pt-2">
-                <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-500 font-mono">
-                  <Terminal className="w-3 h-3 text-zinc-400" />
+                <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 font-mono">
+                  <Terminal className="w-3 h-3 text-sky-400" aria-hidden="true" />
                   <span>Native PipeWire / CoreAudio</span>
                 </span>
               </li>
@@ -112,14 +127,14 @@ export const UnifiedFooter: React.FC = () => {
         </div>
 
         {/* Bottom Bar */}
-        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-mono text-zinc-500">
+        <div className="pt-8 flex flex-col sm:flex-row items-center justify-between gap-4 text-xs font-mono text-zinc-400">
           <div>
             © {new Date().getFullYear()} Ghostboard Studio. {f.rights}
           </div>
           <div className="flex items-center gap-4">
             <span className="flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.8)] animate-pulse" />
-              <span className="text-zinc-400">Deepgram Nova-3 &amp; Gemini 3.8 Flash</span>
+              <span className="w-1.5 h-1.5 rounded-full bg-[#00d294]" aria-hidden="true" />
+              <span className="text-zinc-300">Deepgram Nova-3 &amp; Gemini 3.8 Flash</span>
             </span>
           </div>
         </div>

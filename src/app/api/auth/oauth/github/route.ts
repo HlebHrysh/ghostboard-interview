@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { sanitizeDesktopRedirectUri } from '@/lib/redirectSafety';
 import { getAppBaseUrl, createOAuthState, sanitizeRelativeRedirectPath } from '@/lib/oauth';
 import { checkRateLimit } from '@/lib/rateLimit';
 
@@ -17,7 +18,8 @@ export async function GET(req: NextRequest) {
   const from = sanitizeRelativeRedirectPath(searchParams.get('from'), '/interview');
   const role = searchParams.get('role') || undefined;
   const client = (searchParams.get('client') === 'desktop' ? 'desktop' : 'web') as 'web' | 'desktop';
-  const desktopRedirectUri = searchParams.get('redirect_uri') || undefined;
+  // Reject any non-allow-listed redirect_uri up-front (open redirect / token exfiltration)
+  const desktopRedirectUri = sanitizeDesktopRedirectUri(searchParams.get('redirect_uri')) || undefined;
   const desktopState = searchParams.get('state') || undefined;
   const handshake = searchParams.get('handshake') || undefined;
 

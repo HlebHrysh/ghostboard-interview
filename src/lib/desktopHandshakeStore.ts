@@ -12,6 +12,7 @@ import crypto from 'crypto';
 import { Redis } from '@upstash/redis';
 import { isProduction } from './envGuard';
 import { logger } from './logger';
+import { getOrCreateGlobalBoundedCache } from './boundedCache';
 
 const log = logger.child({ component: 'desktopHandshakeStore' });
 
@@ -35,12 +36,14 @@ export interface DesktopHandshakeRecord {
 export const HANDSHAKE_TTL_SECONDS = 10 * 60; // 10 minutes
 const REDIS_HANDSHAKE_PREFIX = 'ghostboard:desktop:handshake:';
 
-// ── In-memory store fallback for dev / tests ──────────────────────────
-const g = globalThis as unknown as {
-  __desktopHandshakes?: Map<string, DesktopHandshakeRecord>;
-};
-
-const memHandshakes = g.__desktopHandshakes || (g.__desktopHandshakes = new Map<string, DesktopHandshakeRecord>());
+// ── Bounded in-memory store fallback for dev / tests ──────────────────
+const memHandshakes = getOrCreateGlobalBoundedCache<string, DesktopHandshakeRecord>(
+  '__desktopHandshakes',
+  {
+    maxEntries: 5_000,
+    ttlMs: HANDSHAKE_TTL_SECONDS * 1000,
+  }
+);
 
 function isRedisConfigured(): boolean {
   return Boolean(
@@ -231,6 +234,67 @@ export async function pollDesktopHandshake(
 }
 
 /**
+ * Atomically consume a READY handshake exactly once.
+ *
+ * Returns the record (with its session token) only to the single caller that wins
+ * the consumption race; the record is deleted from Redis (GETDEL) and from the L1
+ * memory map in the same step, so any subsequent poll with the same handshakeId
+ * receives `null` and can never re-read the session token.
+ *
+ * Pending / expired / unknown handshakes return `null` and are left untouched
+ * (pending ones remain pollable).
+ */
+export async function consumeDesktopHandshake(
+  handshakeId: string
+): Promise<DesktopHandshakeRecord | null> {
+  if (!handshakeId) return null;
+  const now = Date.now();
+  const key = `${REDIS_HANDSHAKE_PREFIX}${handshakeId}`;
+
+  if (isRedisConfigured()) {
+    try {
+      const redis = getRedis();
+      // Peek first so that a still-pending handshake is never destroyed.
+      const peekRaw = await redis.get<string | DesktopHandshakeRecord>(key);
+      const peek: DesktopHandshakeRecord | null = peekRaw
+        ? (typeof peekRaw === 'string' ? JSON.parse(peekRaw) : peekRaw)
+        : null;
+      if (!peek || peek.status !== 'ready' || !peek.token) {
+        // Never trust a possibly stale L1 copy in Redis mode for a token release.
+        if (!peek) memHandshakes.delete(handshakeId);
+        return null;
+      }
+
+      // GETDEL is atomic: only one concurrent caller receives the payload.
+      const raw = await redis.getdel<string | DesktopHandshakeRecord>(key);
+      memHandshakes.delete(handshakeId);
+      if (!raw) return null;
+      const record: DesktopHandshakeRecord = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (now > record.expiresAt || record.status !== 'ready' || !record.token) return null;
+      return record;
+    } catch (err) {
+      log.warn('[desktopHandshakeStore] Redis consume failed:', {
+        error: err instanceof Error ? err.message : String(err),
+      });
+      if (isProduction()) {
+        throw new Error('Redis store unavailable in production');
+      }
+    }
+  }
+
+  // Memory fallback: get + delete in the same synchronous tick is atomic in JS.
+  const record = memHandshakes.get(handshakeId);
+  if (!record) return null;
+  if (now > record.expiresAt) {
+    memHandshakes.delete(handshakeId);
+    return null;
+  }
+  if (record.status !== 'ready' || !record.token) return null;
+  memHandshakes.delete(handshakeId);
+  return record;
+}
+
+/**
  * Invalidate or delete an active handshake
  */
 export async function deleteDesktopHandshake(handshakeId: string): Promise<boolean> {
@@ -252,5 +316,6 @@ export const desktopHandshakeStore = {
   create: createDesktopHandshake,
   bind: bindDesktopHandshake,
   poll: pollDesktopHandshake,
+  consume: consumeDesktopHandshake,
   delete: deleteDesktopHandshake,
 };

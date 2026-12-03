@@ -492,6 +492,7 @@ impl AudioCaptureStream {
                     "1",
                     "--format",
                     "s16",
+                    "--raw",
                     "-",
                 ])
                 .stdout(std::process::Stdio::piped())
@@ -503,22 +504,37 @@ impl AudioCaptureStream {
         let mut child = child_opt.ok_or_else(|| "Failed to spawn parec or pw-record on Linux".to_string())?;
         let mut stdout = child.stdout.take().ok_or_else(|| "Failed to pipe audio process stdout".to_string())?;
 
-        // Background thread reading 16kHz 16-bit mono PCM chunks and pushing f32 to ringbuffer
+        // Background thread reading 16kHz 16-bit mono PCM and pushing f32 to the ringbuffer.
+        // The thread lives until the process exits / stream is dropped (`alive` = false);
+        // pausing (`is_running` = false) only discards data so resume is instant.
         std::thread::spawn(move || {
             use std::io::Read;
-            let mut buf = [0u8; 640]; // 20ms of audio (320 samples @ 16kHz, 2 bytes/sample)
-            while is_running_clone.load(Ordering::Relaxed) {
+            let mut buf = [0u8; 640];
+            let mut carry: Option<u8> = None; // dangling low byte of a split 16-bit sample
+            while alive_clone.load(Ordering::Relaxed) {
                 match stdout.read(&mut buf) {
                     Ok(0) => {
                         alive_clone.store(false, Ordering::SeqCst);
                         break;
                     }
                     Ok(n) => {
-                        let samples = n / 2;
-                        for i in 0..samples {
-                            let sample_i16 = i16::from_le_bytes([buf[i * 2], buf[i * 2 + 1]]);
-                            let sample_f32 = sample_i16 as f32 / 32768.0;
-                            let _ = producer.push(sample_f32);
+                        if !is_running_clone.load(Ordering::Relaxed) {
+                            carry = None;
+                            continue;
+                        }
+                        let mut i = 0;
+                        if let Some(lo) = carry.take() {
+                            let v = i16::from_le_bytes([lo, buf[0]]);
+                            let _ = producer.push(v as f32 / 32768.0);
+                            i = 1;
+                        }
+                        while i + 1 < n {
+                            let v = i16::from_le_bytes([buf[i], buf[i + 1]]);
+                            let _ = producer.push(v as f32 / 32768.0);
+                            i += 2;
+                        }
+                        if i < n {
+                            carry = Some(buf[i]);
                         }
                     }
                     Err(e) => {

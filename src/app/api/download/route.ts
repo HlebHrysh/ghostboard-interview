@@ -12,6 +12,8 @@ interface GitHubRelease {
 }
 
 const GITHUB_REPO = 'HlebHrysh/ghostboard-interview';
+const CANONICAL_EXTENSION_DOWNLOAD_URL =
+  'https://ghostboard.ai/releases/extension/Ghostboard-Extension-latest.zip';
 let cachedRelease: { data: GitHubRelease; expiry: number } | null = null;
 
 async function getLatestRelease(): Promise<GitHubRelease | null> {
@@ -46,6 +48,39 @@ export async function GET(req: NextRequest) {
   const userAgent = req.headers.get('user-agent') || '';
   
   let os = searchParams.get('os')?.toLowerCase();
+
+  if (os === 'extension' || os === 'chrome-extension') {
+    let extensionUrl = process.env.CHROME_EXTENSION_DOWNLOAD_URL?.trim() || '';
+    if (!extensionUrl) {
+      const release = await getLatestRelease();
+      const extensionAsset = release?.assets?.find((a) => {
+        const lower = a.name.toLowerCase();
+        return (
+          (lower.includes('extension') || lower.includes('chrome')) &&
+          (lower.endsWith('.zip') || lower.endsWith('.crx'))
+        );
+      });
+      extensionUrl = extensionAsset?.browser_download_url || CANONICAL_EXTENSION_DOWNLOAD_URL;
+    }
+
+    const accept = req.headers.get('accept') || '';
+    const wantsJson =
+      searchParams.get('format')?.toLowerCase() === 'json' ||
+      (accept.includes('application/json') && !accept.includes('text/html'));
+    if (wantsJson) {
+      return NextResponse.json(
+        {
+          os: 'extension',
+          url: extensionUrl,
+          format: extensionUrl.toLowerCase().endsWith('.crx') ? 'crx' : 'zip',
+          installGuide: '/download#chrome-extension',
+        },
+        { status: 200, headers: { 'Cache-Control': 'public, max-age=300' } }
+      );
+    }
+
+    return NextResponse.redirect(extensionUrl, 302);
+  }
 
   // Intelligent User-Agent OS inference if query param omitted
   if (!os) {

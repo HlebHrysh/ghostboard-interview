@@ -207,6 +207,7 @@ export function evaluateSpeechIntent(
   }
 
   const hasQuestionMark = text.includes('?');
+  const endsWithQuestionMark = text.endsWith('?');
   const hasQuestionOpener = QUESTION_OPENER_RE.test(text);
   const hasQuestionAnywhere = QUESTION_ANYWHERE_RE.test(text);
   const isShortFollowUp = SHORT_FOLLOW_UP_RE.test(text);
@@ -215,7 +216,7 @@ export function evaluateSpeechIntent(
   const endsWithDanglingWord = DANGLING_ENDING_RE.test(text);
 
   // Strict dangling clause guardrail: buffer any segment ending on a dangling conjunction/preposition
-  if (endsWithDanglingWord && !hasQuestionMark) {
+  if (endsWithDanglingWord && !endsWithQuestionMark) {
     return {
       decision: 'WAIT_FOR_COMPLETION',
       score: -25,

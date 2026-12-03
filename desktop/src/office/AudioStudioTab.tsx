@@ -101,7 +101,7 @@ export const AudioStudioTab: React.FC<AudioStudioTabProps> = ({
   const handleModeChange = async (mode: ListenMode) => {
     updateSettings({ listenMode: mode });
     if (isTestCapturing) {
-      await startListening(settings, mode);
+      await startListening(settings, mode, { force: true });
     }
   };
 
@@ -110,7 +110,7 @@ export const AudioStudioTab: React.FC<AudioStudioTabProps> = ({
       await stopListening();
       setIsTestCapturing(false);
     } else {
-      await startListening(settings);
+      await startListening(settings, undefined, { force: true });
       setIsTestCapturing(true);
     }
   };

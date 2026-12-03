@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { corsPreflight, withCors } from '@/lib/cors';
 
 export interface UpdateManifestResponse {
   version: string;
@@ -49,16 +50,22 @@ export function resolveReleaseAssetUrl(
   let assetName: string;
 
   if (normalizedTarget.includes('windows') || normalizedTarget.includes('msvc')) {
-    assetName = `ghostboard_${version}_${arch}-setup.nsis.zip`;
+    assetName = normalizedTarget.includes('msi')
+      ? `Ghostboard_${version}_${arch}.msi`
+      : `Ghostboard_${version}_${arch}-setup.exe`;
   } else if (normalizedTarget.includes('darwin') || normalizedTarget.includes('apple') || normalizedTarget.includes('mac')) {
-    assetName = `ghostboard_${version}_${arch}.app.tar.gz`;
+    assetName = `Ghostboard_${version}_${arch}.dmg`;
   } else {
-    // Linux default (AppImage or debian tarball)
-    assetName = `ghostboard_${version}_${arch}.AppImage.tar.gz`;
+    // Linux default (AppImage)
+    assetName = `Ghostboard_${version}_${arch}.AppImage`;
   }
 
   const cleanBase = baseUrl.replace(/\/+$/, '');
   return `${cleanBase}/v${version}/${assetName}`;
+}
+
+export async function OPTIONS(req: NextRequest): Promise<NextResponse> {
+  return corsPreflight(req, 'GET, OPTIONS');
 }
 
 /**
@@ -71,31 +78,32 @@ export function resolveReleaseAssetUrl(
  * - 200 OK: When a newer version is available, returning JSON update manifest with signature and URL.
  */
 export async function GET(
-  _request: NextRequest,
+  request: NextRequest,
   context: { params: Promise<{ target: string; arch: string; version: string }> }
 ): Promise<NextResponse> {
+  const respond = <T extends Response>(res: T): T => withCors(request, res, 'GET, OPTIONS');
   const { target, arch, version: clientVersion } = await context.params;
 
   const validSlugRegex = /^[a-zA-Z0-9_-]{1,32}$/;
   if (!validSlugRegex.test(target) || !validSlugRegex.test(arch)) {
-    return NextResponse.json({ error: 'Invalid target or architecture parameter' }, { status: 400 });
+    return respond(NextResponse.json({ error: 'Invalid target or architecture parameter' }, { status: 400 }));
   }
 
   const latestVersion = process.env.DESKTOP_LATEST_VERSION;
 
   // If no release version is configured on the server, or client is already up-to-date
   if (!latestVersion || !isNewerVersion(clientVersion, latestVersion)) {
-    return new NextResponse(null, { status: 204 });
+    return respond(new NextResponse(null, { status: 204 }));
   }
 
   const configuredSignature = process.env.DESKTOP_RELEASE_SIGNATURE?.trim();
   if (!configuredSignature && process.env.NODE_ENV === 'production') {
-    return new NextResponse(null, { status: 204 });
+    return respond(new NextResponse(null, { status: 204 }));
   }
 
   const baseUrl =
     process.env.DESKTOP_RELEASE_BASE_URL ||
-    'https://github.com/ghostboard-ai/ghostboard/releases/download';
+    'https://ghostboard.ai/releases/desktop';
 
   const downloadUrl =
     process.env.DESKTOP_RELEASE_URL ||
@@ -119,11 +127,13 @@ export async function GET(
     signature,
   };
 
-  return NextResponse.json(payload, {
-    status: 200,
-    headers: {
-      'Cache-Control': 'no-store, no-cache, must-revalidate',
-      'Content-Type': 'application/json',
-    },
-  });
+  return respond(
+    NextResponse.json(payload, {
+      status: 200,
+      headers: {
+        'Cache-Control': 'no-store, no-cache, must-revalidate',
+        'Content-Type': 'application/json',
+      },
+    })
+  );
 }

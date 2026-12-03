@@ -23,6 +23,61 @@ import { LangDropdown } from "@/components/ui/LangDropdown";
 import { MonochromeStripesCanvas } from "@/components/ui/MonochromeStripesCanvas";
 import { useLocale } from "@/contexts/LocaleContext";
 import { getAuthTranslations } from "@/lib/authI18n";
+import { sanitizeRelativePath, sanitizeDesktopRedirectUri, buildDesktopRedirect } from "@/lib/redirectSafety";
+
+/**
+ * Binds a desktop handshake to the current browser session ONLY after explicit user
+ * consent. Auto-binding on page load let an attacker send a victim a link containing the
+ * attacker's own handshake ID and harvest the victim's desktop session token.
+ */
+function promptDesktopHandshakeBind(handshake: string, locale: string) {
+  toast(
+    locale === "ua" ? "Авторизувати десктоп-застосунок Ghostboard?" : "Authorize the Ghostboard desktop app?",
+    {
+      description:
+        locale === "ua"
+          ? "Підтверджуйте лише якщо ви щойно відкрили вхід із власного десктоп-застосунку."
+          : "Only confirm if you just started sign-in from your own desktop app.",
+      duration: 60000,
+      action: {
+        label: locale === "ua" ? "Авторизувати" : "Authorize",
+        onClick: () => {
+          fetch("/api/auth/desktop-bind", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ handshakeId: handshake }),
+          })
+            .then((r) => r.json())
+            .then((bindData) => {
+              if (bindData?.success && bindData?.token) {
+                toast.success(
+                  locale === "ua"
+                    ? "Десктоп успішно авторизовано! Можете повернутися до застосунку."
+                    : "Desktop app authorized! You can return to the application."
+                );
+                setTimeout(() => {
+                  window.location.href = `ghostboard://auth?token=${encodeURIComponent(bindData.token)}&handshake=${encodeURIComponent(handshake)}`;
+                }, 500);
+              }
+            })
+            .catch(() => {});
+        },
+      },
+    }
+  );
+}
+
+/** Requests a single-use exchange code for the desktop app (never put raw tokens in URLs). */
+async function fetchDesktopExchangeCode(): Promise<string | null> {
+  try {
+    const res = await fetch("/api/auth/desktop-token?mode=code", { method: "POST" });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data?.code === "string" ? data.code : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function LoginPage() {
   const router = useRouter();
@@ -39,10 +94,10 @@ export default function LoginPage() {
 
   const getDestination = () => {
     if (typeof window !== "undefined") {
-      const from = new URLSearchParams(window.location.search).get("from");
-      if (from && from.startsWith("/")) return from;
+      // Only same-origin relative paths are accepted (blocks //evil.com, /\\evil.com, https://…)
+      return sanitizeRelativePath(new URLSearchParams(window.location.search).get("from"));
     }
-    return "/interview";
+    return "/profile";
   };
 
   React.useEffect(() => {
@@ -52,7 +107,8 @@ export default function LoginPage() {
       const error = search.get("error");
       const provider = search.get("provider") || "OAuth";
       const client = search.get("client");
-      const redirectUri = search.get("redirect_uri");
+      // Strict allow-list: loopback (127.0.0.1/localhost with port) or ghostboard:// / copilot:// only
+      const redirectUri = sanitizeDesktopRedirectUri(search.get("redirect_uri"));
       const stateParam = search.get("state");
       const handshake = search.get("handshake");
 
@@ -66,26 +122,7 @@ export default function LoginPage() {
           .then((r) => r.json())
           .then((meData) => {
             if (meData?.authenticated && meData.user) {
-              fetch("/api/auth/desktop-bind", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ handshakeId: handshake }),
-              })
-                .then((r) => r.json())
-                .then((bindData) => {
-                  if (bindData?.success && bindData?.token) {
-                    toast.success(
-                      locale === "ua"
-                        ? "Десктоп успішно авторизовано! Можете повернутися до застосунку."
-                        : "Desktop app authorized! You can return to the application."
-                    );
-                    // Also trigger deep-link fast path with the minted desktop session token
-                    setTimeout(() => {
-                      window.location.href = `ghostboard://auth?token=${encodeURIComponent(bindData.token)}&handshake=${encodeURIComponent(handshake)}`;
-                    }, 500);
-                  }
-                })
-                .catch(() => {});
+              promptDesktopHandshakeBind(handshake, locale);
             }
           })
           .catch(() => {});
@@ -93,19 +130,12 @@ export default function LoginPage() {
 
       // Auto-redirect if already authenticated and requested by desktop OAuth
       if (client === "desktop" && redirectUri && stateParam) {
-        fetch("/api/auth/desktop-token", { method: "POST" })
-          .then((res) => {
-            if (res.ok) return res.json();
-            throw new Error("Not authenticated");
-          })
-          .then((data) => {
-            if (data?.token) {
-              window.location.href = `${redirectUri}?token=${data.token}&state=${stateParam}`;
-            }
-          })
-          .catch(() => {
-            // User is not authenticated in browser, show login form normally
-          });
+        // Single-use exchange code instead of a raw session token in the redirect URL.
+        // (Returns null when the browser is not authenticated → login form is shown.)
+        fetchDesktopExchangeCode().then((code) => {
+          const target = code ? buildDesktopRedirect(redirectUri, { code, state: stateParam }) : null;
+          if (target) window.location.href = target;
+        });
       }
 
       if (error === "missing_credentials") {
@@ -130,7 +160,7 @@ export default function LoginPage() {
     const destination = getDestination();
     const search = new URLSearchParams(window.location.search);
     const client = search.get("client");
-    const redirectUri = search.get("redirect_uri");
+    const redirectUri = sanitizeDesktopRedirectUri(search.get("redirect_uri"));
     const stateParam = search.get("state");
     const handshake = search.get("handshake");
 
@@ -177,6 +207,12 @@ export default function LoginPage() {
         return;
       }
 
+      if (res.status === 401 || data?.code === "INVALID_CREDENTIALS") {
+        // Uniform message — the API no longer reveals whether the account exists.
+        toast.error(locale === "ua" ? "Невірний email або пароль" : "Invalid email or password");
+        return;
+      }
+
       if (data?.code === "WRONG_PASSWORD") {
         toast.error(t.wrongPassword);
         return;
@@ -201,7 +237,8 @@ export default function LoginPage() {
         localStorage.setItem("ghostboard_auth_user", JSON.stringify(data.user));
       }
       const handshake = search.get("handshake");
-      if (handshake && data?.token) {
+      if (handshake) {
+        // Explicit consent: the user just typed their credentials on this handshake page.
         await fetch("/api/auth/desktop-bind", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -214,14 +251,20 @@ export default function LoginPage() {
         );
         // Also trigger deep link fast path
         setTimeout(() => {
-          window.location.href = `ghostboard://auth?token=${data.token}&handshake=${handshake}`;
+          // Token-free deep link: the desktop app redeems the handshake via one-time poll.
+          window.location.href = `ghostboard://auth?handshake=${encodeURIComponent(handshake)}`;
         }, 500);
       }
 
-      const redirectUri = search.get("redirect_uri");
-      if (redirectUri && search.get("client") === "desktop") {
-        window.location.href = `${redirectUri}?token=${data.token}&state=${search.get("state")}`;
-        return;
+      if (search.get("client") === "desktop" && data?.token) {
+        const code = await fetchDesktopExchangeCode();
+        const target = code
+          ? buildDesktopRedirect(search.get("redirect_uri"), { code, state: search.get("state") })
+          : null;
+        if (target) {
+          window.location.href = target;
+          return;
+        }
       }
       
       router.push(getDestination());
@@ -233,12 +276,12 @@ export default function LoginPage() {
   };
 
   return (
-    <div className="min-h-screen bg-black text-zinc-100 flex flex-col md:flex-row selection:bg-white/20 selection:text-white">
+    <div className="min-h-screen bg-[#050507] text-[#F7EFF1] flex flex-col md:flex-row selection:bg-red-500/30 selection:text-white">
       {/* ── Left Showcase Panel ── */}
-      <div className="md:w-7/12 bg-gradient-to-b from-[#09090c] via-[#050507] to-black p-8 md:p-14 flex flex-col justify-between relative overflow-hidden border-b md:border-b-0 md:border-r border-white/[0.08]">
-        {/* Subtle monochrome ambient light cones */}
-        <div className="absolute -top-32 -left-32 w-96 h-96 bg-white/[0.03] rounded-full blur-[140px] pointer-events-none" />
-        <div className="absolute bottom-10 right-10 w-80 h-80 bg-white/[0.02] rounded-full blur-[140px] pointer-events-none" />
+      <div className="md:w-7/12 bg-gradient-to-b from-[#0A0A0D] via-[#050507] to-[#050507] p-8 md:p-14 flex flex-col justify-between relative overflow-hidden border-b md:border-b-0 md:border-r border-white/[0.08]">
+        {/* Crimson Silk ambient light cones */}
+        <div className="absolute -top-32 -left-32 w-96 h-96 bg-red-600/[0.09] rounded-full blur-[140px] pointer-events-none" />
+        <div className="absolute bottom-10 right-10 w-80 h-80 bg-white/[0.03] rounded-full blur-[140px] pointer-events-none" />
 
         {/* Blueprint background grid lines */}
         <div
@@ -255,7 +298,7 @@ export default function LoginPage() {
           <Link href="/" className="inline-flex items-center gap-3 group">
             <GhostDetectiveLogo size="md" className="group-hover:scale-105 transition-transform" />
             <div className="flex flex-col">
-              <span className="text-lg font-black font-mono tracking-widest text-white group-hover:text-zinc-200 transition-colors">
+              <span className="text-lg font-black font-mono tracking-widest gb-crimson-display">
                 GHOSTBOARD
               </span>
               <span className="text-xs font-mono text-zinc-400 tracking-wider">
@@ -283,13 +326,13 @@ export default function LoginPage() {
             />
             <div className="text-left">
               <div className="text-xs font-mono text-white font-semibold flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)] animate-pulse" />
                 <span>{t.statEngineers}</span>
               </div>
               <div className="text-xs text-zinc-400">Zero-Latency Eyeline HUD</div>
             </div>
           </div>
-          <h2 className="display-xl text-white mb-6 leading-tight font-display">
+          <h2 className="display-xl gb-crimson-display mb-6 leading-tight font-display">
             {t.heroQuote} <br />
             <span className="italic text-zinc-300">{t.heroAccent}</span>
           </h2>
@@ -330,7 +373,7 @@ export default function LoginPage() {
         glowIntensity={0.06}
         className="md:w-5/12 p-8 md:p-14 flex flex-col justify-center"
       >
-        <div className="max-w-md w-full mx-auto space-y-7 bento-card p-6 sm:p-8">
+        <div className="max-w-md w-full mx-auto space-y-7 surface-specular rounded-3xl p-6 sm:p-8 shadow-[0_24px_60px_rgba(0,0,0,0.88)]">
           <div>
             <div className="flex items-center gap-2 mb-2">
               <span className="status-dot !w-1.5 !h-1.5" />
@@ -338,7 +381,7 @@ export default function LoginPage() {
                 {t.badge}
               </span>
             </div>
-            <h1 className="text-2xl md:text-3xl font-medium text-white tracking-tight text-chrome">
+            <h1 className="text-2xl md:text-3xl font-semibold tracking-tight gb-crimson-display">
               {t.portalTitle}
             </h1>
             <p className="text-xs md:text-sm text-zinc-400 mt-2">
@@ -348,9 +391,9 @@ export default function LoginPage() {
 
           {/* Desktop App Auth Indicator Banner */}
           {isDesktopClient && (
-            <div className="p-3.5 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-xs font-mono space-y-1 text-cyan-300">
+            <div className="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/25 text-xs font-mono space-y-1 text-red-200">
               <div className="flex items-center gap-2 font-bold text-white">
-                <Laptop className="w-4 h-4 text-cyan-400" />
+                <Laptop className="w-4 h-4 text-red-400" />
                 <span>{locale === 'ua' ? 'Вхід для Ghostboard Desktop' : 'Sign In for Ghostboard Desktop'}</span>
               </div>
               <p className="text-[11px] text-zinc-300 font-sans leading-relaxed">
@@ -400,7 +443,7 @@ export default function LoginPage() {
               type="button"
               disabled={loading}
               onClick={() => handleOAuthLogin("google")}
-              className="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-xl bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:border-white/25 hover:bg-white/[0.06] active:scale-[0.98] transition-all cursor-pointer font-medium text-xs md:text-sm text-white"
+              className="gb-apple-pill w-full py-3 px-4 rounded-xl gap-3 font-medium text-xs md:text-sm text-white"
             >
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
                 <path
@@ -427,7 +470,7 @@ export default function LoginPage() {
               type="button"
               disabled={loading}
               onClick={() => handleOAuthLogin("github")}
-              className="w-full flex items-center justify-center gap-3 py-3 px-4 rounded-xl bg-gradient-to-b from-white/[0.08] to-white/[0.02] border border-white/10 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)] hover:border-white/25 hover:bg-white/[0.06] active:scale-[0.98] transition-all cursor-pointer font-medium text-xs md:text-sm text-white"
+              className="gb-apple-pill w-full py-3 px-4 rounded-xl gap-3 font-medium text-xs md:text-sm text-white"
             >
               <svg className="w-4 h-4 shrink-0 fill-white" viewBox="0 0 24 24">
                 <path
@@ -501,19 +544,19 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/[0.06] text-xs text-zinc-400 space-y-1 font-mono">
+          <div className="p-4 rounded-2xl bg-red-500/[0.03] border border-red-500/15 text-xs text-zinc-400 space-y-1 font-mono">
             <div className="flex items-center gap-2 text-white font-bold">
-              <ShieldCheck className="w-4 h-4 text-zinc-300" />
+              <ShieldCheck className="w-4 h-4 text-red-400" />
               <span>{t.privacyTitle}</span>
             </div>
-            <p className="text-[11px] text-zinc-500">
+            <p className="text-[11px] text-zinc-400">
               {t.privacyDesc}
             </p>
           </div>
 
           <p className="text-center text-xs text-zinc-500 font-mono">
             {t.noAccount}{" "}
-            <Link href="/auth/signup" className="text-white hover:underline font-bold">
+            <Link href="/auth/signup" className="text-red-300 hover:text-white underline font-bold transition-colors">
               {t.signUpLink}
             </Link>
           </p>

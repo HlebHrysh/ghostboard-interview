@@ -4,9 +4,12 @@ use tauri::{Manager, WebviewWindow};
 /// When enabled (`true`), mouse events pass directly through the transparent HUD to background windows (IDE, browser, terminal).
 /// When disabled (`false`), interactive controls (buttons, scroll areas, drawers) receive user clicks.
 pub fn toggle_click_through(window: &WebviewWindow, enable: bool) -> Result<bool, String> {
-    #[cfg(windows)]
-    {
-        if let Ok(hwnd_raw) = window.hwnd() {
+    // Every Win32 / toolkit lookup and mutation runs strictly on the main (UI) thread.
+    let win = window.clone();
+    let app = window.app_handle().clone();
+    crate::window::run_window_op_on_main_thread(&app, move || {
+        #[cfg(windows)]
+        if let Ok(hwnd_raw) = win.hwnd() {
             use windows_sys::Win32::Foundation::HWND;
             use windows_sys::Win32::UI::WindowsAndMessaging::{
                 GetWindowLongPtrW, SetWindowLongPtrW, GWL_EXSTYLE, WS_EX_LAYERED, WS_EX_TRANSPARENT,
@@ -22,11 +25,6 @@ pub fn toggle_click_through(window: &WebviewWindow, enable: bool) -> Result<bool
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex_style);
             }
         }
-    }
-
-    let win = window.clone();
-    let app = window.app_handle().clone();
-    crate::window::run_window_op_on_main_thread(&app, move || {
         let _ = win.set_ignore_cursor_events(enable);
     })?;
     Ok(enable)

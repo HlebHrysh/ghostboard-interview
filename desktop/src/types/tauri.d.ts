@@ -1,4 +1,4 @@
-import type { UserProfile, DeviceCodePendingPayload } from './hud';
+import type { UserProfile } from './hud';
 
 /**
  * Ghostboard Desktop Tauri v2 Type Definitions & Native Bridge Contracts.
@@ -33,15 +33,6 @@ export interface DialogueMessage {
   qaId?: string;
 }
 
-export interface DeviceCodeResponse {
-  device_code: string;
-  user_code: string;
-  verification_uri: string;
-  verification_uri_complete: string;
-  expires_in: number;
-  interval: number;
-}
-
 export interface UpdateCheckResult {
   available: boolean;
   version?: string | null;
@@ -67,9 +58,6 @@ export interface GhostboardAPI {
   captureScreen?: () => Promise<{ base64Png: string; width: number; height: number } | null>;
   startAudioCapture?: (source?: string) => Promise<boolean>;
   stopAudioCapture?: () => Promise<boolean>;
-  startPkceLogin?: (baseUrl?: string) => Promise<{ auth_url: string; state: string } | null>;
-  startBrowserLogin?: (baseUrl?: string) => Promise<boolean | { success: boolean } | { auth_url: string; state: string } | null>;
-  startDeviceCodeFlow?: (baseUrl?: string) => Promise<DeviceCodeResponse | DeviceCodePendingPayload | null>;
   getAuthState?: () => Promise<{ authenticated: boolean; user: UserProfile | null; plan: string }>;
   getSavedSession: () => Promise<Record<string, unknown> | null>;
   getAccessToken?: () => Promise<string | null>;

@@ -1,8 +1,34 @@
 use serde::{Deserialize, Serialize};
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 use tauri_plugin_updater::UpdaterExt;
 use crate::ipc::events::HudEvent;
 use crate::ipc::HudChannelState;
+
+/// Broadcasts an update lifecycle event to both the HUD channel and the Office webview (`updater:status`).
+fn emit_update_status(
+    app: &tauri::AppHandle,
+    hud: Option<&HudChannelState>,
+    status: &str,
+    progress: Option<f32>,
+    version: Option<String>,
+    message: Option<String>,
+) {
+    let payload = serde_json::json!({
+        "status": status,
+        "progress": progress,
+        "version": version.clone(),
+        "message": message.clone(),
+    });
+    let _ = app.emit("updater:status", payload);
+    if let Some(h) = hud {
+        h.broadcast(HudEvent::UpdateStatus {
+            status: status.to_string(),
+            progress,
+            version,
+            message,
+        });
+    }
+}
 
 /// Result returned from checking for available updates.
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Default)]
@@ -90,14 +116,7 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
         if let Ok(engine) = audio.engine.lock() {
             if engine.is_running() {
                 let msg = "Не можна встановлювати оновлення під час активного запису аудіо або співбесіди".to_string();
-                if let Some(hud) = hud_state.as_deref() {
-                    hud.broadcast(HudEvent::UpdateStatus {
-                        status: "error".to_string(),
-                        progress: None,
-                        version: None,
-                        message: Some(msg.clone()),
-                    });
-                }
+                emit_update_status(&app, hud_state.as_deref(), "error", None, None, Some(msg.clone()));
                 return Err(msg);
             }
         }
@@ -108,14 +127,7 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
         Err(err) => {
             let msg = format!("Updater plugin not initialized: {}", err);
             tracing::error!(target: "ghostboard::updater", "{}", msg);
-            if let Some(hud) = hud_state.as_deref() {
-                hud.broadcast(HudEvent::UpdateStatus {
-                    status: "error".to_string(),
-                    progress: None,
-                    version: None,
-                    message: Some(msg.clone()),
-                });
-            }
+            emit_update_status(&app, hud_state.as_deref(), "error", None, None, Some(msg.clone()));
             return Err(msg);
         }
     };
@@ -124,44 +136,41 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
         Ok(Some(u)) => u,
         Ok(None) => {
             tracing::info!(target: "ghostboard::updater", "install_update called but no update is available");
-            if let Some(hud) = hud_state.as_deref() {
-                hud.broadcast(HudEvent::UpdateStatus {
-                    status: "upToDate".to_string(),
-                    progress: None,
-                    version: None,
-                    message: Some("No update is currently pending".to_string()),
-                });
-            }
+            emit_update_status(
+                &app,
+                hud_state.as_deref(),
+                "upToDate",
+                None,
+                None,
+                Some("Встановлено актуальну версію".to_string()),
+            );
             return Ok(());
         }
         Err(err) => {
             let msg = format!("Failed checking for update before install: {}", err);
             tracing::error!(target: "ghostboard::updater", "{}", msg);
-            if let Some(hud) = hud_state.as_deref() {
-                hud.broadcast(HudEvent::UpdateStatus {
-                    status: "error".to_string(),
-                    progress: None,
-                    version: None,
-                    message: Some(msg.clone()),
-                });
-            }
+            emit_update_status(&app, hud_state.as_deref(), "error", None, None, Some(msg.clone()));
             return Err(msg);
         }
     };
 
     let target_version = update.version.clone();
     let hud_for_progress = hud_state.as_deref().cloned();
+    let hud_for_finish = hud_state.as_deref().cloned();
+    let app_for_progress = app.clone();
+    let app_for_finish = app.clone();
     let v_for_closure = target_version.clone();
+    let v_for_finish = target_version.clone();
     let mut downloaded_bytes = 0usize;
 
-    if let Some(hud) = hud_state.as_deref() {
-        hud.broadcast(HudEvent::UpdateStatus {
-            status: "downloading".to_string(),
-            progress: Some(0.0),
-            version: Some(target_version.clone()),
-            message: Some(format!("Початок завантаження v{}", target_version)),
-        });
-    }
+    emit_update_status(
+        &app,
+        hud_state.as_deref(),
+        "downloading",
+        Some(0.0),
+        Some(target_version.clone()),
+        Some(format!("Початок завантаження v{}", target_version)),
+    );
 
     let download_result = update
         .download_and_install(
@@ -175,22 +184,30 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
                     }
                 });
 
-                if let Some(ref hud) = hud_for_progress {
-                    hud.broadcast(HudEvent::UpdateStatus {
-                        status: "downloading".to_string(),
-                        progress,
-                        version: Some(v_for_closure.clone()),
-                        message: Some(format!(
-                            "Завантаження оновлення... ({} KB)",
-                            downloaded_bytes / 1024
-                        )),
-                    });
-                }
+                emit_update_status(
+                    &app_for_progress,
+                    hud_for_progress.as_ref(),
+                    "downloading",
+                    progress,
+                    Some(v_for_closure.clone()),
+                    Some(format!(
+                        "Завантаження оновлення... ({} KB)",
+                        downloaded_bytes / 1024
+                    )),
+                );
             },
             move || {
                 tracing::info!(
                     target: "ghostboard::updater",
                     "Update download completed, extracting and verifying payload"
+                );
+                emit_update_status(
+                    &app_for_finish,
+                    hud_for_finish.as_ref(),
+                    "installing",
+                    Some(1.0),
+                    Some(v_for_finish.clone()),
+                    Some("Перевірка підпису та встановлення...".to_string()),
                 );
             },
         )
@@ -203,27 +220,27 @@ pub async fn install_update(app: tauri::AppHandle) -> Result<(), String> {
                 version = %target_version,
                 "Update installed successfully. Application restart required."
             );
-            if let Some(hud) = hud_state.as_deref() {
-                hud.broadcast(HudEvent::UpdateStatus {
-                    status: "installed".to_string(),
-                    progress: Some(1.0),
-                    version: Some(target_version),
-                    message: Some("Оновлення встановлено. Перезапустіть застосунок.".to_string()),
-                });
-            }
+            emit_update_status(
+                &app,
+                hud_state.as_deref(),
+                "installed",
+                Some(1.0),
+                Some(target_version),
+                Some("Оновлення встановлено. Перезапустіть застосунок.".to_string()),
+            );
             Ok(())
         }
         Err(err) => {
             let msg = format!("Failed to download and install update: {}", err);
             tracing::error!(target: "ghostboard::updater", "{}", msg);
-            if let Some(hud) = hud_state.as_deref() {
-                hud.broadcast(HudEvent::UpdateStatus {
-                    status: "error".to_string(),
-                    progress: None,
-                    version: Some(target_version),
-                    message: Some(msg.clone()),
-                });
-            }
+            emit_update_status(
+                &app,
+                hud_state.as_deref(),
+                "error",
+                None,
+                Some(target_version),
+                Some(msg.clone()),
+            );
             Err(msg)
         }
     }

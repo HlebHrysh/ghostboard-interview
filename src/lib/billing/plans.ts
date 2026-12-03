@@ -1,10 +1,12 @@
-import type { Plan } from '@/lib/plans';
+export type Plan = 'free' | 'emergency' | 'pro' | 'lifetime';
 
 export type BillingProvider = 'monobank' | 'lemonsqueezy' | 'stripe' | 'sandbox';
 export type BillingCurrency = 'UAH' | 'USD' | 'EUR';
 export type BillingInterval = 'monthly' | 'annual' | 'one_time';
 export type BillingPlanId = 'pro_monthly' | 'pro_annual' | 'lifetime';
 export type TargetPaidPlan = Extract<Plan, 'pro' | 'lifetime'>;
+
+export const FREE_TRIAL_QUESTIONS = 5;
 
 export interface FreeTierQuotaSpec {
   sessionMinutes: number;
@@ -14,7 +16,7 @@ export interface FreeTierQuotaSpec {
 
 export const FREE_TIER_QUOTAS: FreeTierQuotaSpec = {
   sessionMinutes: 15,
-  aiAnswers: 5,
+  aiAnswers: FREE_TRIAL_QUESTIONS,
   dailySessionsLimit: 3,
 };
 

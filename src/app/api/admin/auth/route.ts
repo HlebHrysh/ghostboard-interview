@@ -1,7 +1,8 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, validateStrictSameOrigin } from '@/lib/rateLimit';
-import { createAdminToken } from '@/lib/adminGuard';
+import { createAdminToken, revokeAdminToken } from '@/lib/adminGuard';
+import { sanitizeRelativePath } from '@/lib/redirectSafety';
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, max-age=0' };
 
@@ -26,7 +27,9 @@ export async function POST(req: NextRequest) {
   }
 
   const body = await req.json().catch(() => ({}));
-  const { password } = body;
+  const { password, from } = body as { password?: unknown; from?: unknown };
+  // Only same-origin relative paths may be used as post-login redirect targets.
+  const redirectTo = sanitizeRelativePath(typeof from === 'string' ? from : null, '/admin');
 
   if (!password || typeof password !== 'string') {
     return NextResponse.json({ error: "Пароль обов'язковий" }, { status: 400, headers: NO_STORE_HEADERS });
@@ -43,7 +46,7 @@ export async function POST(req: NextRequest) {
   }
 
   const token = await createAdminToken();
-  const res = NextResponse.json({ success: true }, { headers: NO_STORE_HEADERS });
+  const res = NextResponse.json({ success: true, redirectTo }, { headers: NO_STORE_HEADERS });
   res.cookies.set('ghostboard_admin_session', token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
@@ -57,6 +60,13 @@ export async function POST(req: NextRequest) {
 export async function DELETE(req: NextRequest) {
   if (!validateStrictSameOrigin(req)) {
     return NextResponse.json({ error: 'Forbidden origin' }, { status: 403, headers: NO_STORE_HEADERS });
+  }
+
+  // Server-side invalidation: the stateless HMAC token is denylisted for its remaining
+  // lifetime so a copied/stolen cookie cannot be replayed after logout.
+  const existing = req.cookies.get('ghostboard_admin_session')?.value;
+  if (existing) {
+    await revokeAdminToken(existing);
   }
 
   const res = NextResponse.json({ success: true }, { headers: NO_STORE_HEADERS });

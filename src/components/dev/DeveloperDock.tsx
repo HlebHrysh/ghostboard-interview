@@ -25,6 +25,7 @@ import {
 } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  buildDualStreamDevPayload,
   DEV_SCENARIO_PRESETS,
   dispatchCopilotInjectEvent,
   executeDevAction,
@@ -177,11 +178,13 @@ export function DeveloperDock({
       const res = await fetch('/api/ai/dual-stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: preset.text,
-          mode: preset.mode,
-          language: 'auto',
-        }),
+        body: JSON.stringify(
+          buildDualStreamDevPayload({
+            question: preset.text,
+            mode: preset.mode,
+            language: 'auto',
+          })
+        ),
       });
       const ttftMs = Math.round(performance.now() - started);
       if (!res.ok || !res.body) {
@@ -459,7 +462,7 @@ export function DeveloperDock({
                           key={ent.label}
                           className={`px-2 py-0.5 rounded-md text-[10px] border ${
                             ent.on
-                              ? 'bg-emerald-500/10 text-emerald-300 border-emerald-400/25'
+                              ? 'bg-red-500/15 text-red-200 border-red-400/30'
                               : 'bg-zinc-900 text-zinc-500 border-white/10 line-through'
                           }`}
                         >
@@ -528,7 +531,7 @@ export function DeveloperDock({
 
                     <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.08]">
                       <div className="text-[10px] text-zinc-400 flex items-center gap-1">
-                        <KeyRound className="w-3 h-3 text-emerald-300" />
+                        <KeyRound className="w-3 h-3 text-red-400" />
                         <span>Deepgram / Groq</span>
                       </div>
                       <div className="text-[11px] font-bold text-white mt-1">
@@ -536,7 +539,7 @@ export function DeveloperDock({
                         <span
                           className={
                             telemetry?.ai.deepgram.configured
-                              ? 'text-emerald-300'
+                              ? 'text-red-300'
                               : 'text-rose-400'
                           }
                         >
@@ -548,7 +551,7 @@ export function DeveloperDock({
                         <span
                           className={
                             telemetry?.ai.groq.configured
-                              ? 'text-emerald-300'
+                              ? 'text-red-300'
                               : 'text-zinc-500'
                           }
                         >
@@ -607,8 +610,8 @@ export function DeveloperDock({
                               m.circuitBroken
                                 ? 'bg-rose-500/15 text-rose-300'
                                 : m.status === 'primary_fast'
-                                ? 'bg-cyan-500/15 text-cyan-300'
-                                : 'bg-emerald-500/15 text-emerald-300'
+                                ? 'bg-white/10 text-zinc-100'
+                                : 'bg-red-500/15 text-red-200'
                             }`}
                           >
                             {m.circuitBroken ? 'COOLDOWN' : `${m.healthScore}%`}
@@ -788,7 +791,7 @@ export function DeveloperDock({
                   <div className="p-3 rounded-xl bg-white/[0.03] border border-white/[0.08] space-y-1.5">
                     <div className="flex items-center justify-between text-[10px]">
                       <span className="font-bold text-zinc-300 flex items-center gap-1">
-                        <Activity className="w-3 h-3 text-emerald-300" />
+                        <Activity className="w-3 h-3 text-red-400" />
                         <span>Companion SSE State</span>
                       </span>
                       <span className="text-zinc-400">

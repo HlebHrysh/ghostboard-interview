@@ -14,14 +14,13 @@
     "baseUrl": ".",
     "paths": {
       "@/*": ["./src/*"],
-      "@shared/*": ["../src/*"],
-      "@shared-types/*": ["../src/types/*"],
-      "@shared-lib/*": ["../src/lib/*"]
+      "@shared/*": ["../shared/*"]
     }
   },
   "include": [
     "src/**/*.ts",
     "src/**/*.tsx",
+    "../shared/**/*.ts",
     "vite.config.ts"
   ],
   "exclude": [

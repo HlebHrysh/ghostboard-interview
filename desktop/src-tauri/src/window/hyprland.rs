@@ -8,6 +8,7 @@
 
 use serde::{Deserialize, Serialize};
 use std::process::Command;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 /// Exact title of the HUD window (must match `HUD_TITLE` in `window::hud`).
 pub const HUD_WINDOW_TITLE: &str = "Ghostboard HUD";
@@ -33,16 +34,17 @@ pub fn is_wayland() -> bool {
 }
 
 /// Legacy (`windowrulev2`) rule bodies applied to the HUD, e.g. `float, title:^(Ghostboard HUD)$`.
+/// `noscreenshare` blanks the HUD in portal / screencopy captures (OBS, Zoom, Meet, ...).
 pub fn hud_windowrulev2_rules() -> Vec<String> {
     let sel = hud_title_selector();
-    ["float", "pin", "noblur", "noshadow", "noborder"]
+    ["float", "pin", "noblur", "noshadow", "noborder", "noscreenshare"]
         .iter()
         .map(|effect| format!("{}, {}", effect, sel))
         .collect()
 }
 
 /// Hyprland >= 0.53 dropped `windowrulev2` in favour of `windowrule` with `match:` props.
-/// Same five effects, new syntax; used only as a fallback when the legacy keyword is rejected.
+/// Same effects, new syntax; used only as a fallback when the legacy keyword is rejected.
 pub fn hud_windowrule_modern_rules() -> Vec<String> {
     let m = format!("match:title ^({})$", HUD_WINDOW_TITLE);
     vec![
@@ -51,7 +53,19 @@ pub fn hud_windowrule_modern_rules() -> Vec<String> {
         format!("no_blur on, {}", m),
         format!("no_shadow on, {}", m),
         format!("border_size 0, {}", m),
+        format!("no_screen_share on, {}", m),
     ]
+}
+
+/// Index of the `noscreenshare` rule inside the rule lists above.
+const NOSCREENSHARE_RULE_IDX: usize = 5;
+
+/// Set once the compositor has accepted the `noscreenshare` window rule for the HUD.
+static NOSCREENSHARE_ACTIVE: AtomicBool = AtomicBool::new(false);
+
+/// `true` when Hyprland confirmed the HUD `noscreenshare` rule (screen-share invisibility).
+pub fn noscreenshare_active() -> bool {
+    NOSCREENSHARE_ACTIVE.load(Ordering::Relaxed)
 }
 
 /// Outcome of pushing the rule batch to the compositor.
@@ -60,56 +74,51 @@ pub struct HyprlandReport {
     pub detected: bool,
     pub rules_applied: u32,
     pub rules_failed: u32,
+    pub noscreenshare: bool,
     pub errors: Vec<String>,
 }
 
-/// Tries to register dynamic window rules using Hyprland >= 0.50 Lua `hyprctl eval` API.
-fn run_eval_rules() -> Result<(), String> {
-    let script = r#"
-        if hl and hl.window_rule then
-            pcall(hl.window_rule, {"float on", "match:title ^(Ghostboard HUD)$"})
-            pcall(hl.window_rule, {"pin on", "match:title ^(Ghostboard HUD)$"})
-            pcall(hl.window_rule, {"no_blur on", "match:title ^(Ghostboard HUD)$"})
-            pcall(hl.window_rule, {"no_shadow on", "match:title ^(Ghostboard HUD)$"})
-            pcall(hl.window_rule, {"border_size 0", "match:title ^(Ghostboard HUD)$"})
-            return "ok"
-        end
-        error("hl.window_rule not found")
-    "#;
-    let output = Command::new("hyprctl")
-        .args(["eval", script])
-        .output()
-        .map_err(|e| format!("hyprctl eval unavailable: {}", e))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if output.status.success() && (stdout.eq_ignore_ascii_case("ok") || stdout.contains("ok")) {
-        Ok(())
-    } else {
-        Err(format!("hyprctl eval rejected: {}", stdout))
-    }
+/// Builds a `hyprctl --batch` payload applying `rules` with the given `keyword`.
+pub fn format_keyword_batch(keyword: &str, rules: &[String]) -> String {
+    rules
+        .iter()
+        .map(|r| format!("keyword {} {}", keyword, r))
+        .collect::<Vec<_>>()
+        .join(" ; ")
 }
 
-/// Runs `hyprctl keyword <keyword> <rule>` (legacy fallback).
-fn run_keyword(keyword: &str, rule: &str) -> Result<(), String> {
+/// Runs a single `hyprctl --batch` invocation and returns one result string per command.
+fn run_batch(batch: &str) -> Result<Vec<String>, String> {
     let output = Command::new("hyprctl")
-        .args(["keyword", keyword, rule])
+        .args(["--batch", batch])
         .output()
         .map_err(|e| format!("hyprctl unavailable: {}", e))?;
-    let stdout = String::from_utf8_lossy(&output.stdout).trim().to_string();
-    if output.status.success() && stdout.eq_ignore_ascii_case("ok") {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        Err(format!(
-            "hyprctl keyword {} \"{}\" -> {}",
-            keyword,
-            rule,
-            if stdout.is_empty() { stderr } else { stdout }
-        ))
+    if !output.status.success() {
+        return Err(format!(
+            "hyprctl --batch failed: {}",
+            String::from_utf8_lossy(&output.stderr).trim()
+        ));
     }
+    Ok(parse_batch_output(&String::from_utf8_lossy(&output.stdout)))
 }
 
-/// Applies the float / pin / noblur / noshadow / noborder rule batch for the HUD window.
-/// No-op (detected = false) outside Hyprland. Safe to call repeatedly.
+/// `hyprctl --batch` prints one reply per command, separated by newlines.
+fn parse_batch_output(stdout: &str) -> Vec<String> {
+    stdout
+        .lines()
+        .map(|l| l.trim())
+        .filter(|l| !l.is_empty())
+        .map(|l| l.to_string())
+        .collect()
+}
+
+fn reply_ok(reply: Option<&String>) -> bool {
+    reply.map(|r| r.eq_ignore_ascii_case("ok")).unwrap_or(false)
+}
+
+/// Applies the float / pin / noblur / noshadow / noborder / noscreenshare rules for the HUD
+/// using at most two `hyprctl --batch` spawns (legacy syntax, then the modern syntax only for
+/// the rules the legacy parser rejected). No-op (detected = false) outside Hyprland.
 pub fn apply_hud_rules() -> HyprlandReport {
     let mut report = HyprlandReport::default();
     if !is_hyprland() {
@@ -117,95 +126,109 @@ pub fn apply_hud_rules() -> HyprlandReport {
     }
     report.detected = true;
 
-    // 1. First attempt: Modern Hyprland Lua evaluation (`hyprctl eval`)
-    if let Ok(()) = run_eval_rules() {
-        report.rules_applied = 5;
-        tracing::info!(target: "ghostboard::hyprland", "Applied 5 HUD window rules via Hyprland Lua eval");
-        return report;
-    }
-
-    // 2. Second attempt: Legacy keyword parsers (windowrulev2 / windowrule) without WARN spam
     let legacy = hud_windowrulev2_rules();
     let modern = hud_windowrule_modern_rules();
+    let mut accepted = vec![false; legacy.len()];
 
-    for (legacy_rule, modern_rule) in legacy.iter().zip(modern.iter()) {
-        let result = run_keyword("windowrulev2", legacy_rule)
-            .or_else(|first_err| run_keyword("windowrule", modern_rule).map_err(|e| format!("{first_err}; {e}")));
-        match result {
-            Ok(()) => report.rules_applied += 1,
-            Err(e) => {
-                report.rules_failed += 1;
-                // Debug log only to prevent console spam on non-legacy parsers
-                tracing::debug!(target: "ghostboard::hyprland", "{}", e);
-                report.errors.push(e);
+    match run_batch(&format_keyword_batch("windowrulev2", &legacy)) {
+        Ok(replies) => {
+            for (i, ok) in accepted.iter_mut().enumerate() {
+                *ok = reply_ok(replies.get(i));
             }
+        }
+        Err(e) => report.errors.push(e),
+    }
+
+    let missing: Vec<usize> = (0..legacy.len()).filter(|i| !accepted[*i]).collect();
+    if !missing.is_empty() {
+        let rules: Vec<String> = missing.iter().map(|i| modern[*i].clone()).collect();
+        match run_batch(&format_keyword_batch("windowrule", &rules)) {
+            Ok(replies) => {
+                for (n, idx) in missing.iter().enumerate() {
+                    if reply_ok(replies.get(n)) {
+                        accepted[*idx] = true;
+                    } else {
+                        let reply = replies.get(n).cloned().unwrap_or_default();
+                        report.errors.push(format!("rule \"{}\" rejected: {}", legacy[*idx], reply));
+                    }
+                }
+            }
+            Err(e) => report.errors.push(e),
         }
     }
 
+    report.rules_applied = accepted.iter().filter(|a| **a).count() as u32;
+    report.rules_failed = accepted.len() as u32 - report.rules_applied;
+    report.noscreenshare = accepted[NOSCREENSHARE_RULE_IDX];
+    NOSCREENSHARE_ACTIVE.store(report.noscreenshare, Ordering::Relaxed);
+
+    for e in &report.errors {
+        tracing::debug!(target: "ghostboard::hyprland", "{}", e);
+    }
     tracing::info!(
         target: "ghostboard::hyprland",
         applied = report.rules_applied,
         failed = report.rules_failed,
+        noscreenshare = report.noscreenshare,
         "Hyprland HUD window rules pushed"
     );
     report
 }
 
-/// Applies direct window properties via `hyprctl dispatch` and `setprop` after window creation.
+#[derive(Debug, Deserialize)]
+struct HyprClient {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    floating: bool,
+    #[serde(default)]
+    pinned: bool,
+}
+
+/// Looks up the HUD window in `hyprctl -j clients` output.
+fn parse_hud_client(json: &str) -> Option<HyprClient> {
+    let clients: Vec<HyprClient> = serde_json::from_str(json).ok()?;
+    clients.into_iter().find(|c| c.title == HUD_WINDOW_TITLE)
+}
+
+fn query_json(arg: &str) -> Option<String> {
+    let out = Command::new("hyprctl").args(["-j", arg]).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    Some(String::from_utf8_lossy(&out.stdout).to_string())
+}
+
+/// Builds the `hyprctl --batch` payload that floats / pins / styles / moves the HUD.
+/// `setfloating` / `pin` are only emitted when needed because `pin` is a toggle.
+pub fn format_properties_batch(x: i32, y: i32, needs_float: bool, needs_pin: bool) -> String {
+    let sel = hud_title_selector();
+    let mut cmds: Vec<String> = Vec::new();
+    if needs_float {
+        cmds.push(format!("dispatch setfloating {}", sel));
+    }
+    if needs_pin {
+        cmds.push(format!("dispatch pin {}", sel));
+    }
+    for prop in ["noblur", "noshadow", "noborder"] {
+        cmds.push(format!("setprop {} {} 1", sel, prop));
+    }
+    cmds.push(format!("dispatch movewindowpixel exact {} {},{}", x, y, sel));
+    cmds.join(" ; ")
+}
+
+/// Applies direct window properties after window creation with a single batched call
+/// (plus one `clients` query to avoid toggling an already pinned window).
 pub fn dispatch_hud_window_properties(x: i32, y: i32) {
     if !is_hyprland() {
         return;
     }
-
-    let sel = hud_title_selector();
-
-    // 1. Dispatch commands
-    let dispatch_cmds = [
-        format!("setfloating {}", sel),
-        format!("pin {}", sel),
-        format!("setprop {} noblur 1", sel),
-        format!("setprop {} noshadow 1", sel),
-        format!("setprop {} noborder 1", sel),
-        format!("movewindowpixel exact {} {},{}", x, y, sel),
-    ];
-
-    for cmd in dispatch_cmds {
-        let _ = Command::new("hyprctl")
-            .args(["dispatch", &cmd])
-            .output();
-    }
-
-    // 2. Direct setprop commands
-    let props = [
-        ("noblur", "1"),
-        ("noshadow", "1"),
-        ("noborder", "1"),
-    ];
-    for (prop, val) in props {
-        let _ = Command::new("hyprctl")
-            .args(["setprop", &sel, prop, val])
-            .output();
-    }
-
-    // 3. Lua-based direct address properties if available
-    let lua_script = format!(r#"
-        if hl and hl.get_windows then
-            for _, w in ipairs(hl.get_windows()) do
-                if w.title and string.find(w.title, "Ghostboard HUD") then
-                    if hl.dsp and hl.dsp.window then
-                        pcall(hl.dsp.window.float, w.address)
-                        pcall(hl.dsp.window.pin, w.address)
-                        pcall(hl.dsp.window.set_prop, w.address, "noblur", 1)
-                        pcall(hl.dsp.window.set_prop, w.address, "noshadow", 1)
-                        pcall(hl.dsp.window.set_prop, w.address, "noborder", 1)
-                    end
-                end
-            end
-        end
-    "#);
-    let _ = Command::new("hyprctl")
-        .args(["eval", &lua_script])
-        .output();
+    let client = query_json("clients").and_then(|j| parse_hud_client(&j));
+    let (needs_float, needs_pin) = match client {
+        Some(c) => (!c.floating, !c.pinned),
+        None => return, // window not mapped yet; caller retries
+    };
+    let _ = run_batch(&format_properties_batch(x, y, needs_float, needs_pin));
 }
 
 /// Top-centre placement in Hyprland layout (logical) coordinates for a monitor described by
@@ -271,20 +294,25 @@ pub fn place_hud_top_center(width: u32, height: u32, top_padding: f64) {
         return;
     }
     std::thread::spawn(move || {
+        // Each attempt costs 2 queries + 1 batched write (3 spawns) instead of ~11; we stop
+        // as soon as the HUD is mapped and the batch has been delivered.
         for delay_ms in [120u64, 260, 520, 900] {
             std::thread::sleep(std::time::Duration::from_millis(delay_ms));
-            let monitor = Command::new("hyprctl")
-                .args(["-j", "monitors"])
-                .output()
-                .ok()
-                .and_then(|o| parse_focused_monitor(&String::from_utf8_lossy(&o.stdout)));
-            let (x, y) = match monitor {
-                Some(m) => compute_top_center(m.x, m.y, m.width, m.scale, width as f64, top_padding),
-                None => continue,
+            let Some(client) = query_json("clients").and_then(|j| parse_hud_client(&j)) else {
+                continue;
             };
-            let batch = format_place_batch(x, y, width, height);
-            let _ = Command::new("hyprctl").args(["--batch", &batch]).output();
-            dispatch_hud_window_properties(x, y);
+            let Some(m) = query_json("monitors").and_then(|j| parse_focused_monitor(&j)) else {
+                continue;
+            };
+            let (x, y) = compute_top_center(m.x, m.y, m.width, m.scale, width as f64, top_padding);
+            let batch = format!(
+                "{} ; {}",
+                format_place_batch(x, y, width, height),
+                format_properties_batch(x, y, !client.floating, !client.pinned)
+            );
+            if run_batch(&batch).is_ok() {
+                break;
+            }
         }
     });
 }
@@ -304,6 +332,7 @@ mod tests {
                 "noblur, title:^(Ghostboard HUD)$",
                 "noshadow, title:^(Ghostboard HUD)$",
                 "noborder, title:^(Ghostboard HUD)$",
+                "noscreenshare, title:^(Ghostboard HUD)$",
             ]
         );
     }
@@ -314,6 +343,36 @@ mod tests {
         assert_eq!(rules.len(), hud_windowrulev2_rules().len());
         assert!(rules.iter().all(|r| r.contains("match:title ^(Ghostboard HUD)$")));
         assert!(rules.iter().all(|r| !r.contains("Office")));
+    }
+
+    #[test]
+    fn keyword_batch_is_single_command_line() {
+        let b = format_keyword_batch("windowrulev2", &hud_windowrulev2_rules());
+        assert_eq!(b.matches(" ; ").count(), 5);
+        assert!(b.contains("keyword windowrulev2 noscreenshare, title:^(Ghostboard HUD)$"));
+    }
+
+    #[test]
+    fn properties_batch_skips_toggles_when_already_set() {
+        let b = format_properties_batch(10, 20, false, false);
+        assert!(!b.contains("pin") && !b.contains("setfloating"));
+        assert!(b.contains("movewindowpixel exact 10 20,"));
+        let b = format_properties_batch(10, 20, true, true);
+        assert!(b.contains("dispatch pin") && b.contains("dispatch setfloating"));
+    }
+
+    #[test]
+    fn hud_client_is_found_by_title() {
+        let json = r#"[{"title":"Other","floating":false,"pinned":false},
+                       {"title":"Ghostboard HUD","floating":true,"pinned":false}]"#;
+        let c = parse_hud_client(json).expect("hud");
+        assert!(c.floating && !c.pinned);
+        assert!(parse_hud_client("[]").is_none());
+    }
+
+    #[test]
+    fn batch_output_is_split_per_command() {
+        assert_eq!(parse_batch_output("ok\nok\n\nerr"), vec!["ok", "ok", "err"]);
     }
 
     #[test]

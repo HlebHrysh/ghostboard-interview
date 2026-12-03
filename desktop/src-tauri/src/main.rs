@@ -7,10 +7,11 @@ pub mod ipc;
 pub mod llm;
 pub mod stt;
 pub mod updater;
+pub mod paths;
 pub mod vision_radar;
 pub mod window;
 
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use tauri::{Emitter, Manager, WebviewWindow};
 use crate::auth::AuthManager;
 use crate::ipc::events::HudEvent;
@@ -103,11 +104,9 @@ fn align_to_active_display(
 /// Native command to capture active display and return base64 PNG with dimensions
 #[tauri::command]
 async fn capture_screen() -> Result<crate::window::ScreenCaptureResult, String> {
-    tauri::async_runtime::spawn_blocking(|| {
-        crate::window::screenshot::capture_screen_native()
-    })
-    .await
-    .map_err(|e| format!("Screen capture failed: {}", e))
+    tauri::async_runtime::spawn_blocking(crate::window::screenshot::capture_screen_native)
+        .await
+        .map_err(|e| format!("Screen capture failed: {}", e))?
 }
 
 /// Enables or disables the background perceptual dHash screen radar watcher.
@@ -129,11 +128,9 @@ async fn consume_radar_snapshot(
         return Ok(Some(cached));
     }
 
-    let cap = tauri::async_runtime::spawn_blocking(|| {
-        crate::window::screenshot::capture_screen_native()
-    })
-    .await
-    .map_err(|e| format!("Screen capture fallback failed: {}", e))?;
+    let cap = tauri::async_runtime::spawn_blocking(crate::window::screenshot::capture_screen_native)
+        .await
+        .map_err(|e| format!("Screen capture fallback failed: {}", e))??;
 
     Ok(Some(vision_radar::RadarDetectionPayload {
         detection_id: format!("fallback-{}", vision_radar::now_epoch_ms()),
@@ -266,14 +263,24 @@ struct EnvironmentInfo {
     platform: String,
     wayland: bool,
     hyprland: bool,
+    /// `true` only when the platform/compositor really hides the HUD from screen sharing.
+    stealth_supported: bool,
+    stealth_method: String,
+    stealth_note: String,
+    app_version: String,
 }
 
 #[tauri::command]
 fn get_environment_info() -> EnvironmentInfo {
+    let cap = crate::window::stealth_capability();
     EnvironmentInfo {
         platform: std::env::consts::OS.to_string(),
         wayland: crate::window::hyprland::is_wayland(),
         hyprland: crate::window::hyprland::is_hyprland(),
+        stealth_supported: cap.supported,
+        stealth_method: cap.method,
+        stealth_note: cap.note,
+        app_version: env!("CARGO_PKG_VERSION").to_string(),
     }
 }
 
@@ -315,7 +322,7 @@ fn window_control(window: WebviewWindow, action: String) -> Result<(), String> {
             }
             "toggle_maximize" => {
                 if window.is_maximized().unwrap_or(false) {
-                    let _ = window.unminimize();
+                    let _ = window.unmaximize();
                 } else {
                     let _ = window.maximize();
                 }
@@ -536,6 +543,40 @@ async fn trigger_manual_answer(
     Ok(())
 }
 
+/// Bootstraps the LLM orchestrator from environment keys only when no runtime key is set yet.
+async fn ensure_llm_config_from_env(llm_orchestrator: &LlmOrchestrator) {
+    if llm_orchestrator.has_api_key().await {
+        return;
+    }
+    load_env_files();
+    let env_key = |name: &str| {
+        std::env::var(name)
+            .ok()
+            .map(|k| k.trim().to_string())
+            .filter(|k| !k.is_empty())
+    };
+    let cfg = if let Some(k) = env_key("GEMINI_API_KEY") {
+        Some((crate::llm::client::LlmProviderType::Gemini, k, crate::llm::client::GEMINI_FLASH_MODELS[0].to_string()))
+    } else if let Some(k) = env_key("GROQ_API_KEY") {
+        Some((crate::llm::client::LlmProviderType::Groq, k, "llama-3.3-70b-versatile".to_string()))
+    } else if let Some(k) = env_key("OPENAI_API_KEY") {
+        Some((crate::llm::client::LlmProviderType::OpenAI, k, "gpt-4o-mini".to_string()))
+    } else {
+        None
+    };
+    if let Some((provider, api_key, model)) = cfg {
+        llm_orchestrator
+            .set_config(crate::llm::client::LlmConfig {
+                provider,
+                api_key,
+                model,
+                endpoint_url: None,
+                cascade_mode: crate::llm::client::LlmCascadeMode::HedgedRace,
+            })
+            .await;
+    }
+}
+
 /// Streams AI answer directly from Rust (supporting manual input, test question, and offline fallback)
 #[tauri::command]
 async fn stream_ai_answer(
@@ -552,50 +593,9 @@ async fn stream_ai_answer(
         return Ok(String::new());
     }
 
-    // 1. Always ensure environment variables from .env / .env.local are refreshed
-    load_env_files();
-
-    // 2. Discover and configure keys (prioritizing GEMINI_API_KEY)
-    if let Ok(key) = std::env::var("GEMINI_API_KEY") {
-        let trimmed = key.trim().to_string();
-        if !trimmed.is_empty() {
-            llm_orchestrator
-                .set_config(crate::llm::client::LlmConfig {
-                    provider: crate::llm::client::LlmProviderType::Gemini,
-                    api_key: trimmed,
-                    model: crate::llm::client::GEMINI_FLASH_MODELS[0].to_string(),
-                    endpoint_url: None,
-                    cascade_mode: crate::llm::client::LlmCascadeMode::HedgedRace,
-                })
-                .await;
-        }
-    } else if let Ok(key) = std::env::var("GROQ_API_KEY") {
-        let trimmed = key.trim().to_string();
-        if !trimmed.is_empty() {
-            llm_orchestrator
-                .set_config(crate::llm::client::LlmConfig {
-                    provider: crate::llm::client::LlmProviderType::Groq,
-                    api_key: trimmed,
-                    model: "llama-3.3-70b-versatile".to_string(),
-                    endpoint_url: None,
-                    cascade_mode: crate::llm::client::LlmCascadeMode::HedgedRace,
-                })
-                .await;
-        }
-    } else if let Ok(key) = std::env::var("OPENAI_API_KEY") {
-        let trimmed = key.trim().to_string();
-        if !trimmed.is_empty() {
-            llm_orchestrator
-                .set_config(crate::llm::client::LlmConfig {
-                    provider: crate::llm::client::LlmProviderType::OpenAI,
-                    api_key: trimmed,
-                    model: "gpt-4o-mini".to_string(),
-                    endpoint_url: None,
-                    cascade_mode: crate::llm::client::LlmCascadeMode::HedgedRace,
-                })
-                .await;
-        }
-    }
+    // Runtime keys (configure_copilot_keys / startup auto-config) win. Only fall back to env keys
+    // when the orchestrator has no key yet, so we never wipe user-configured credentials.
+    ensure_llm_config_from_env(&llm_orchestrator).await;
 
     // 3. Stream direct answer via LlmOrchestrator
     llm_orchestrator
@@ -607,6 +607,28 @@ async fn stream_ai_answer(
             candidate_profile,
             history,
             (*hud_state).clone(),
+        )
+        .await
+}
+
+/// Explains a single clicked code line via AI without disturbing the active HUD card.
+#[tauri::command]
+async fn explain_line(
+    line_text: String,
+    code_context: Option<String>,
+    code_lang: Option<String>,
+    output_language: Option<String>,
+    helper_language: Option<String>,
+    llm_orchestrator: tauri::State<'_, Arc<LlmOrchestrator>>,
+) -> Result<String, String> {
+    ensure_llm_config_from_env(&llm_orchestrator).await;
+    llm_orchestrator
+        .explain_line_direct(
+            &line_text,
+            code_context.as_deref(),
+            code_lang.as_deref(),
+            output_language,
+            helper_language,
         )
         .await
 }
@@ -682,6 +704,8 @@ async fn configure_copilot_keys(
     llm_orchestrator: tauri::State<'_, Arc<LlmOrchestrator>>,
 ) -> Result<(), String> {
     if let Some(key) = deepgram_key.map(|s| s.trim().to_string()).filter(|s| !s.is_empty()) {
+        // Explicit (long-lived) key: stop the ephemeral-token refresher from overriding it.
+        STATIC_DEEPGRAM_KEY.store(true, std::sync::atomic::Ordering::SeqCst);
         stt_orchestrator.start(&key, None).await?;
     }
 
@@ -764,22 +788,23 @@ async fn export_markdown(
     let dir = std::env::var("XDG_DOCUMENTS_DIR")
         .or_else(|_| std::env::var("XDG_DOWNLOAD_DIR"))
         .map(std::path::PathBuf::from)
-        .or_else(|_| {
-            std::env::var("HOME").map(|h| {
-                let doc = std::path::PathBuf::from(&h).join("Documents");
+        .ok()
+        .or_else(|| {
+            crate::paths::home_dir().map(|h| {
+                let doc = h.join("Documents");
                 if doc.is_dir() {
                     doc
                 } else {
-                    let dl = std::path::PathBuf::from(&h).join("Downloads");
+                    let dl = h.join("Downloads");
                     if dl.is_dir() {
                         dl
                     } else {
-                        std::path::PathBuf::from(h)
+                        h
                     }
                 }
             })
         })
-        .unwrap_or_else(|_| std::env::temp_dir());
+        .unwrap_or_else(std::env::temp_dir);
     let path = dir.join(safe_name);
     tokio::fs::write(&path, content).await.map_err(|e| e.to_string())?;
     Ok(path.to_string_lossy().to_string())
@@ -831,54 +856,6 @@ pub fn open_system_browser(url: &str) -> std::io::Result<()> {
 #[tauri::command]
 fn open_browser(url: String) -> Result<(), String> {
     open_system_browser(&url).map_err(|e| e.to_string())
-}
-
-/// Initiates OAuth 2.0 PKCE flow and opens system browser
-#[tauri::command]
-async fn start_pkce_login(
-    base_url: Option<String>,
-    auth_manager: tauri::State<'_, Arc<AuthManager>>,
-) -> Result<crate::auth::PkceLoginResponse, String> {
-    let res = auth_manager.start_pkce_login(base_url.as_deref())?;
-    let _ = open_system_browser(&res.auth_url);
-    Ok(res)
-}
-
-/// Exchanges authorization code from deep-link callback for tokens and stores them in OS Keyring
-#[tauri::command]
-async fn handle_deep_link_code(
-    code: String,
-    state: String,
-    auth_manager: tauri::State<'_, Arc<AuthManager>>,
-    hud_state: tauri::State<'_, HudChannelState>,
-) -> Result<crate::auth::keyring::StoredSession, String> {
-    let session = auth_manager.handle_callback(&code, &state, None).await?;
-    hud_state.broadcast(HudEvent::AuthChanged {
-        authenticated: true,
-        user: Some(serde_json::json!({
-            "id": session.user_id,
-            "email": session.email,
-            "plan": session.plan,
-        })),
-        plan: session.plan.clone(),
-    });
-    Ok(session)
-}
-
-/// Starts RFC 8628 Device Code authorization flow and displays 6-char code
-#[tauri::command]
-async fn start_device_code_flow(
-    base_url: Option<String>,
-    auth_manager: tauri::State<'_, Arc<AuthManager>>,
-    hud_state: tauri::State<'_, HudChannelState>,
-) -> Result<crate::auth::device_code::DeviceCodeResponse, String> {
-    let resp = auth_manager.start_device_code_flow(base_url.as_deref())?;
-    hud_state.broadcast(HudEvent::DeviceCodePending {
-        user_code: resp.user_code.clone(),
-        verification_uri: resp.verification_uri.clone(),
-        expires_in_sec: resp.expires_in,
-    });
-    Ok(resp)
 }
 
 /// Retrieves current cached auth and subscription status
@@ -961,6 +938,57 @@ fn logout(
 // Real-Time Audio & Copilot Streaming Pipeline Wiring
 // ============================================================================
 
+/// Handle to the `ghostboard-audio-dsp` OS thread. `shutdown` signals the thread over a channel
+/// and joins it so the thread (and the audio engine it polls) never outlives the app.
+pub struct PipelineHandle {
+    shutdown_tx: std::sync::mpsc::Sender<()>,
+    dsp_thread: Option<std::thread::JoinHandle<()>>,
+}
+
+impl PipelineHandle {
+    /// Signals the DSP thread to stop and waits (bounded) for it to exit.
+    pub fn shutdown(&mut self) {
+        let _ = self.shutdown_tx.send(());
+        if let Some(handle) = self.dsp_thread.take() {
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while !handle.is_finished() && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            if handle.is_finished() {
+                let _ = handle.join();
+            } else {
+                tracing::warn!(target: "ghostboard::audio", "DSP thread did not stop within 2s; detaching");
+            }
+        }
+    }
+}
+
+/// Managed state holding the running pipeline so it can be shut down on app exit / restart.
+#[derive(Default)]
+pub struct PipelineState(Mutex<Option<PipelineHandle>>);
+
+impl PipelineState {
+    pub fn install(&self, handle: PipelineHandle) {
+        let previous = match self.0.lock() {
+            Ok(mut g) => g.replace(handle),
+            Err(p) => p.into_inner().replace(handle),
+        };
+        if let Some(mut old) = previous {
+            old.shutdown();
+        }
+    }
+
+    pub fn shutdown(&self) {
+        let taken = match self.0.lock() {
+            Ok(mut g) => g.take(),
+            Err(p) => p.into_inner().take(),
+        };
+        if let Some(mut h) = taken {
+            h.shutdown();
+        }
+    }
+}
+
 /// Coordinates the live pipeline:
 /// AudioEngine ticks -> Silero VAD -> Deepgram STT -> Normalizer -> EoT Detector -> Speculative LLM -> Channel<HudEvent>
 pub fn spawn_copilot_pipeline(
@@ -969,7 +997,7 @@ pub fn spawn_copilot_pipeline(
     stt_orchestrator: Arc<SttOrchestrator>,
     llm_orchestrator: Arc<LlmOrchestrator>,
     mut transcript_rx: tokio::sync::mpsc::Receiver<crate::stt::deepgram::TranscriptToken>,
-) {
+) -> PipelineHandle {
     #[derive(Default)]
     struct SpeechTracker {
         last_text: String,
@@ -1008,6 +1036,16 @@ pub fn spawn_copilot_pipeline(
     tokio::spawn(async move {
         while let Some(token) = transcript_rx.recv().await {
             let is_candidate = token.speaker == "candidate" || token.speaker == "Ви";
+            // Strict isolation: in interviewer-only mode a stray mic ("candidate") token (late socket
+            // flush after a mode switch) must never reach the transcript or the AI.
+            if is_candidate
+                && matches!(
+                    get_explicit_listen_mode().as_str(),
+                    "interviewer_only" | "interviewer" | "system_only" | "loopback" | "loopback_only" | "system"
+                )
+            {
+                continue;
+            }
             let speaker_tag = if is_candidate {
                 "candidate".to_string()
             } else {
@@ -1213,12 +1251,22 @@ pub fn spawn_copilot_pipeline(
     let audio_state_dsp = audio_state.clone();
     let hud_for_dsp = hud_state.clone();
 
-    std::thread::Builder::new()
+    let (shutdown_tx, shutdown_rx) = std::sync::mpsc::channel::<()>();
+    let dsp_thread = std::thread::Builder::new()
         .name("ghostboard-audio-dsp".into())
         .spawn(move || {
             let mut last_audio_error_at: Option<std::time::Instant> = None;
             loop {
-                std::thread::sleep(std::time::Duration::from_millis(30));
+                // Doubles as the 30ms tick: an explicit shutdown message wakes it immediately.
+                match shutdown_rx.recv_timeout(std::time::Duration::from_millis(30)) {
+                    Ok(()) => break,
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {}
+                    // Sender dropped without a signal: keep ticking until the consumer
+                    // channel closes (`dsp_tx.blocking_send` below fails).
+                    Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                        std::thread::sleep(std::time::Duration::from_millis(30));
+                    }
+                }
                 let tick_opt = {
                     let mut engine = match audio_state_dsp.engine.lock() {
                         Ok(guard) => guard,
@@ -1264,6 +1312,10 @@ pub fn spawn_copilot_pipeline(
                     }
                 }
             }
+            if let Ok(mut engine) = audio_state_dsp.engine.lock() {
+                engine.stop();
+            }
+            tracing::info!(target: "ghostboard::audio", "ghostboard-audio-dsp thread stopped");
         })
         .expect("Failed to spawn ghostboard-audio-dsp thread");
 
@@ -1432,6 +1484,11 @@ pub fn spawn_copilot_pipeline(
             }
         }
     });
+
+    PipelineHandle {
+        shutdown_tx,
+        dsp_thread: Some(dsp_thread),
+    }
 }
 
 /// Explicitly loads .env and .env.local from current and parent directories (guaranteed once via OnceLock).
@@ -1522,8 +1579,7 @@ pub(crate) fn load_env_files() {
         }
 
         // Also check user config & data directories ($HOME/.config/ghostboard, $HOME/.local/share/ghostboard)
-        if let Ok(home) = std::env::var("HOME") {
-            let home_path = std::path::PathBuf::from(home);
+        if let Some(home_path) = crate::paths::home_dir() {
             for sub in [".config/ghostboard", ".local/share/ghostboard"] {
                 let dir = home_path.join(sub);
                 for fname in [".env.local", ".env"] {
@@ -1582,6 +1638,11 @@ fn log_key_status(name: &str) {
     };
     tracing::info!(target: "ghostboard::env", "{}: {}", name, status);
 }
+
+/// Set when a long-lived Deepgram key came from env or `configure_copilot_keys`; disables refresh.
+static STATIC_DEEPGRAM_KEY: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+/// Ephemeral Deepgram keys live ~60s; refresh well before expiry.
+const DEEPGRAM_REFRESH_INTERVAL: std::time::Duration = std::time::Duration::from_secs(40);
 
 /// Fallback key retrieval from Ghostboard web backend
 async fn fetch_deepgram_key_from_backend() -> Option<String> {
@@ -1670,6 +1731,36 @@ static SCREEN_SHORTCUTS: std::sync::LazyLock<Vec<tauri_plugin_global_shortcut::S
         scs
     });
 
+/// Routes an incoming `copilot://` or `ghostboard://` URL from `on_open_url`, cold-launch
+/// `get_current()`, or single-instance args without re-emitting `deep-link://new-url`.
+fn dispatch_deep_link_url(app: &tauri::AppHandle, raw_url: &str) {
+    if !raw_url.starts_with("copilot://") && !raw_url.starts_with("ghostboard://") {
+        return;
+    }
+    tracing::info!(target: "ghostboard::main", deep_link = %raw_url, "Handling deep-link");
+    if let Some(window) = app.get_webview_window("main") {
+        let win = window.clone();
+        let app_h = app.clone();
+        let _ = crate::window::run_window_op_on_main_thread(&app_h, move || {
+            let _ = win.show();
+            let _ = win.unminimize();
+            let _ = win.set_focus();
+        });
+    }
+    let _ = app.emit("copilot://deep-link", raw_url.to_string());
+    let _ = app.emit("ghostboard://deep-link", raw_url.to_string());
+
+    if let Ok(url) = url::Url::parse(raw_url) {
+        for (k, v) in url.query_pairs() {
+            if k == "token" {
+                tracing::info!(target: "ghostboard::main", "Received companion pairing token via deep-link");
+                let _ = app.emit("ghostboard://paired-token", v.to_string());
+                break;
+            }
+        }
+    }
+}
+
 fn main() {
     std::panic::set_hook(Box::new(|panic_info| {
         let backtrace = std::backtrace::Backtrace::capture();
@@ -1692,9 +1783,8 @@ fn main() {
             backtrace
         );
         eprintln!("{}", crash_msg);
-        let crash_dir = std::env::var("HOME")
-            .map(|h| std::path::PathBuf::from(h).join(".local/share/ghostboard"))
-            .unwrap_or_else(|_| std::env::temp_dir().join("ghostboard"));
+        let crash_dir = crate::paths::app_data_dir()
+            .unwrap_or_else(|| std::env::temp_dir().join("ghostboard"));
         let _ = std::fs::create_dir_all(&crash_dir);
         let _ = std::fs::write(crash_dir.join("crash.log"), crash_msg);
     }));
@@ -1735,6 +1825,7 @@ fn main() {
     let audio_state = crate::audio::GlobalAudioState::default();
     let auth_manager = Arc::new(AuthManager::new());
     let vision_radar = vision_radar::VisionRadarState::new();
+    let pipeline_state = Arc::new(PipelineState::default());
 
     tauri::Builder::default()
         .plugin(
@@ -1756,52 +1847,8 @@ fn main() {
                 }
                 for arg in &args {
                     if arg.starts_with("copilot://") || arg.starts_with("ghostboard://") {
-                        tracing::info!(target: "ghostboard::main", deep_link = %arg, "Handling deep-link");
+                        // Emitting `deep-link://new-url` notifies both frontend listeners and `on_open_url`.
                         let _ = app.emit("deep-link://new-url", vec![arg.clone()]);
-                        let _ = app.emit("copilot://deep-link", arg.clone());
-                        let _ = app.emit("ghostboard://deep-link", arg.clone());
-
-                        if let Ok(url) = url::Url::parse(arg) {
-                            let mut code = None;
-                            let mut state = None;
-                            let mut token = None;
-                            for (k, v) in url.query_pairs() {
-                                if k == "code" {
-                                    code = Some(v.to_string());
-                                }
-                                if k == "state" {
-                                    state = Some(v.to_string());
-                                }
-                                if k == "token" {
-                                    token = Some(v.to_string());
-                                }
-                            }
-                            if let (Some(c), Some(s)) = (code, state) {
-                                let auth_mgr = app.state::<Arc<AuthManager>>().inner().clone();
-                                let hud_st = app.state::<HudChannelState>().inner().clone();
-                                tauri::async_runtime::spawn(async move {
-                                    match auth_mgr.handle_callback(&c, &s, None).await {
-                                        Ok(session) => {
-                                            hud_st.broadcast(HudEvent::AuthChanged {
-                                                authenticated: true,
-                                                user: Some(serde_json::json!({
-                                                    "id": session.user_id,
-                                                    "email": session.email,
-                                                    "plan": session.plan,
-                                                })),
-                                                plan: session.plan,
-                                            });
-                                        }
-                                        Err(e) => {
-                                            tracing::error!(target: "ghostboard::auth", "Callback handling error: {}", e);
-                                        }
-                                    }
-                                });
-                            } else if let Some(tok) = token {
-                                tracing::info!(target: "ghostboard::main", "Received companion pairing token via deep-link");
-                                let _ = app.emit("ghostboard://paired-token", tok);
-                            }
-                        }
                     }
                 }
                 let _ = app.emit(
@@ -1821,6 +1868,7 @@ fn main() {
         .manage(llm_orchestrator.clone())
         .manage(auth_manager.clone())
         .manage(vision_radar.clone())
+        .manage(pipeline_state.clone())
         .plugin(
             tauri_plugin_global_shortcut::Builder::new()
                 .with_handler(move |app, shortcut, event| {
@@ -1863,6 +1911,7 @@ fn main() {
             let llm_orchestrator = llm_orchestrator.clone();
             let auth_manager = auth_manager.clone();
             let vision_radar = vision_radar.clone();
+            let pipeline_state = pipeline_state.clone();
 
             move |app| {
                 // The main window is the regular "Ghostboard Office" app window. Stealth, alignment and
@@ -1879,6 +1928,26 @@ fn main() {
                 {
                     use tauri_plugin_deep_link::DeepLinkExt;
                     let _ = app.deep_link().register_all();
+                }
+
+                // Cross-platform deep-link listener (notably macOS Apple Events via `on_open_url`)
+                {
+                    use tauri_plugin_deep_link::DeepLinkExt;
+                    let app_for_url = app.handle().clone();
+                    app.deep_link().on_open_url(move |event| {
+                        for url in event.urls() {
+                            dispatch_deep_link_url(&app_for_url, url.as_str());
+                        }
+                    });
+                    if let Ok(Some(urls)) = app.deep_link().get_current() {
+                        let raw_urls: Vec<String> = urls.iter().map(|u| u.to_string()).collect();
+                        if !raw_urls.is_empty() {
+                            let _ = app.emit("deep-link://new-url", raw_urls.clone());
+                            for raw in &raw_urls {
+                                dispatch_deep_link_url(app.handle(), raw);
+                            }
+                        }
+                    }
                 }
 
                 // Register pre-parsed global shortcuts: Cmd/Ctrl+Shift+X, Cmd/Ctrl/Alt+Shift+S
@@ -2063,41 +2132,68 @@ fn main() {
                     });
                 }
 
-                // Auto-connect Deepgram if DEEPGRAM_API_KEY is present or fetch from local backend
+                // Auto-connect Deepgram if DEEPGRAM_API_KEY is present, otherwise fetch an ephemeral
+                // key from the backend and keep refreshing it before its 60s TTL expires.
                 let deepgram_key = std::env::var("DEEPGRAM_API_KEY").ok().filter(|k| !k.trim().is_empty());
+                if deepgram_key.is_some() {
+                    STATIC_DEEPGRAM_KEY.store(true, std::sync::atomic::Ordering::SeqCst);
+                }
                 let stt_clone = stt_orchestrator.clone();
                 let hud_for_deepgram = hud_state.clone();
                 tokio::spawn(async move {
-                    let key = match deepgram_key {
-                        Some(k) => Some(k),
-                        None => fetch_deepgram_key_from_backend().await,
-                    };
-
-                    if let Some(k) = key {
-                        tracing::info!(target: "ghostboard::stt", "Auto-starting Deepgram STT engine with discovered key...");
-                        if let Err(e) = stt_clone.start(&k, None).await {
-                            tracing::warn!(target: "ghostboard::stt", "Deepgram auto-connection note: {}", e);
+                    let mut warned = false;
+                    let mut first = true;
+                    loop {
+                        if !first {
+                            tokio::time::sleep(DEEPGRAM_REFRESH_INTERVAL).await;
                         }
-                    } else {
-                        tracing::warn!(target: "ghostboard::stt", "No DEEPGRAM_API_KEY in environment or backend; webview will fallback to Web Speech API");
-                        hud_for_deepgram.broadcast(HudEvent::SttStatus {
-                            speaker: "interlocutor".to_string(),
-                            status: "failed".to_string(),
-                            attempt: 0,
-                            retry_in_ms: 0,
-                            message: Some("DEEPGRAM_API_KEY не знайдено у .env".to_string()),
-                        });
+                        let is_first = first;
+                        first = false;
+                        if STATIC_DEEPGRAM_KEY.load(std::sync::atomic::Ordering::SeqCst) && !is_first {
+                            continue;
+                        }
+                        let key = match (&deepgram_key, is_first) {
+                            (Some(k), true) => Some(k.clone()),
+                            (Some(_), false) => continue,
+                            _ => fetch_deepgram_key_from_backend().await,
+                        };
+                        match key {
+                            Some(k) => {
+                                if is_first || !stt_clone.has_clients().await {
+                                    tracing::info!(target: "ghostboard::stt", "Starting Deepgram STT engine with discovered key...");
+                                    if let Err(e) = stt_clone.start(&k, None).await {
+                                        tracing::warn!(target: "ghostboard::stt", "Deepgram auto-connection note: {}", e);
+                                    }
+                                } else {
+                                    // Live sockets stay up; reconnects use the fresh key.
+                                    stt_clone.update_key(&k).await;
+                                }
+                            }
+                            None if !warned => {
+                                warned = true;
+                                tracing::warn!(target: "ghostboard::stt", "No Deepgram key in environment or backend yet; will keep retrying");
+                                hud_for_deepgram.broadcast(HudEvent::SttStatus {
+                                    speaker: "interlocutor".to_string(),
+                                    status: "failed".to_string(),
+                                    attempt: 0,
+                                    retry_in_ms: 0,
+                                    message: Some("DEEPGRAM_API_KEY не знайдено (очікування входу)".to_string()),
+                                });
+                            }
+                            None => {}
+                        }
                     }
                 });
 
-                // Spawn the real-time background audio & copilot pipeline
-                spawn_copilot_pipeline(
+                // Spawn the real-time background audio & copilot pipeline and retain its shutdown handle
+                let pipeline_handle = spawn_copilot_pipeline(
                     audio_state,
                     hud_state.clone(),
                     stt_orchestrator,
                     llm_orchestrator,
                     transcript_rx,
                 );
+                pipeline_state.install(pipeline_handle);
 
                 // Spawn the lightweight 2.5s perceptual dHash screen delta radar watcher
                 spawn_vision_radar_watcher(app.handle().clone(), vision_radar, hud_state);
@@ -2150,13 +2246,11 @@ fn main() {
             trigger_manual_answer,
             stream_ai_answer,
             ask_llm_stream,
+            explain_line,
             configure_copilot_keys,
             set_ai_preferences,
             clear_session,
             export_markdown,
-            start_pkce_login,
-            handle_deep_link_code,
-            start_device_code_flow,
             get_auth_state,
             get_access_token,
             save_tokens,
@@ -2168,8 +2262,18 @@ fn main() {
             crate::updater::check_for_updates,
             crate::updater::install_update
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running Ghostboard desktop application");
+        .build(tauri::generate_context!())
+        .expect("error while building Ghostboard desktop application")
+        .run(|app_handle, event| {
+            if matches!(
+                event,
+                tauri::RunEvent::Exit | tauri::RunEvent::ExitRequested { .. }
+            ) {
+                if let Some(ps) = app_handle.try_state::<Arc<PipelineState>>() {
+                    ps.shutdown();
+                }
+            }
+        });
 }
 
 #[cfg(test)]
@@ -2206,10 +2310,15 @@ mod tests {
 
     #[tokio::test]
     async fn test_capture_screen_command() {
-        let res = capture_screen().await.expect("capture_screen command returns result");
-        assert!(res.width > 0);
-        assert!(res.height > 0);
-        assert!(!res.base64_png.is_empty());
+        // Headless CI has no display; the command must report an error, not a fake frame.
+        match capture_screen().await {
+            Ok(res) => {
+                assert!(res.width > 0);
+                assert!(res.height > 0);
+                assert!(!res.base64_png.is_empty());
+            }
+            Err(e) => assert!(!e.is_empty()),
+        }
     }
 
     #[tokio::test]
@@ -2220,7 +2329,25 @@ mod tests {
         let stt = Arc::new(SttOrchestrator::new(tx));
         let llm = Arc::new(LlmOrchestrator::new());
 
-        spawn_copilot_pipeline(audio_state, hud_state, stt, llm, rx);
+        let mut handle = spawn_copilot_pipeline(audio_state, hud_state, stt, llm, rx);
+        handle.shutdown();
+    }
+
+    #[tokio::test]
+    async fn test_audio_dsp_thread_clean_shutdown() {
+        let (tx, rx) = tokio::sync::mpsc::channel(10);
+        let audio_state = crate::audio::GlobalAudioState::default();
+        let hud_state = HudChannelState::new();
+        let stt = Arc::new(SttOrchestrator::new(tx));
+        let llm = Arc::new(LlmOrchestrator::new());
+
+        let state = PipelineState::default();
+        let handle = spawn_copilot_pipeline(audio_state, hud_state, stt, llm, rx);
+        state.install(handle);
+        state.shutdown();
+
+        let guard = state.0.lock().unwrap();
+        assert!(guard.is_none(), "PipelineState must clear handle after shutdown");
     }
 
     #[tokio::test]
@@ -2232,7 +2359,7 @@ mod tests {
         let stt = Arc::new(SttOrchestrator::new(tx.clone()));
         let llm = Arc::new(LlmOrchestrator::new());
 
-        spawn_copilot_pipeline(audio_state, hud_state, stt, llm.clone(), rx);
+        let mut handle = spawn_copilot_pipeline(audio_state, hud_state, stt, llm.clone(), rx);
 
         // Adversarial inputs for candidate:
         // 1. Tagged as "candidate" and "Ви"
@@ -2301,6 +2428,7 @@ mod tests {
         // }
         // The first evaluation consumed/triggered the question, so subsequent evaluate_eot for same question
         // prevents duplicate, or if we evaluate with new timestamp, let's verify context was ingested.
+        handle.shutdown();
     }
 
     #[test]
@@ -2351,7 +2479,7 @@ mod tests {
         assert!(open_system_browser("https://ghostboard.ai.attacker.com").is_err());
 
         // Allowed domains (URL parses validly even if spawn fails on headless CI)
-        let parsed = url::Url::parse("https://ghostboard.ai/activate");
+        let parsed = url::Url::parse("https://ghostboard.ai/interview");
         assert!(parsed.is_ok());
     }
 

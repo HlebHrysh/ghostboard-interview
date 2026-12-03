@@ -4,7 +4,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { motion } from 'framer-motion';
 import { Pause, Play } from 'lucide-react';
 
-export type SquircleAccent = 'emerald' | 'violet' | 'cyan' | 'amber';
+export type SquircleAccent = 'crimson' | 'emerald' | 'violet' | 'cyan' | 'amber';
 export type SquircleSize = 'sm' | 'md' | 'lg' | 'hero';
 
 interface SpatialSquircleBadgeProps {
@@ -13,20 +13,23 @@ interface SpatialSquircleBadgeProps {
   size?: SquircleSize;
   className?: string;
   centered?: boolean;
+  monochrome?: boolean;
 }
 
 const ACCENT_GLOW: Record<SquircleAccent, string> = {
-  emerald: 'from-emerald-400/40 via-teal-400/25 to-emerald-500/10',
-  violet: 'from-violet-500/40 via-fuchsia-400/25 to-indigo-500/10',
-  cyan: 'from-sky-400/40 via-cyan-300/25 to-indigo-400/10',
-  amber: 'from-amber-400/40 via-orange-400/20 to-yellow-400/10',
+  crimson: 'from-[#ff5959]/25 via-[#f6339a]/14 to-[#8d54ff]/12',
+  emerald: 'from-[#00d294]/28 via-[#3080ff]/14 to-transparent',
+  violet: 'from-[#8d54ff]/28 via-[#f6339a]/15 to-[#3080ff]/10',
+  cyan: 'from-[#3080ff]/28 via-[#00d294]/18 to-white/10',
+  amber: 'from-[#ffb347]/28 via-[#ff5959]/14 to-transparent',
 };
 
 const ACCENT_RING: Record<SquircleAccent, string> = {
-  emerald: 'group-hover:border-emerald-300/35',
-  violet: 'group-hover:border-violet-300/35',
-  cyan: 'group-hover:border-sky-300/35',
-  amber: 'group-hover:border-amber-300/35',
+  crimson: 'group-hover:border-[#ff5959]/40',
+  emerald: 'group-hover:border-[#00d294]/40',
+  violet: 'group-hover:border-[#8d54ff]/40',
+  cyan: 'group-hover:border-[#38bdf8]/40',
+  amber: 'group-hover:border-[#ffb347]/40',
 };
 
 const SIZE_CLASSES: Record<
@@ -59,14 +62,15 @@ const SIZE_CLASSES: Record<
   },
 };
 
-const SPRING_SQUIRCLE = { type: 'spring' as const, stiffness: 300, damping: 24 };
+const SPRING_SQUIRCLE = { type: 'spring' as const, stiffness: 350, damping: 28, mass: 0.6 };
 
 export function SpatialSquircleBadge({
   src,
-  accent = 'emerald',
+  accent = 'crimson',
   size = 'hero',
   className = '',
   centered = false,
+  monochrome = false,
 }: SpatialSquircleBadgeProps) {
   const s = SIZE_CLASSES[size];
   const videoRef = useRef<HTMLVideoElement>(null);
@@ -156,11 +160,11 @@ export function SpatialSquircleBadge({
 
       {/* Precision Chamfer Gradient Rim */}
       <div
-        className={`relative w-full h-full ${s.radiusOuter} p-[1.5px] bg-gradient-to-b from-white/30 via-white/[0.1] to-white/[0.03] shadow-[0_24px_55px_-12px_rgba(0,0,0,0.85)] transition-colors ${ACCENT_RING[accent]}`}
+        className={`relative w-full h-full ${s.radiusOuter} p-[1.5px] bg-gradient-to-b from-white/30 via-white/[0.1] to-white/[0.03] shadow-[0_24px_55px_-12px_rgba(0,0,0,0.85)] transition-colors border border-[rgba(176,199,217,0.16)] ${ACCENT_RING[accent]}`}
       >
         {/* Obsidian Lens Container */}
         <div
-          className={`relative w-full h-full ${s.radiusInner} overflow-hidden bg-[#050609] shadow-[inset_0_1px_1px_rgba(255,255,255,0.22)] border border-white/[0.08]`}
+          className={`relative w-full h-full ${s.radiusInner} overflow-hidden bg-[#050507] shadow-[inset_0_1px_1px_rgba(255,255,255,0.22)] border border-white/[0.08]`}
         >
           <video
             ref={videoRef}
@@ -173,7 +177,9 @@ export function SpatialSquircleBadge({
             playsInline
             preload="metadata"
             {...({ loading: 'lazy' } as Record<string, string>)}
-            className="w-full h-full object-cover scale-[1.03] transition-transform duration-500 group-hover:scale-[1.07]"
+            className={`w-full h-full object-cover scale-[1.03] transition-transform duration-500 group-hover:scale-[1.07] ${
+              monochrome ? 'grayscale contrast-125 brightness-95' : ''
+            }`}
           />
 
           {/* Top-edge specular sheen & soft radial edge vignette */}
@@ -194,9 +200,9 @@ export function SpatialSquircleBadge({
               setUserPaused((p) => !p);
             }}
             aria-label={isPaused ? 'Play decorative animation' : 'Pause decorative animation'}
-            className="absolute bottom-1.5 right-1.5 z-20 w-6 h-6 rounded-full bg-black/70 border border-white/20 text-white flex items-center justify-center opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
+            className="gb-apple-pill absolute bottom-1.5 right-1.5 z-20 w-7 h-7 rounded-full text-white flex items-center justify-center opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus-visible:opacity-100 transition-opacity cursor-pointer"
           >
-            {isPaused ? <Play className="w-3 h-3 ml-0.5" /> : <Pause className="w-3 h-3" />}
+            {isPaused ? <Play className="w-3 h-3 ml-0.5" aria-hidden="true" /> : <Pause className="w-3 h-3" aria-hidden="true" />}
           </button>
         </div>
       </div>

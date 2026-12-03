@@ -637,9 +637,9 @@ export function ArenaViewUpgraded() {
   const activeQuestion = questions[currentIndex];
 
   return (
-    <SubpageStripesContainer pattern="dots" className="min-h-screen bg-black text-white font-sans antialiased selection:bg-white/20 selection:text-white">
+    <SubpageStripesContainer pattern="dots" className="min-h-screen bg-[#050507] text-[#F7EFF1] font-sans antialiased selection:bg-red-500/30 selection:text-white">
       {/* ── Top Header Bar ── */}
-      <header className="border-b border-white/10 bg-black/60 backdrop-blur-xl sticky top-0 z-50">
+      <header className="border-b border-white/10 bg-[#050507]/84 backdrop-blur-xl sticky top-0 z-50">
         <div className="max-w-5xl mx-auto px-4 h-16 flex items-center justify-between">
           <div className="flex items-center gap-3">
             <Link
@@ -651,7 +651,7 @@ export function ArenaViewUpgraded() {
             </Link>
             <div className="h-4 w-px bg-white/10 mx-1 hidden sm:block" />
             <div className="flex items-center gap-2">
-              <span className="font-mono text-xs font-black tracking-wider uppercase bg-white/10 px-2 py-0.5 rounded text-zinc-200">
+              <span className="font-mono text-xs font-black tracking-wider uppercase bg-red-500/15 border border-red-500/30 px-2.5 py-0.5 rounded text-red-200">
                 Ghostboard Arena
               </span>
               <span className="text-zinc-600 hidden sm:inline">•</span>
@@ -701,11 +701,11 @@ export function ArenaViewUpgraded() {
           <div className="flex flex-col gap-8 animate-in fade-in duration-300">
             {/* Hero Banner */}
             <div className="text-center space-y-3">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/15 text-zinc-200 text-xs font-mono font-bold tracking-wider uppercase mb-1">
-                <Flame className="w-3.5 h-3.5 fill-white text-white" />
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/10 border border-red-500/30 text-red-200 text-xs font-mono font-bold tracking-wider uppercase mb-1">
+                <Flame className="w-3.5 h-3.5 fill-red-400 text-red-400" />
                 <span>{a.heroBadge || 'Senior Technical Evaluation'}</span>
               </div>
-              <h1 className="text-3xl sm:text-5xl font-black tracking-tight text-white font-sans">
+              <h1 className="text-3xl sm:text-5xl font-black tracking-tight gb-crimson-display font-sans">
                 {a.heroTitle || 'Ghostboard Arena: Бліц-Атестація'}
               </h1>
               <p className="text-zinc-400 text-xs sm:text-sm max-w-xl mx-auto leading-relaxed">
@@ -745,7 +745,7 @@ export function ArenaViewUpgraded() {
             </div>
 
             {/* Candidate Identity Strip */}
-            <div className="bento-card p-5 rounded-3xl bg-white/[0.03] border border-white/[0.11] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)] flex flex-col sm:flex-row items-center justify-between gap-4">
+            <div className="surface-specular p-5 rounded-3xl flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="w-full sm:w-auto">
                 <label className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider block mb-1">
                   {a.candidateNameLabel || 'Імʼя кандидата для скоркарду'}
@@ -755,7 +755,7 @@ export function ArenaViewUpgraded() {
                   value={candidateName}
                   onChange={(e) => setCandidateName(e.target.value)}
                   placeholder="Senior Dev"
-                  className="bg-black border border-white/15 px-3 py-1.5 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-white/40 w-full sm:w-64"
+                  className="bg-[#050507] border border-white/15 px-3 py-1.5 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-red-500/50 focus:ring-1 focus:ring-red-500/20 w-full sm:w-64"
                 />
               </div>
 
@@ -769,10 +769,8 @@ export function ArenaViewUpgraded() {
                       key={lvl}
                       type="button"
                       onClick={() => setSelectedLevel(lvl)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer ${
-                        selectedLevel === lvl
-                          ? 'bg-white text-black'
-                          : 'bg-white/5 hover:bg-white/10 text-zinc-400 border border-white/10'
+                      className={`px-3 py-1.5 rounded-xl text-xs font-mono font-bold ${
+                        selectedLevel === lvl ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-300'
                       }`}
                     >
                       {lvl}
@@ -793,10 +791,9 @@ export function ArenaViewUpgraded() {
                     <div
                       key={track.id}
                       onClick={() => setSelectedTrack(track.id)}
-                      className={`p-4 rounded-2xl border transition-all cursor-pointer flex flex-col justify-between select-none ${
-                        selectedTrack === track.id
-                          ? 'bg-white/10 border-white shadow-[0_0_25px_rgba(255,255,255,0.12)]'
-                          : 'bento-card bg-white/[0.03] border-white/[0.1] hover:border-white/25'
+                      data-active={selectedTrack === track.id ? 'true' : 'false'}
+                      className={`gb-iridescent-card p-4 rounded-2xl cursor-pointer flex flex-col justify-between select-none ${
+                        selectedTrack === track.id ? 'gb-iridescent-beam' : ''
                       }`}
                     >
                       <div>
@@ -1081,11 +1078,11 @@ export function ArenaViewUpgraded() {
         {stage === 'finished' && finalScorecard && (
           <div className="flex flex-col items-center animate-in fade-in zoom-in-95 duration-400">
             <div className="text-center mb-6">
-              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/10 border border-white/20 text-zinc-200 text-xs font-mono font-bold uppercase tracking-wider mb-2">
-                <Award className="w-4 h-4 text-white" />
+              <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/15 border border-red-500/30 text-red-200 text-xs font-mono font-bold uppercase tracking-wider mb-2">
+                <Award className="w-4 h-4 text-red-400" />
                 <span>Атестацію завершено</span>
               </div>
-              <h1 className="text-3xl font-black text-white tracking-tight">
+              <h1 className="text-3xl font-black gb-crimson-display tracking-tight">
                 Ваш 3D Hologram Scorecard
               </h1>
               <p className="text-xs text-zinc-400 mt-1">

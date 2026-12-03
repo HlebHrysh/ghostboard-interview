@@ -1,23 +1,29 @@
 import { describe, it, expect } from "vitest";
+import { BILLING_PLANS, FREE_TIER_QUOTAS } from "@/lib/billing/plans";
+import { FREE_TRIAL_QUESTIONS, can } from "@/lib/plans";
 
-describe("Stripe Checkout & Billing logic", () => {
-  const PLANS = {
-    pro_monthly: { priceInCents: 1500, mode: "subscription", interval: "month" },
-    pro_annual: { priceInCents: 15000, mode: "subscription", interval: "year" },
-    lifetime: { priceInCents: 7900, mode: "payment", interval: null },
-  };
-
-  it("calculates correct pricing and billing modes", () => {
-    expect(PLANS.pro_monthly.priceInCents).toBe(1500);
-    expect(PLANS.pro_monthly.mode).toBe("subscription");
-    expect(PLANS.lifetime.priceInCents).toBe(7900);
-    expect(PLANS.lifetime.mode).toBe("payment");
+describe("Unified Billing Plans & Pricing Matrix", () => {
+  it("keeps free trial limits aligned between src/lib/plans.ts and src/lib/billing/plans.ts", () => {
+    expect(FREE_TRIAL_QUESTIONS).toBe(5);
+    expect(FREE_TIER_QUOTAS.aiAnswers).toBe(FREE_TRIAL_QUESTIONS);
+    expect(can("free", "copilot_text")).toBe(true);
+    expect(can("free", "unlimited_questions")).toBe(false);
   });
 
-  it("calculates annual discount correctly (~17% off)", () => {
-    const fullYearCost = PLANS.pro_monthly.priceInCents * 12; // 18000
-    const annualDiscountedCost = PLANS.pro_annual.priceInCents; // 15000
-    const savingsPercent = Math.round(((fullYearCost - annualDiscountedCost) / fullYearCost) * 100);
-    expect(savingsPercent).toBe(17);
+  it("enforces canonical pricing for pro monthly ($15), pro annual ($12/mo), and lifetime ($79) with UAH equivalents", () => {
+    expect(BILLING_PLANS.pro_monthly.amountsMinor.USD).toBe(1500);
+    expect(BILLING_PLANS.pro_monthly.amountsMinor.UAH).toBe(59900);
+    expect(BILLING_PLANS.pro_monthly.interval).toBe("monthly");
+
+    expect(BILLING_PLANS.pro_annual.amountsMinor.USD).toBe(14400);
+    expect(BILLING_PLANS.pro_annual.monthlyEquivalentMinor.USD).toBe(1200);
+    expect(BILLING_PLANS.pro_annual.amountsMinor.UAH).toBe(574800);
+    expect(BILLING_PLANS.pro_annual.monthlyEquivalentMinor.UAH).toBe(47900);
+    expect(BILLING_PLANS.pro_annual.discountPercent).toBe(20);
+    expect(BILLING_PLANS.pro_annual.interval).toBe("annual");
+
+    expect(BILLING_PLANS.lifetime.amountsMinor.USD).toBe(7900);
+    expect(BILLING_PLANS.lifetime.amountsMinor.UAH).toBe(319000);
+    expect(BILLING_PLANS.lifetime.interval).toBe("one_time");
   });
 });

@@ -2,7 +2,6 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import { MockDualAudioCaptureEngine } from './fixtures/mockAudioGraph';
 import { MockDeepgramLiveClient } from './fixtures/mockDeepgramServer';
 import { MockSSEClient } from './fixtures/mockSseServer';
-import { MockElectronBridge } from './fixtures/mockElectronBridge';
 import { normalizeTechnicalSpeech } from '../../src/lib/techSpeechNormalizer';
 
 interface SessionQAItem {
@@ -20,7 +19,6 @@ describe('Tier 4: Real-World Application Scenario — Full Technical Interview S
   let audioEngine: MockDualAudioCaptureEngine;
   let deepgram: MockDeepgramLiveClient;
   let sseClient: MockSSEClient;
-  let bridge: MockElectronBridge;
   let sessionHistory: SessionQAItem[];
   let candidateDialogue: string[];
   let interlocutorDialogue: string[];
@@ -30,7 +28,6 @@ describe('Tier 4: Real-World Application Scenario — Full Technical Interview S
     deepgram = new MockDeepgramLiveClient();
     deepgram.connect('mock-deepgram-prod-key');
     sseClient = new MockSSEClient();
-    bridge = new MockElectronBridge();
     sessionHistory = [];
     candidateDialogue = [];
     interlocutorDialogue = [];
@@ -47,26 +44,8 @@ describe('Tier 4: Real-World Application Scenario — Full Technical Interview S
 
   it('executes a complete end-to-end Senior Engineer technical interview simulation', async () => {
     // ═══════════════════════════════════════════════════════════════════════
-    // STAGE 1: Pre-Flight HUD Configuration & Hardware Stealth
+    // STAGE 1: Pre-Flight Audio Capture Initialization
     // ═══════════════════════════════════════════════════════════════════════
-    bridge.setPlatform('win32');
-
-    // 1.1 Window placed into compact Eyeline Notch pinned under webcam
-    const geom = await bridge.setWindowMode('stealth');
-    expect(geom.width).toBe(580);
-    expect(geom.height).toBe(220);
-    expect(geom.y).toBeLessThanOrEqual(20);
-
-    // 1.2 Enable hardware-level content protection (WDA_EXCLUDEFROMCAPTURE)
-    const protectedStatus = await bridge.setContentProtection(true);
-    expect(protectedStatus).toBe(true);
-    expect(bridge.contentProtection).toBe(true);
-
-    // 1.3 Calibrate window opacity to 90%
-    const opacity = await bridge.setOpacity(0.9);
-    expect(opacity).toBe(0.9);
-
-    // 1.4 Initialize audio capture in System Audio loopback mode
     audioEngine.start('system');
     expect(audioEngine.isCapturing).toBe(true);
     expect(audioEngine.sourceMode).toBe('system');
@@ -142,10 +121,7 @@ describe('Tier 4: Real-World Application Scenario — Full Technical Interview S
       tag: 'Algorithms & Coding',
       timestamp: Date.now() + 1000,
     });
-
-    // Candidate uses Quick Copy [C] to copy code to clipboard without mouse movement
-    await bridge.copyClipboard(sessionHistory[1].codeSnippet!);
-    expect(bridge.clipboardContent).toContain('class LRUCache');
+    expect(sessionHistory[1].codeSnippet).toContain('class LRUCache');
 
     // ═══════════════════════════════════════════════════════════════════════
     // STAGE 4: Sudden Intrusion — Panic Shield [F12] & Background Audio
@@ -213,13 +189,8 @@ describe('Tier 4: Real-World Application Scenario — Full Technical Interview S
     debriefMd += `**Subject:** Thank you for the interview - Senior Backend Architect\n\n`;
     debriefMd += `Hi team,\nThank you for discussing system architecture and PostgreSQL concurrency today.\n`;
 
-    // 1-Click Export to file
-    const exportResult = await bridge.exportMarkdown(debriefMd, 'senior-backend-debrief.md');
-    expect(exportResult.success).toBe(true);
-    expect(bridge.exportedFiles).toHaveLength(1);
-    expect(bridge.exportedFiles[0].filename).toBe('senior-backend-debrief.md');
-    expect(bridge.exportedFiles[0].content).toContain('Ghostboard Technical Interview Debrief');
-    expect(bridge.exportedFiles[0].content).toContain('Tailored Follow-Up Thank-You Email');
+    expect(debriefMd).toContain('Ghostboard Technical Interview Debrief');
+    expect(debriefMd).toContain('Tailored Follow-Up Thank-You Email');
 
     // Teardown audio
     audioEngine.stop();

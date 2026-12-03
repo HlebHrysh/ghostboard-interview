@@ -1,10 +1,6 @@
-import { Redis } from '@upstash/redis';
-import { listDesktopNodes } from './desktopFleetStore';
+import { getOperationalRedis, getOrCreateGlobalBoundedCache } from './boundedCache';
+import { hydrateDesktopFleetFromRedis, listDesktopNodes } from './desktopFleetStore';
 import { recordUserActivity } from './serverDb';
-
-const redis = (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN)
-  ? Redis.fromEnv()
-  : null;
 
 export interface ActiveSessionEntry {
   userId: string;
@@ -13,14 +9,16 @@ export interface ActiveSessionEntry {
   lastSeen: number;
 }
 
-// In-memory sliding window cache (survives dev hot-reload)
-const g = globalThis as unknown as {
-  __livePresenceMap?: Map<string, ActiveSessionEntry>;
-};
-
-const livePresenceMap = g.__livePresenceMap || (g.__livePresenceMap = new Map<string, ActiveSessionEntry>());
-
 const ACTIVE_WINDOW_MS = 5 * 60 * 1000; // 5 minutes
+
+// Bounded sliding window cache (survives dev hot-reload)
+const livePresenceMap = getOrCreateGlobalBoundedCache<string, ActiveSessionEntry>(
+  '__livePresenceMap',
+  {
+    maxEntries: 5_000,
+    ttlMs: ACTIVE_WINDOW_MS,
+  }
+);
 
 /**
  * Register user activity (called by heartbeat or active requests).
@@ -44,6 +42,7 @@ export async function registerUserPresence(
   livePresenceMap.set(userId, entry);
 
   // Update Redis sliding window set if configured (sorted set with score = timestamp)
+  const redis = getOperationalRedis();
   if (redis) {
     try {
       await redis.zadd('ghostboard:live_presence', {
@@ -88,6 +87,7 @@ export async function getLiveActivePresence(): Promise<{
   }
 
   // 2. Redis presence if available
+  const redis = getOperationalRedis();
   if (redis) {
     try {
       const redisEntries = await redis.zrange<string[]>('ghostboard:live_presence', cutoff, '+inf', { byScore: true });
@@ -109,8 +109,9 @@ export async function getLiveActivePresence(): Promise<{
     }
   }
 
-  // 3. Desktop fleet active nodes
+  // 3. Desktop fleet active nodes (hydrated from Redis when configured)
   try {
+    await hydrateDesktopFleetFromRedis();
     const desktopNodes = listDesktopNodes();
     for (const node of desktopNodes) {
       if (now - node.lastSeen < ACTIVE_WINDOW_MS && node.userId && node.userId !== 'desktop-guest') {

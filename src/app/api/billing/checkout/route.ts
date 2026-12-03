@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { getAppBaseUrl } from '@/lib/oauth';
 import { getSessionUser } from '@/lib/serverDb';
 import {
   BillingDatabaseUnavailableError,
@@ -50,8 +51,13 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const token = req.cookies.get('ghostboard_session')?.value;
-    const sessionUser = token ? await getSessionUser(token) : null;
+    const cookieToken = req.cookies.get('ghostboard_session')?.value?.trim();
+    const authHeader = req.headers.get('authorization');
+    const bearerToken = authHeader?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+    let sessionUser = cookieToken ? await getSessionUser(cookieToken) : null;
+    if (!sessionUser && bearerToken && bearerToken !== cookieToken) {
+      sessionUser = await getSessionUser(bearerToken);
+    }
 
     if (sessionUser?.isBanned) {
       return NextResponse.json(
@@ -67,8 +73,8 @@ export async function POST(req: NextRequest) {
       parsed.data.email?.trim().toLowerCase() ||
       `guest_${Date.now().toString(36)}@ghostboard.pro`;
 
-    // Prevent open-redirect: accept success/cancel URLs only if exact origin matches
-    const origin = req.nextUrl.origin;
+    // Prevent open-redirect: accept success/cancel URLs only if canonical origin matches
+    const origin = getAppBaseUrl(req);
     const isSameOriginUrl = (candidate?: string): string | undefined => {
       if (!candidate) return undefined;
       try {

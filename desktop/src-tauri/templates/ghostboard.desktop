@@ -8,5 +8,5 @@ Icon={{icon}}
 Name={{name}}
 Terminal=false
 Type=Application
-MimeType=x-scheme-handler/copilot;
+MimeType=x-scheme-handler/copilot;x-scheme-handler/ghostboard;
 StartupWMClass=Ghostboard

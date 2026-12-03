@@ -25,8 +25,10 @@ import {
   splitBilingualSegments,
   extractCode,
   parseBlocks,
-} from '../../../../desktop/src/lib/answerParser';
-import { highlightCode, TOKEN_CLASS } from '../../../../desktop/src/lib/highlight';
+  highlightCode,
+  TOKEN_CLASS,
+} from '@shared/answerParser';
+import { createCompanionSyncController } from '@/hooks/useCompanionSync';
 
 export interface SyncQAItem {
   id: string;
@@ -59,6 +61,26 @@ export function stripRawAiTags(text: string): string {
   return stripRawMarkdownAsterisks(cleanStreamText(buffered))
     .replace(/\r\n/g, '\n')
     .trim();
+}
+
+export function shouldIgnoreCompanionQA(
+  payload: (Partial<SyncQAItem> & { answer?: string }) | null | undefined
+): boolean {
+  if (!payload || typeof payload !== 'object') return true;
+  const ignorePattern = /<<<\s*IGNORE(?:\s*>>>|\b)/i;
+  const rawFields = [payload.quickAnswer, payload.startHook, payload.answer];
+  if (rawFields.some((val) => typeof val === 'string' && ignorePattern.test(val))) {
+    return true;
+  }
+
+  const cleanHook = stripRawAiTags(String(payload.startHook || ''));
+  const cleanQuick = stripRawAiTags(String(payload.quickAnswer || payload.answer || ''));
+  const cleanHints = Array.isArray(payload.hints)
+    ? payload.hints.map((h) => stripRawAiTags(String(h || ''))).filter(Boolean)
+    : [];
+  const cleanCode = stripRawAiTags(String(payload.codeSnippet || ''));
+
+  return !cleanHook && !cleanQuick && cleanHints.length === 0 && !cleanCode;
 }
 
 function renderCompanionBilingual(text: string, isBilingual: boolean): React.ReactNode {
@@ -105,7 +127,7 @@ const CompanionCodeBlock = React.memo(function CompanionCodeBlock({
             onClick={() => onCopy(copyPayload)}
             className="text-xs font-mono text-zinc-300 hover:text-white px-2.5 py-1 rounded-lg bg-[#09090b] border border-white/[0.08] active:scale-95 transition flex items-center gap-1 cursor-pointer"
           >
-            {copiedCode ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+            {copiedCode ? <Check className="w-3.5 h-3.5 text-red-400" /> : <Copy className="w-3.5 h-3.5" />}
             <span>{copiedCode ? 'Скопійовано ✓' : 'Копіювати'}</span>
           </button>
         )}
@@ -129,7 +151,7 @@ const CompanionCodeBlock = React.memo(function CompanionCodeBlock({
                     onClick={() => onCopy(block.code)}
                     className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
                   >
-                    {copiedCode ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
+                    {copiedCode ? <Check className="w-3 h-3 text-red-400" /> : <Copy className="w-3 h-3" />}
                     <span>{copiedCode ? 'Скопійовано ✓' : 'Копіювати'}</span>
                   </button>
                 </div>
@@ -452,80 +474,149 @@ function CompanionContent({ params }: PageProps) {
     };
   }, []);
 
-  // Primary: Real-Time SSE Stream with instant event push
+  // Scrub any legacy ?token= query param from the address bar on mount
+  useEffect(() => {
+    if (typeof window !== 'undefined' && window.location.search.includes('token=')) {
+      window.history.replaceState(null, '', window.location.pathname);
+    }
+  }, []);
+
+  // Primary: Real-Time SSE Stream with instant event push via single-use ticket (no raw token in URL)
+  // Polls /api/ai/interview-sync ONLY when SSE is disconnected (zero redundant 600ms polling while live).
   useEffect(() => {
     if (!token) return;
 
-    let sse: EventSource | null = null;
-    try {
-      const sseUrl = `/api/companion/stream?token=${encodeURIComponent(token)}&sessionId=${encodeURIComponent(sessionId)}&device=phone`;
-      sse = new EventSource(sseUrl);
-      eventSourceRef.current = sse;
+    let isDisposed = false;
 
-      sse.onopen = () => {
-        setIsConnected(true);
-      };
-
-      sse.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          if (data.type === 'NEW_QA' && data.payload) {
-            setActiveQA(data.payload);
-            setQas((prev) => {
-              const existingIdx = prev.findIndex((q) => q.id === data.payload.id);
-              if (existingIdx >= 0) {
-                const next = [...prev];
-                next[existingIdx] = data.payload;
-                return next;
-              }
-              return [data.payload, ...prev];
-            });
-            if (typeof data.isFrozen === 'boolean') {
-              setIsFrozen(data.isFrozen);
-            }
-          } else if (data.type === 'STATUS' && data.payload) {
-            setIsCapturing(!!data.payload.isCapturing);
-            if (typeof data.payload.isFrozen === 'boolean') {
-              setIsFrozen(data.payload.isFrozen);
-            }
-          } else if (data.type === 'FREEZE_TOGGLE' && data.payload) {
-            setIsFrozen(!!data.payload.isFrozen);
-          }
-        } catch {}
-      };
-
-      sse.onerror = () => {
-        setIsConnected(false);
-      };
-    } catch {}
-
-    // Fallback polling loop (in case SSE drops on mobile networks)
-    const pollInterval = setInterval(async () => {
-      try {
-        const res = await fetch(
-          `/api/ai/interview-sync?token=${encodeURIComponent(token)}&since=${lastUpdatedRef.current}`
-        );
-        if (res.ok) {
-          const data = await res.json();
-          if (data.hasUpdate) {
-            lastUpdatedRef.current = data.lastUpdated;
-            setIsCapturing(data.isCapturing);
-            setLiveTranscript(data.liveTranscript || '');
-            if (typeof data.isFrozen === 'boolean') setIsFrozen(data.isFrozen);
-
-            if (data.qas && Array.isArray(data.qas)) {
-              setQas(data.qas);
-              const active = data.qas.find((q: { id?: string }) => q.id === data.activeId) || data.qas[0];
-              if (active) setActiveQA(active);
-            }
-          }
+    const fetchSync = async () => {
+      const res = await fetch(
+        `/api/ai/interview-sync?since=${lastUpdatedRef.current}`,
+        {
+          headers: { Authorization: `Bearer ${token}` },
         }
-      } catch {}
-    }, 600);
+      );
+      if (!res.ok || isDisposed) return;
+      const data = await res.json();
+      if (isDisposed || !data?.hasUpdate) return;
+
+      lastUpdatedRef.current = Math.max(
+        lastUpdatedRef.current,
+        typeof data.lastUpdated === 'number' ? data.lastUpdated : 0
+      );
+      setIsCapturing(Boolean(data.isCapturing));
+      setLiveTranscript(data.liveTranscript || '');
+      if (typeof data.isFrozen === 'boolean') setIsFrozen(data.isFrozen);
+
+      if (data.qas && Array.isArray(data.qas)) {
+        setQas(data.qas);
+        const active =
+          data.qas.find((q: { id?: string }) => q.id === data.activeId) || data.qas[0];
+        if (active) setActiveQA(active);
+      }
+    };
+
+    const controller = createCompanionSyncController({
+      fetchSync,
+      connectSse: async ({ onOpen, onError }) => {
+        try {
+          let sseUrl = `/api/companion/stream?sessionId=${encodeURIComponent(sessionId)}&device=phone`;
+          const ticketRes = await fetch('/api/companion/ticket', {
+            method: 'POST',
+            headers: { Authorization: `Bearer ${token}` },
+          }).catch(() => null);
+          if (isDisposed) return null;
+          if (ticketRes?.ok) {
+            const ticketData = await ticketRes.json().catch(() => null);
+            if (ticketData?.ticket) {
+              sseUrl = `/api/companion/stream?ticket=${encodeURIComponent(ticketData.ticket)}&sessionId=${encodeURIComponent(sessionId)}&device=phone`;
+            }
+          }
+
+          if (isDisposed) return null;
+          const sse = new EventSource(sseUrl);
+          eventSourceRef.current = sse;
+
+          sse.onopen = () => {
+            if (isDisposed) return;
+            setIsConnected(true);
+            onOpen();
+          };
+
+          sse.onmessage = (event) => {
+            if (isDisposed) return;
+            try {
+              const data = JSON.parse(event.data);
+              if (data.type === 'NEW_QA' && data.payload) {
+                if (shouldIgnoreCompanionQA(data.payload)) {
+                  return;
+                }
+                lastUpdatedRef.current = Math.max(
+                  lastUpdatedRef.current,
+                  typeof data.lastUpdated === 'number' ? data.lastUpdated : Date.now()
+                );
+                setActiveQA(data.payload);
+                setQas((prev) => {
+                  const existingIdx = prev.findIndex((q) => q.id === data.payload.id);
+                  if (existingIdx >= 0) {
+                    const next = [...prev];
+                    next[existingIdx] = data.payload;
+                    return next;
+                  }
+                  return [data.payload, ...prev];
+                });
+                if (typeof data.isFrozen === 'boolean') {
+                  setIsFrozen(data.isFrozen);
+                }
+              } else if (data.type === 'STATUS' && data.payload) {
+                lastUpdatedRef.current = Math.max(
+                  lastUpdatedRef.current,
+                  typeof data.lastUpdated === 'number' ? data.lastUpdated : Date.now()
+                );
+                setIsCapturing(!!data.payload.isCapturing);
+                if (typeof data.payload.isFrozen === 'boolean') {
+                  setIsFrozen(data.payload.isFrozen);
+                }
+                if (typeof data.payload.liveTranscript === 'string') {
+                  setLiveTranscript(data.payload.liveTranscript);
+                }
+              } else if (data.type === 'LIVE_TRANSCRIPT' && data.payload) {
+                if (typeof data.payload.text === 'string') {
+                  setLiveTranscript(data.payload.text);
+                }
+              } else if (data.type === 'FREEZE_TOGGLE' && data.payload) {
+                setIsFrozen(!!data.payload.isFrozen);
+              }
+            } catch {}
+          };
+
+          sse.onerror = () => {
+            if (isDisposed) return;
+            setIsConnected(false);
+            onError();
+          };
+
+          return () => {
+            if (eventSourceRef.current === sse) {
+              eventSourceRef.current = null;
+            }
+            sse.close();
+          };
+        } catch {
+          return null;
+        }
+      },
+    });
+
+    const handleSyncVisibility = () => {
+      controller.onVisibilityChange(document.visibilityState === 'visible');
+    };
+    document.addEventListener('visibilitychange', handleSyncVisibility);
+    controller.start();
 
     return () => {
-      if (sse) sse.close();
-      clearInterval(pollInterval);
+      isDisposed = true;
+      document.removeEventListener('visibilitychange', handleSyncVisibility);
+      controller.dispose();
     };
   }, [token, sessionId]);
 
@@ -536,16 +627,22 @@ function CompanionContent({ params }: PageProps) {
     setTimeout(() => setActiveRemoteAction(null), 800);
 
     // 1. Send to /api/companion/stream POST
-    fetch(`/api/companion/stream?token=${encodeURIComponent(token)}`, {
+    fetch('/api/companion/stream', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify({ action, activeId: activeQA?.id, ...payload }),
     }).catch(() => {});
 
     // 2. Also forward to /api/ai/interview-sync for cross-device desktop HUD update
-    fetch(`/api/ai/interview-sync?token=${encodeURIComponent(token)}`, {
+    fetch('/api/ai/interview-sync', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${token}`,
+      },
       body: JSON.stringify({ action, activeId: activeQA?.id, ...payload }),
     }).catch(() => {});
   };
@@ -644,12 +741,12 @@ function CompanionContent({ params }: PageProps) {
           {/* Quick Toolbar: Font Scaling, OLED Mode, Mirror, TR */}
           <div className="flex items-center gap-1 sm:gap-1.5">
             {/* Font Size Selector: A- / A+ / XL */}
-            <div className="flex items-center bg-[#111113] border border-white/[0.08] rounded-xl p-0.5">
+            <div className="gb-apple-dock flex items-center rounded-xl p-0.5">
               <button
                 type="button"
                 onClick={() => setFontSize('sm')}
                 className={`px-2 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                  fontSize === 'sm' ? 'bg-white text-black shadow' : 'text-zinc-400 hover:text-white'
+                  fontSize === 'sm' ? 'gb-apple-primary' : 'text-zinc-400 hover:text-white'
                 }`}
                 title="Compact font"
               >
@@ -659,7 +756,7 @@ function CompanionContent({ params }: PageProps) {
                 type="button"
                 onClick={() => setFontSize('md')}
                 className={`px-2 py-1 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer ${
-                  fontSize === 'md' ? 'bg-white text-black shadow' : 'text-zinc-400 hover:text-white'
+                  fontSize === 'md' ? 'gb-apple-primary' : 'text-zinc-400 hover:text-white'
                 }`}
                 title="Standard font"
               >
@@ -670,7 +767,7 @@ function CompanionContent({ params }: PageProps) {
                 onClick={() => setFontSize('xl')}
                 className={`px-2.5 py-1 rounded-lg text-xs font-mono font-black transition-all cursor-pointer ${
                   fontSize === 'xl'
-                    ? 'bg-white text-black'
+                    ? 'gb-apple-primary'
                     : 'text-zinc-400 hover:text-white'
                 }`}
                 title="50cm Eyeline Teleprompter XL font"
@@ -683,10 +780,8 @@ function CompanionContent({ params }: PageProps) {
             <button
               type="button"
               onClick={() => setIsOledMode((prev) => !prev)}
-              className={`p-2 rounded-xl border text-xs flex items-center transition-all cursor-pointer ${
-                isOledMode
-                  ? 'bg-white text-black border-white'
-                  : 'bg-[#111113] border-white/[0.08] text-zinc-400 hover:text-white'
+              className={`p-2 rounded-xl text-xs flex items-center ${
+                isOledMode ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-400 hover:text-white'
               }`}
               title="OLED 100% Black Mode (Prevents screen glow on face)"
             >
@@ -697,10 +792,8 @@ function CompanionContent({ params }: PageProps) {
             <button
               type="button"
               onClick={() => setIsMirrorMode((prev) => !prev)}
-              className={`p-2 rounded-xl border text-xs flex items-center transition-all cursor-pointer ${
-                isMirrorMode
-                  ? 'bg-white text-black border-white'
-                  : 'bg-[#111113] border-white/[0.08] text-zinc-400 hover:text-white'
+              className={`p-2 rounded-xl text-xs flex items-center ${
+                isMirrorMode ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-400 hover:text-white'
               }`}
               title="Mirror Mode (Horizontal Flip for Teleprompter Glass)"
             >
@@ -711,10 +804,8 @@ function CompanionContent({ params }: PageProps) {
             <button
               type="button"
               onClick={() => setShowTranslation((prev) => !prev)}
-              className={`px-2 py-1.5 rounded-xl border text-xs font-mono font-bold flex items-center gap-1 transition-all cursor-pointer ${
-                showTranslation
-                  ? 'bg-white/10 border-white/25 text-white'
-                  : 'bg-[#111113] border-white/[0.08] text-zinc-400 hover:text-white'
+              className={`px-2 py-1.5 rounded-xl text-xs font-mono font-bold flex items-center gap-1 ${
+                showTranslation ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-400 hover:text-white'
               }`}
               title="Toggle native translation"
             >
@@ -785,19 +876,17 @@ function CompanionContent({ params }: PageProps) {
             </div>
           )}
 
-          {/* ── 4 Tactile Remote Trigger Buttons ── */}
+          {/* ── 4 Tactile Apple Remote Trigger Buttons ── */}
           <div className="grid grid-cols-4 gap-2">
             {/* 1. Коротше */}
             <button
               type="button"
               onClick={() => sendRemoteAction('MAKE_CONCISE')}
-              className={`p-2.5 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 ${
-                activeRemoteAction === 'MAKE_CONCISE'
-                  ? 'bg-white text-black border-white'
-                  : 'bg-[#111113] hover:bg-white/[0.08] border-white/[0.08] text-zinc-200'
+              className={`p-2.5 rounded-xl flex flex-col items-center justify-center gap-1 ${
+                activeRemoteAction === 'MAKE_CONCISE' ? 'gb-apple-primary' : 'gb-apple-pill'
               }`}
             >
-              <Zap className={`w-4 h-4 ${activeRemoteAction === 'MAKE_CONCISE' ? 'text-black' : 'text-zinc-200'}`} />
+              <Zap className={`w-4 h-4 ${activeRemoteAction === 'MAKE_CONCISE' ? '' : 'text-amber-300'}`} />
               <span className="text-xs font-mono font-bold leading-tight">Коротше</span>
             </button>
 
@@ -805,13 +894,11 @@ function CompanionContent({ params }: PageProps) {
             <button
               type="button"
               onClick={() => sendRemoteAction('SIMPLIFY')}
-              className={`p-2.5 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 ${
-                activeRemoteAction === 'SIMPLIFY'
-                  ? 'bg-white text-black border-white'
-                  : 'bg-[#111113] hover:bg-white/[0.08] border-white/[0.08] text-zinc-200'
+              className={`p-2.5 rounded-xl flex flex-col items-center justify-center gap-1 ${
+                activeRemoteAction === 'SIMPLIFY' ? 'gb-apple-primary' : 'gb-apple-pill'
               }`}
             >
-              <HelpCircle className={`w-4 h-4 ${activeRemoteAction === 'SIMPLIFY' ? 'text-black' : 'text-zinc-200'}`} />
+              <HelpCircle className={`w-4 h-4 ${activeRemoteAction === 'SIMPLIFY' ? '' : 'text-sky-300'}`} />
               <span className="text-xs font-mono font-bold leading-tight">Простіше</span>
             </button>
 
@@ -819,13 +906,11 @@ function CompanionContent({ params }: PageProps) {
             <button
               type="button"
               onClick={() => sendRemoteAction('SHOW_CODE')}
-              className={`p-2.5 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 ${
-                activeRemoteAction === 'SHOW_CODE'
-                  ? 'bg-white text-black border-white'
-                  : 'bg-[#111113] hover:bg-white/[0.08] border-white/[0.08] text-zinc-200'
+              className={`p-2.5 rounded-xl flex flex-col items-center justify-center gap-1 ${
+                activeRemoteAction === 'SHOW_CODE' ? 'gb-apple-primary' : 'gb-apple-pill'
               }`}
             >
-              <Code2 className={`w-4 h-4 ${activeRemoteAction === 'SHOW_CODE' ? 'text-black' : 'text-zinc-200'}`} />
+              <Code2 className={`w-4 h-4 ${activeRemoteAction === 'SHOW_CODE' ? '' : 'text-violet-300'}`} />
               <span className="text-xs font-mono font-bold leading-tight">Код</span>
             </button>
 
@@ -833,13 +918,11 @@ function CompanionContent({ params }: PageProps) {
             <button
               type="button"
               onClick={handleToggleFreeze}
-              className={`p-2.5 rounded-xl border text-center transition-all flex flex-col items-center justify-center gap-1 cursor-pointer active:scale-95 ${
-                isFrozen
-                  ? 'bg-white text-black border-white'
-                  : 'bg-[#111113] hover:bg-white/[0.08] border-white/[0.08] text-zinc-200'
+              className={`p-2.5 rounded-xl flex flex-col items-center justify-center gap-1 ${
+                isFrozen ? 'gb-apple-primary' : 'gb-apple-pill'
               }`}
             >
-              {isFrozen ? <Lock className="w-4 h-4 text-black" /> : <Unlock className="w-4 h-4 text-zinc-400" />}
+              {isFrozen ? <Lock className="w-4 h-4" /> : <Unlock className="w-4 h-4 text-sky-300" />}
               <span className="text-xs font-mono font-bold leading-tight">
                 {isFrozen ? 'Заморожено' : 'Пауза'}
               </span>
@@ -852,13 +935,13 @@ function CompanionContent({ params }: PageProps) {
               type="button"
               onClick={handlePrevCard}
               disabled={!activeQA || qas.length <= 1}
-              className="px-3.5 py-1.5 rounded-xl bg-[#111113] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1 text-zinc-200 cursor-pointer"
+              className="gb-apple-pill px-3.5 py-1.5 rounded-xl text-xs font-mono gap-1"
             >
               <ChevronLeft className="w-4 h-4" />
               <span>Назад</span>
             </button>
 
-            <span className="text-xs font-mono text-zinc-500">
+            <span className="text-xs font-mono text-zinc-400">
               {activeQA && qas.length > 0
                 ? `${qas.findIndex((q) => q.id === activeQA.id) + 1} / ${qas.length}`
                 : '0 / 0'}
@@ -868,7 +951,7 @@ function CompanionContent({ params }: PageProps) {
               type="button"
               onClick={handleNextCard}
               disabled={!activeQA || qas.length <= 1}
-              className="px-3.5 py-1.5 rounded-xl bg-[#111113] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono disabled:opacity-30 disabled:pointer-events-none flex items-center gap-1 text-zinc-200 cursor-pointer"
+              className="gb-apple-pill px-3.5 py-1.5 rounded-xl text-xs font-mono gap-1"
             >
               <span>Вперед</span>
               <ChevronRight className="w-4 h-4" />
@@ -884,7 +967,7 @@ export default function CompanionPage({ params }: PageProps) {
   return (
     <Suspense
       fallback={
-        <div className="min-h-screen bg-black flex items-center justify-center text-zinc-500 font-mono text-xs">
+        <div className="min-h-screen gb-page-canvas flex items-center justify-center text-red-300/80 font-mono text-xs">
           CONNECTING EYELINE TELEPROMPTER...
         </div>
       }

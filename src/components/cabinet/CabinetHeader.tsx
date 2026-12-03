@@ -37,7 +37,7 @@ export function CabinetHeader({
   return (
     <header className="relative w-full overflow-hidden rounded-3xl border border-white/[0.08] bg-zinc-950/70 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)]">
       {/* Ambient background glows */}
-      <div className="pointer-events-none absolute -right-16 -top-16 h-72 w-72 rounded-full bg-amber-500/[0.04] blur-3xl" />
+      <div className="pointer-events-none absolute -right-16 -top-16 h-72 w-72 rounded-full bg-red-500/[0.07] blur-3xl" />
       <div className="pointer-events-none absolute -left-16 -bottom-16 h-64 w-64 rounded-full bg-white/[0.02] blur-3xl" />
 
       <div className="relative z-10 flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
@@ -45,12 +45,12 @@ export function CabinetHeader({
         <div className="flex items-center gap-4 sm:gap-5">
           {/* Avatar with Ambient Glow Ring */}
           <div className="relative shrink-0">
-            <div className="absolute -inset-1 rounded-2xl bg-gradient-to-tr from-white/20 via-amber-400/20 to-transparent blur-sm opacity-70" />
-            <div className="relative flex h-16 w-16 sm:h-18 sm:w-18 items-center justify-center rounded-2xl border border-white/20 bg-zinc-900 text-2xl font-bold tracking-tight text-white shadow-inner">
+            <div className="absolute -inset-1 rounded-2xl bg-gradient-to-tr from-red-500/25 via-white/15 to-transparent blur-sm opacity-75" />
+            <div className="relative flex h-16 w-16 sm:h-18 sm:w-18 items-center justify-center rounded-2xl border border-red-500/25 bg-[#0A0A0D] text-2xl font-bold tracking-tight text-white shadow-inner">
               {userInitial}
               {/* Online indicator */}
               <span
-                className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full border-2 border-zinc-950 bg-emerald-500 shadow-[0_0_12px_rgba(16,185,129,0.8)]"
+                className="absolute -bottom-1 -right-1 h-4 w-4 rounded-full border-2 border-[#050507] bg-red-500 shadow-[0_0_12px_rgba(239,68,68,0.85)]"
                 title="Active Session"
               />
             </div>
@@ -59,7 +59,7 @@ export function CabinetHeader({
           {/* User Details */}
           <div className="space-y-1.5 min-w-0">
             <div className="flex flex-wrap items-center gap-2.5">
-              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight text-white truncate">
+              <h1 className="text-xl sm:text-2xl font-semibold tracking-tight gb-crimson-display truncate">
                 {user?.name || user?.email?.split("@")[0] || "Candidate"}
               </h1>
 
@@ -67,15 +67,15 @@ export function CabinetHeader({
               <div
                 className={`inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-[11px] font-semibold tracking-wide transition-all ${
                   activePlan === "lifetime"
-                    ? "bg-amber-400/15 text-amber-300 border border-amber-400/35 shadow-[0_0_20px_rgba(251,191,36,0.18)]"
+                    ? "bg-white/[0.1] text-white border border-red-400/50 shadow-[0_0_24px_rgba(239,68,68,0.28)]"
                     : activePlan === "pro"
-                    ? "bg-white/10 text-white border border-white/25 shadow-[0_0_15px_rgba(255,255,255,0.08)]"
-                    : "bg-zinc-800/80 text-zinc-300 border border-white/10"
+                    ? "bg-red-500/15 text-red-200 border border-red-500/35 shadow-[0_0_18px_rgba(239,68,68,0.2)]"
+                    : "bg-zinc-900/80 text-zinc-300 border border-white/10"
                 }`}
               >
                 {activePlan === "lifetime" ? (
                   <>
-                    <Award className="h-3.5 w-3.5 text-amber-300" />
+                    <Award className="h-3.5 w-3.5 text-red-400" />
                     <span>LIFETIME VIP</span>
                   </>
                 ) : activePlan === "pro" ? (

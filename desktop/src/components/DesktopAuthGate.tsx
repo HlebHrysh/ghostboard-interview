@@ -22,6 +22,7 @@ import {
   pollHandshake,
   setAuthToken,
   type UserProfileData,
+  exchangeDesktopCode,
 } from '../lib/apiClient';
 import { isTauriEnvironment, openBrowser, saveTokens } from '../lib/tauriBridge';
 import { SPRING } from '../ui/primitives';
@@ -335,9 +336,28 @@ export const DesktopAuthGate: React.FC<DesktopAuthGateProps> = ({
 
     const handleDeepLinkPayload = async (payload: unknown) => {
       const raw = extractUrlFromDeepLinkPayload(payload);
-      if (!raw || !raw.includes('token=')) return;
+      if (!raw) return;
       try {
         const url = new URL(raw);
+        // 1) Preferred: single-use exchange code (no raw token in the URL)
+        const code = url.searchParams.get('code');
+        if (code) {
+          const exchanged = await exchangeDesktopCode(code);
+          if (exchanged?.token) {
+            const auth = await checkAuth(exchanged.token);
+            if (auth.authenticated && auth.user) {
+              await completeLoginSuccess(exchanged.token, auth.user);
+            }
+          }
+          return;
+        }
+        // 2) Handshake-only deep link: redeem the bound handshake via one-time poll
+        const handshake = url.searchParams.get('handshake');
+        if (handshake && !url.searchParams.get('token')) {
+          void pollOnce(handshake);
+          return;
+        }
+        // 3) Legacy token deep link (older web builds)
         const token = url.searchParams.get('token');
         if (!token) return;
         const auth = await checkAuth(token);
@@ -359,7 +379,7 @@ export const DesktopAuthGate: React.FC<DesktopAuthGateProps> = ({
     return () => {
       unlisteners.forEach((off) => off());
     };
-  }, [completeLoginSuccess]);
+  }, [completeLoginSuccess, pollOnce]);
 
   useEffect(() => () => stopPolling(), [stopPolling]);
 

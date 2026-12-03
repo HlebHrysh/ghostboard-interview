@@ -90,12 +90,6 @@ export interface AuthChangedPayload {
   plan: string;
 }
 
-export interface DeviceCodePendingPayload {
-  user_code: string;
-  verification_uri: string;
-  expires_in_sec: number;
-}
-
 export interface PlanUpdatedPayload {
   plan: string;
 }
@@ -161,7 +155,6 @@ export type HudEvent =
   | { type: 'listenModeChanged'; payload: ListenModeChangedPayload }
   | { type: 'sttLanguageChanged'; payload: SttLanguageChangedPayload }
   | { type: 'authChanged'; payload: AuthChangedPayload }
-  | { type: 'deviceCodePending'; payload: DeviceCodePendingPayload }
   | { type: 'planUpdated'; payload: PlanUpdatedPayload }
   | { type: 'sttStatus'; payload: SttStatusPayload }
   | { type: 'updateStatus'; payload: UpdateStatusPayload }
@@ -202,7 +195,6 @@ export interface HudStreamState {
   isAuthenticated: boolean;
   user: UserProfile | null;
   plan: string;
-  deviceCode: DeviceCodePendingPayload | null;
   connectionLatencyMs: number;
   radarReady?: ScreenRadarSummary | null;
   error: { code: string; message: string } | null;

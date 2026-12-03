@@ -23,7 +23,6 @@ import {
   type CandidateLevel,
   type CandidateProfile,
 } from '../lib/profileStore';
-import { setAiPreferences } from '../lib/tauriBridge';
 import { CatalogHeaderBadge } from '../ui/CatalogHeaderBadge';
 import { SPRING } from '../ui/primitives';
 
@@ -67,11 +66,8 @@ export const CandidateContextTab: React.FC<CandidateContextTabProps> = ({
   const commitPatch = (patch: Partial<CandidateProfile>) => {
     const next = updateStoredProfile(patch);
     setProfile(next);
-    const cvSnippet = next.cvContext?.trim() ? `\nCV Context: ${next.cvContext.slice(0, 1800)}` : '';
-    const companySnippet = next.targetCompany?.trim() ? ` at ${next.targetCompany}` : '';
-    void setAiPreferences({
-      candidateProfile: `${next.experienceLevel} ${next.role}${companySnippet} (Stack: ${next.techStack.join(', ')}). ${next.customBio || ''}${cvSnippet}`,
-    });
+    // OfficeWindow's debounced effect syncs the full aiPreferences (language, concise, profile + custom
+    // instructions) from `profile`, so we never push a partial candidateProfile from here.
   };
 
   const addTag = (raw?: string) => {

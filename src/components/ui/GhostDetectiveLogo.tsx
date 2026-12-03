@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useId } from 'react';
 
 export interface GhostDetectiveLogoProps {
   size?: 'mini' | 'sm' | 'md' | 'lg' | 'hero';
@@ -36,12 +36,18 @@ export const GhostDetectiveLogo: React.FC<GhostDetectiveLogoProps> = ({
   accentColor = '#FFFFFF',
   variant = 'badge',
 }) => {
+  const uid = useId().replace(/:/g, '');
+  const ghostBodyId = `detectiveGhostBody-${uid}`;
+  const fedoraGradId = `fedoraGrad-${uid}`;
+  const hatRibbonGradId = `hatRibbonGrad-${uid}`;
+  const monocleAuraId = `monocleAura-${uid}`;
+
   const isBadge = variant === 'badge';
   const sizeClass = isBadge ? SIZE_MAP_BADGE[size] || SIZE_MAP_BADGE.md : SIZE_MAP_PLAIN[size] || SIZE_MAP_PLAIN.md;
   const animClass = animated ? 'animate-ghost-float-alt' : '';
 
   const badgeWrapperClass = isBadge
-    ? 'rounded-full bg-gradient-to-b from-[#181824] via-[#0d0d14] to-[#07070b] border border-white/[0.14] shadow-[0_2px_8px_rgba(0,0,0,0.65),inset_0_1px_1px_rgba(255,255,255,0.15)] group-hover:border-white/40 group-hover:shadow-[0_0_14px_rgba(255,255,255,0.25)] transition-all duration-300'
+    ? 'gb-logo-badge rounded-full bg-gradient-to-b from-[#191b1e] via-[#141517] to-[#09090b] border border-[rgba(176,199,217,0.18)] shadow-[0_2px_8px_rgba(0,0,0,0.65),inset_0_1px_0.5px_rgba(255,255,255,0.18)] group-hover:border-[rgba(215,239,248,0.38)] group-hover:shadow-[0_0_14px_rgba(48,128,255,0.22)] transition-all duration-300'
     : '';
 
   return (
@@ -53,32 +59,33 @@ export const GhostDetectiveLogo: React.FC<GhostDetectiveLogoProps> = ({
         viewBox="0 0 100 100"
         fill="none"
         xmlns="http://www.w3.org/2000/svg"
+        aria-hidden="true"
         className="w-full h-full drop-shadow-[0_0_12px_rgba(255,255,255,0.15)]"
       >
         <defs>
           {/* Ghost Body Gradient (Liquid Pearl / Obsidian Highlight) */}
-          <linearGradient id="detectiveGhostBody" x1="20" y1="25" x2="80" y2="95" gradientUnits="userSpaceOnUse">
+          <linearGradient id={ghostBodyId} x1="20" y1="25" x2="80" y2="95" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#FFFFFF" />
             <stop offset="55%" stopColor="#E4E4E7" />
             <stop offset="100%" stopColor="#94A3B8" />
           </linearGradient>
 
           {/* Fedora Titanium Gradient */}
-          <linearGradient id="fedoraGrad" x1="20" y1="10" x2="80" y2="40" gradientUnits="userSpaceOnUse">
+          <linearGradient id={fedoraGradId} x1="20" y1="10" x2="80" y2="40" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#52525B" />
             <stop offset="45%" stopColor="#27272A" />
             <stop offset="100%" stopColor="#121216" />
           </linearGradient>
 
           {/* Hat Ribbon Gradient (Monochromatic Titanium/Silver Sheen) */}
-          <linearGradient id="hatRibbonGrad" x1="25" y1="32" x2="75" y2="38" gradientUnits="userSpaceOnUse">
+          <linearGradient id={hatRibbonGradId} x1="25" y1="32" x2="75" y2="38" gradientUnits="userSpaceOnUse">
             <stop offset="0%" stopColor="#FFFFFF" />
             <stop offset="50%" stopColor="#D4D4D8" />
             <stop offset="100%" stopColor="#71717A" />
           </linearGradient>
 
           {/* Monocle Target Glow (Luminous White/Silver Aura) */}
-          <radialGradient id="monocleAura" cx="50%" cy="50%" r="50%">
+          <radialGradient id={monocleAuraId} cx="50%" cy="50%" r="50%">
             <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.8" />
             <stop offset="70%" stopColor="#E4E4E7" stopOpacity="0.3" />
             <stop offset="100%" stopColor="#A1A1AA" stopOpacity="0" />
@@ -95,7 +102,7 @@ export const GhostDetectiveLogo: React.FC<GhostDetectiveLogoProps> = ({
              C 64 80 67 84 72 82
              C 76 80 74 76 74 58
              C 74 42 68 30 50 30 Z"
-          fill="url(#detectiveGhostBody)"
+          fill={`url(#${ghostBodyId})`}
           stroke="rgba(255,255,255,0.4)"
           strokeWidth="1.2"
         />
@@ -114,7 +121,7 @@ export const GhostDetectiveLogo: React.FC<GhostDetectiveLogoProps> = ({
         {/* ── FEDORA HAT BRIM ── */}
         <path
           d="M 14 36 C 28 32 72 32 86 36 C 90 37 88 41 78 40 C 58 37 40 37 22 40 C 12 41 10 37 14 36 Z"
-          fill="url(#fedoraGrad)"
+          fill={`url(#${fedoraGradId})`}
           stroke="rgba(255,255,255,0.4)"
           strokeWidth="1.2"
         />
@@ -125,7 +132,7 @@ export const GhostDetectiveLogo: React.FC<GhostDetectiveLogoProps> = ({
              C 27 22 36 12 44 14 
              C 48 15 52 15 56 14 
              C 64 12 73 22 72 35 Z"
-          fill="url(#fedoraGrad)"
+          fill={`url(#${fedoraGradId})`}
           stroke="rgba(255,255,255,0.35)"
           strokeWidth="1"
         />
@@ -141,7 +148,7 @@ export const GhostDetectiveLogo: React.FC<GhostDetectiveLogoProps> = ({
         {/* ── NEON HATBAND (RIBBON) ── */}
         <path
           d="M 27.5 32 C 40 30 60 30 72.5 32 L 72.8 35.5 C 60 33.5 40 33.5 27.2 35.5 Z"
-          fill="url(#hatRibbonGrad)"
+          fill={`url(#${hatRibbonGradId})`}
         />
 
         {/* ── DETECTIVE SHIELD PIN ── */}
@@ -158,7 +165,7 @@ export const GhostDetectiveLogo: React.FC<GhostDetectiveLogoProps> = ({
 
         {/* Right Eye: Cyber Sleuth Monocle with glowing crosshair */}
         {monocleGlow && (
-          <circle cx="62" cy="48" r="9" fill="url(#monocleAura)" />
+          <circle cx="62" cy="48" r="9" fill={`url(#${monocleAuraId})`} />
         )}
         <circle
           cx="62"

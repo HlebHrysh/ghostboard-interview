@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { BoundedCache } from '@/lib/boundedCache';
 import {
   BILLING_PLANS,
   getIso4217CurrencyCode,
@@ -158,7 +159,10 @@ export async function createMonobankInvoice(
 }
 
 let pubKeyInFlightPromise: Promise<string> | null = null;
-const parsedKeyCache = new Map<string, crypto.KeyObject>();
+const parsedKeyCache = new BoundedCache<string, crypto.KeyObject>({
+  maxEntries: 32,
+  ttlMs: 24 * 60 * 60 * 1000,
+});
 
 export async function fetchMonobankPublicKey(
   forceRefresh = false,

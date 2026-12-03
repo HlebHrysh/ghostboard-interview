@@ -105,10 +105,12 @@ export async function POST(req: NextRequest) {
 
   // Preserve authenticated user's existing cookie if already logged in;
   // provision a fresh session cookie only for newly created anonymous guest checkouts.
-  const existingToken = req.cookies.get('ghostboard_session')?.value;
-  const existingSessionUser = existingToken
-    ? await getSessionUser(existingToken)
-    : null;
+  const cookieToken = req.cookies.get('ghostboard_session')?.value?.trim();
+  const bearerToken = req.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  let existingSessionUser = cookieToken ? await getSessionUser(cookieToken) : null;
+  if (!existingSessionUser && bearerToken && bearerToken !== cookieToken) {
+    existingSessionUser = await getSessionUser(bearerToken);
+  }
 
   if (existingSessionUser?.isBanned) {
     return NextResponse.json(

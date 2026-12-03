@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState, useRef } from "react";
+import React, { useState, useRef, useEffect } from "react";
 import {
   Check,
   Plus,
@@ -54,10 +54,82 @@ export function SpecializationTab({
 }: SpecializationTabProps) {
   const isUa = locale === "ua";
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const hasHydratedRef = useRef(false);
 
   const [isUploadingPdf, setIsUploadingPdf] = useState(false);
   const [uploadScanStep, setUploadScanStep] = useState<string>("");
   const [isDragging, setIsDragging] = useState(false);
+
+  // Hydrate unified CandidateProfile & ResumeContext from server (matching Desktop)
+  useEffect(() => {
+    if (hasHydratedRef.current) return;
+    hasHydratedRef.current = true;
+    fetch("/api/profile/context", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data) return;
+        const serverProfile =
+          data.candidateProfile && typeof data.candidateProfile === "object"
+            ? (data.candidateProfile as Partial<CandidateProfile>)
+            : null;
+        if (serverProfile && (serverProfile.role || Array.isArray(serverProfile.techStack))) {
+          const merged: CandidateProfile = {
+            role: serverProfile.role || candidateProfile?.role || "Software Engineer",
+            level: serverProfile.level || candidateProfile?.level || "middle",
+            age: serverProfile.age || candidateProfile?.age || 25,
+            techStack: Array.isArray(serverProfile.techStack)
+              ? serverProfile.techStack
+              : candidateProfile?.techStack || [],
+            petProjects: Array.isArray(serverProfile.petProjects)
+              ? serverProfile.petProjects
+              : candidateProfile?.petProjects || [],
+            customContext:
+              serverProfile.customContext ?? candidateProfile?.customContext ?? "",
+            cvContext:
+              serverProfile.cvContext ??
+              (typeof data.resumeContext === "string" ? data.resumeContext : undefined) ??
+              candidateProfile?.cvContext ??
+              "",
+            jobDescription:
+              serverProfile.jobDescription ?? candidateProfile?.jobDescription ?? "",
+          };
+          onProfileChange(merged);
+          try {
+            localStorage.setItem("ghostboard_candidate_profile", JSON.stringify(merged));
+          } catch {}
+        }
+        if (typeof data.resumeContext === "string" && data.resumeContext.trim() && !resumeContext) {
+          onResumeContextChange(data.resumeContext);
+        }
+      })
+      .catch(() => {});
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  const syncCandidateProfileToServer = (
+    profileToSave: CandidateProfile | null,
+    contextToSave?: string
+  ) => {
+    if (!profileToSave && !contextToSave) return;
+    fetch("/api/profile/context", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        ...(profileToSave ? { candidateProfile: profileToSave } : {}),
+        ...(typeof contextToSave === "string" ? { resumeContext: contextToSave } : {}),
+      }),
+    }).catch(() => {});
+  };
+
+  const handleSavePersonaWithServerSync = () => {
+    syncCandidateProfileToServer(candidateProfile, resumeContext);
+    onSaveProfile();
+  };
+
+  const handleSaveContextWithServerSync = () => {
+    syncCandidateProfileToServer(candidateProfile, resumeContext);
+    onSaveResumeContext();
+  };
 
   const rolePresets = [
     { key: "fullstack", label: "Full-Stack" },
@@ -153,13 +225,10 @@ export function SpecializationTab({
         const newContext = data.cvContext || data.fullText || data.customContext || "";
         if (newContext) {
           onResumeContextChange(newContext);
-          // Auto-save to context API
-          fetch("/api/profile/context", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ resumeContext: newContext }),
-          }).catch(() => {});
         }
+
+        // Sync both structured CandidateProfile and resumeContext to /api/profile/context
+        syncCandidateProfileToServer(updatedProfile, newContext || undefined);
 
         // Auto-save to localStorage
         try {
@@ -195,21 +264,21 @@ export function SpecializationTab({
   return (
     <div className="space-y-6">
       {/* ── 0. Profile Completeness Progress Status Banner ── */}
-      <div className="p-5 sm:p-6 rounded-3xl border border-white/10 bg-gradient-to-r from-zinc-950 via-[#101018] to-zinc-950 backdrop-blur-2xl space-y-4 shadow-xl">
+      <div className="p-5 sm:p-6 rounded-3xl surface-specular bg-gradient-to-r from-[#08080b] via-[#0F090C] to-[#08080b] backdrop-blur-2xl space-y-4 shadow-xl">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-emerald-400" />
-              <h3 className="text-sm font-bold text-white font-mono uppercase tracking-wider">
+              <ShieldCheck className="w-4 h-4 text-red-400" />
+              <h3 className="text-sm font-bold gb-crimson-display font-mono uppercase tracking-wider">
                 {isUa ? "Готовність профілю до інтерв'ю" : "Profile Readiness Score"}
               </h3>
               <span
                 className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold uppercase ${
                   completeness >= 85
-                    ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/30"
+                    ? "bg-red-500/15 text-red-200 border border-red-500/35"
                     : completeness >= 50
-                    ? "bg-amber-400/15 text-amber-300 border border-amber-400/30"
-                    : "bg-red-500/15 text-red-300 border border-red-500/30"
+                    ? "bg-white/10 text-zinc-200 border border-white/20"
+                    : "bg-red-900/20 text-red-300 border border-red-500/30"
                 }`}
               >
                 {completeness}% {completeness >= 85 ? (isUa ? "Готовий до бою" : "Combat Ready") : (isUa ? "Потрібні дані" : "Action Needed")}
@@ -224,9 +293,9 @@ export function SpecializationTab({
 
           <button
             type="button"
-            onClick={onSaveProfile}
+            onClick={handleSavePersonaWithServerSync}
             disabled={isSavingProfile}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 shrink-0 self-start sm:self-auto shadow-[0_0_15px_rgba(255,255,255,0.12)]"
+            className="btn-resend-primary inline-flex items-center justify-center gap-1.5 !rounded-xl !px-4 !py-2 text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0 self-start sm:self-auto"
           >
             <Check className="h-3.5 w-3.5" />
             <span>
@@ -247,10 +316,10 @@ export function SpecializationTab({
             <div
               className={`h-full transition-all duration-500 rounded-full ${
                 completeness >= 85
-                  ? "bg-gradient-to-r from-emerald-500 to-teal-400 shadow-[0_0_12px_rgba(16,185,129,0.5)]"
+                  ? "bg-gradient-to-r from-[#DC2626] via-[#EF4444] to-[#FFFFFF] shadow-[0_0_12px_rgba(239,68,68,0.55)]"
                   : completeness >= 50
-                  ? "bg-gradient-to-r from-amber-500 to-amber-300 shadow-[0_0_12px_rgba(245,158,11,0.5)]"
-                  : "bg-gradient-to-r from-red-500 to-amber-500"
+                  ? "bg-gradient-to-r from-red-700 via-red-500 to-rose-300 shadow-[0_0_12px_rgba(239,68,68,0.35)]"
+                  : "bg-gradient-to-r from-red-900 to-red-500"
               }`}
               style={{ width: `${Math.max(completeness, 8)}%` }}
             />
@@ -261,7 +330,7 @@ export function SpecializationTab({
             <span
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border ${
                 hasRole
-                  ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
+                  ? "bg-red-500/10 text-red-200 border-red-500/25"
                   : "bg-white/[0.02] text-zinc-500 border-white/[0.06]"
               }`}
             >
@@ -270,7 +339,7 @@ export function SpecializationTab({
             <span
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border ${
                 hasLevel
-                  ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
+                  ? "bg-red-500/10 text-red-200 border-red-500/25"
                   : "bg-white/[0.02] text-zinc-500 border-white/[0.06]"
               }`}
             >
@@ -279,7 +348,7 @@ export function SpecializationTab({
             <span
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border ${
                 hasStack
-                  ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
+                  ? "bg-red-500/10 text-red-200 border-red-500/25"
                   : "bg-white/[0.02] text-zinc-500 border-white/[0.06]"
               }`}
             >
@@ -288,8 +357,8 @@ export function SpecializationTab({
             <span
               className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border ${
                 hasCv
-                  ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/20"
-                  : "bg-amber-400/10 text-amber-300 border-amber-400/30 animate-pulse font-bold"
+                  ? "bg-red-500/10 text-red-200 border-red-500/25"
+                  : "bg-red-500/15 text-red-300 border-red-500/35 animate-pulse font-bold"
               }`}
             >
               {hasCv ? "✓" : "⚠️"} {isUa ? "PDF Резюме / Контекст" : "CV Context"}
@@ -300,9 +369,9 @@ export function SpecializationTab({
 
       {/* ── 1. Interactive CV Notice Banner (If CV is not yet uploaded) ── */}
       {!hasCv && (
-        <div className="relative overflow-hidden p-5 sm:p-6 rounded-3xl border border-amber-500/40 bg-gradient-to-br from-amber-950/30 via-[#14120a] to-black shadow-[0_0_30px_rgba(245,158,11,0.08)] flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+        <div className="gb-iridescent-card gb-iridescent-beam p-5 sm:p-6 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="flex items-start gap-3.5">
-            <div className="p-2.5 rounded-2xl bg-amber-500/20 border border-amber-500/30 text-amber-300 shrink-0 mt-0.5">
+            <div className="p-2.5 rounded-2xl bg-sky-500/15 border border-sky-400/30 text-sky-300 shrink-0 mt-0.5">
               <FileUp className="w-5 h-5" />
             </div>
             <div className="space-y-1">
@@ -341,8 +410,8 @@ export function SpecializationTab({
         onDrop={handleDrop}
         className={`relative overflow-hidden rounded-3xl border transition-all p-6 text-center space-y-3 ${
           isDragging
-            ? "border-emerald-400 bg-emerald-500/10 shadow-[0_0_30px_rgba(16,185,129,0.15)]"
-            : "border-dashed border-white/15 bg-zinc-950/60 hover:border-white/30 hover:bg-zinc-950/80"
+            ? "border-red-400 bg-red-500/10 shadow-[0_0_30px_rgba(239,68,68,0.18)]"
+            : "border-dashed border-white/15 bg-[#0A0A0D]/75 hover:border-red-500/35 hover:bg-[#0A0A0D]/90"
         }`}
       >
         <input
@@ -359,12 +428,12 @@ export function SpecializationTab({
 
         {isUploadingPdf ? (
           <div className="py-4 space-y-3">
-            <div className="w-10 h-10 rounded-full border-2 border-emerald-400/20 border-t-emerald-400 animate-spin mx-auto" />
+            <div className="w-10 h-10 rounded-full border-2 border-red-500/20 border-t-red-500 animate-spin mx-auto" />
             <div className="space-y-1">
               <span className="text-xs font-mono font-bold text-white block">
                 {isUa ? "Обробка резюме нейромережею..." : "Scanning CV with Gemini Vision..."}
               </span>
-              <span className="text-xs text-emerald-400 font-mono animate-pulse">
+              <span className="text-xs text-red-400 font-mono animate-pulse">
                 {uploadScanStep || "..."}
               </span>
             </div>
@@ -396,11 +465,11 @@ export function SpecializationTab({
       </div>
 
       {/* ── 3. Target Role & Persona Card ── */}
-      <div className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-zinc-950/70 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
+      <div className="relative overflow-hidden rounded-3xl surface-specular bg-[#0A0A0D]/80 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold text-white tracking-tight">
+              <h2 className="text-base font-semibold gb-crimson-display tracking-tight">
                 {isUa ? "Цільова посада та стек для ШІ" : "Target Role & Copilot Persona"}
               </h2>
             </div>
@@ -413,7 +482,7 @@ export function SpecializationTab({
 
           <button
             type="button"
-            onClick={onSaveProfile}
+            onClick={handleSavePersonaWithServerSync}
             disabled={isSavingProfile}
             className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 self-start sm:self-auto"
           >
@@ -593,7 +662,7 @@ export function SpecializationTab({
 
           <button
             type="button"
-            onClick={onSaveResumeContext}
+            onClick={handleSaveContextWithServerSync}
             disabled={isSavingContext}
             className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 self-start sm:self-auto"
           >

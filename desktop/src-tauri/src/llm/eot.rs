@@ -836,5 +836,51 @@ mod tests {
         // Webinar chatter is filtered as noise:
         assert!(!is_question_heuristic("Вітаю всіх на нашому вебінарі, пишіть плюсики в чат"));
     }
+
+    // ── Web/Desktop parity: shared corpus lives in tests/fixtures/intentParity.json ──
+    #[test]
+    fn test_heuristic_parity_with_web_intent_gate_corpus() {
+        const CORPUS: &str = include_str!("../../../../tests/fixtures/intentParity.json");
+        let v: serde_json::Value = serde_json::from_str(CORPUS).expect("valid parity corpus");
+        let cases = v["cases"].as_array().expect("cases array");
+        assert!(cases.len() >= 10);
+        let mut mismatches = Vec::new();
+        for c in cases {
+            let text = c["text"].as_str().unwrap();
+            let expected = c["question"].as_bool().unwrap();
+            if is_question_heuristic(text) != expected {
+                mismatches.push(format!("expected {} for {:?}", expected, text));
+            }
+        }
+        assert!(mismatches.is_empty(), "Web/Desktop parity drift:\n{}", mismatches.join("\n"));
+    }
+
+    #[test]
+    fn test_dangling_endings_conjunctions_match_web() {
+        for t in ["Розкажи про event loop і", "Чому Redis тому що", "Explain caching and", "Why Postgres because", "Explain MVCC when"] {
+            assert!(is_dangling_ending(t), "should be dangling: {t}");
+        }
+        for t in ["Розкажи про event loop.", "Explain caching?", "What is a mutex", "How does it work"] {
+            assert!(!is_dangling_ending(t), "should NOT be dangling: {t}");
+        }
+        // Trailing punctuation/ellipsis is ignored when detecting danglers.
+        assert!(is_dangling_ending("Explain caching and…"));
+        assert!(is_dangling_ending("Explain caching and, "));
+    }
+
+    #[test]
+    fn test_dangling_clause_with_question_mark_is_not_blocked_by_heuristic_noise() {
+        assert!(!is_question_heuristic(""));
+        assert!(!is_question_heuristic("   "));
+        assert!(is_greeting_or_noise("Hello"));
+        assert!(is_greeting_or_noise("Welcome everyone to today's webinar, please wait"));
+        assert!(!is_greeting_or_noise("How does the event loop work?"));
+    }
+
+    #[test]
+    fn test_merge_continuation_cyrillic_subordinate_matches_web() {
+        let r = merge_continuation_question("Як би ти спроєктував кеш?", "Якщо дані часто змінюються");
+        assert_eq!(r.merged_question, "Як би ти спроєктував кеш, якщо дані часто змінюються?");
+    }
 }
 

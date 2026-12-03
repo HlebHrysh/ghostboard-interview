@@ -526,6 +526,16 @@ async fn run_session(
 /// Full-duplex WebSocket client streaming 16kHz linear PCM to Deepgram Nova-3.
 /// The audio channel outlives individual sockets: a supervisor task reconnects with
 /// exponential backoff while the client is alive, so capture never needs to restart.
+/// Shared, hot-swappable Deepgram credential (ephemeral keys expire after ~60s).
+pub type SharedKey = Arc<std::sync::RwLock<String>>;
+
+fn shared_key_value(h: &SharedKey) -> String {
+    match h.read() {
+        Ok(g) => g.clone(),
+        Err(p) => p.into_inner().clone(),
+    }
+}
+
 pub struct DeepgramClient {
     audio_tx: mpsc::Sender<Vec<u8>>,
     is_connected: Arc<AtomicBool>,
@@ -561,11 +571,24 @@ impl DeepgramClient {
         transcript_tx: mpsc::Sender<TranscriptToken>,
         status_tx: Option<mpsc::UnboundedSender<HudEvent>>,
     ) -> Result<Self, String> {
+        let handle: SharedKey = Arc::new(std::sync::RwLock::new(api_key.to_string()));
+        Self::connect_supervised_shared(handle, endpoint_url, speaker, transcript_tx, status_tx).await
+    }
+
+    /// Supervised connect where the API key lives in a shared handle: reconnects always read the
+    /// latest value, so refreshed ephemeral keys are picked up without tearing down sockets.
+    pub async fn connect_supervised_shared(
+        key_handle: SharedKey,
+        endpoint_url: Option<&str>,
+        speaker: &str,
+        transcript_tx: mpsc::Sender<TranscriptToken>,
+        status_tx: Option<mpsc::UnboundedSender<HudEvent>>,
+    ) -> Result<Self, String> {
         let mut url = match endpoint_url {
             Some(u) => u.to_string(),
             None => BASE_DEEPGRAM_URL.to_string(),
         };
-        let api_key = api_key.to_string();
+        let api_key = shared_key_value(&key_handle);
 
         let request = build_request(&api_key, &url)?;
         let initial_ws = match connect_async_with_timeout(request).await {
@@ -682,7 +705,7 @@ impl DeepgramClient {
                         }
                         attempt = attempt.saturating_add(1);
 
-                        let request = match build_request(&api_key, &url) {
+                        let request = match build_request(&shared_key_value(&key_handle), &url) {
                             Ok(r) => r,
                             Err(e) => {
                                 emit(status_event(&speaker_tag, "failed", attempt, 0, Some(e)));
@@ -709,7 +732,7 @@ impl DeepgramClient {
                                     let fallback_url = get_fallback_url(&url);
                                     if fallback_url != url {
                                         url = fallback_url;
-                                        if let Ok(fallback_req) = build_request(&api_key, &url) {
+                                        if let Ok(fallback_req) = build_request(&shared_key_value(&key_handle), &url) {
                                             if let Ok((ws, _)) = connect_async_with_timeout(fallback_req).await {
                                                 break ws;
                                             }
@@ -1029,5 +1052,70 @@ mod tests {
         assert!(!lower.iter().any(|t| t.contains("technologies:")));
         assert!(lower.contains(&"typescript".to_string()));
         assert!(lower.contains(&"clickhouse".to_string()));
+    }
+
+    fn count_param(url: &str, key: &str) -> usize {
+        let needle = format!("&{}=", key);
+        url.matches(needle.as_str()).count()
+    }
+
+    #[test]
+    fn test_url_keyterm_cap_with_huge_cv_stays_within_deepgram_limit() {
+        let huge: String = (0..120).map(|i| format!("Framework{}JS", i)).collect::<Vec<_>>().join(", ");
+        let cases: Vec<Option<&str>> = vec![None, Some(""), Some(huge.as_str())];
+        for custom in cases {
+            let url = build_deepgram_url_with_keyterms(Some("nova-3"), Some("multi"), custom);
+            let n = count_param(&url, "keyterm");
+            assert!(n <= 25, "keyterm count {} exceeds Deepgram limit of 25", n);
+            assert!(MAX_KEYTERMS <= 25);
+            assert!(url.contains("sample_rate=16000"));
+            assert_eq!(count_param(&url, "keywords"), 0, "nova-3 must not use legacy keywords");
+        }
+    }
+
+    #[test]
+    fn test_url_keyterm_token_budget_under_100() {
+        let huge: String = (0..120).map(|i| format!("Very Long Term {}", i)).collect::<Vec<_>>().join(", ");
+        let terms = build_dynamic_keyterms(Some(huge.as_str()));
+        assert!(terms.len() <= MAX_KEYTERMS);
+        let tokens: usize = terms
+            .iter()
+            .map(|t| t.split(|c: char| c.is_whitespace() || "_-./\\".contains(c)).filter(|p| !p.is_empty()).count().max(1))
+            .sum();
+        assert!(tokens <= MAX_KEYTERM_TOKENS, "token budget exceeded: {}", tokens);
+    }
+
+    #[test]
+    fn test_url_nova2_uses_keywords_param_capped() {
+        let huge: String = (0..60).map(|i| format!("Lib{}X", i)).collect::<Vec<_>>().join(", ");
+        let url = build_deepgram_url_with_keyterms(Some("nova-2"), Some("multi"), Some(huge.as_str()));
+        assert!(url.contains("language=uk"), "nova-2 must never get language=multi");
+        assert_eq!(count_param(&url, "keyterm"), 0);
+        assert!(count_param(&url, "keywords") <= 25);
+    }
+
+    #[test]
+    fn test_url_keyterms_are_percent_encoded_and_cannot_inject_params() {
+        let url = build_deepgram_url_with_keyterms(Some("nova-3"), Some("en"), Some("C#, Node.js, a&sample_rate=8000"));
+        let parsed = url::Url::parse(&url).expect("valid url");
+        let rates: Vec<_> = parsed.query_pairs().filter(|(k, _)| k == "sample_rate").collect();
+        assert_eq!(rates.len(), 1, "keyterm text must not smuggle a second sample_rate");
+        assert_eq!(rates[0].1, "16000");
+    }
+
+    #[test]
+    fn test_fallback_chain_keeps_sample_rate_and_cap() {
+        let mut url = build_deepgram_url_with_keyterms(Some("nova-3"), Some("en"), Some("ClickHouse, Temporal"));
+        let mut seen = std::collections::HashSet::new();
+        for _ in 0..5 {
+            if !seen.insert(url.clone()) {
+                break;
+            }
+            assert!(url.contains("sample_rate=16000"), "fallback lost sample_rate: {}", url);
+            assert!(count_param(&url, "keyterm") <= 25);
+            assert!(count_param(&url, "keywords") <= 25);
+            url = get_fallback_url(&url);
+        }
+        assert!(seen.len() > 1, "fallback chain must produce at least one alternative URL");
     }
 }

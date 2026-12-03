@@ -54,10 +54,10 @@ export const FluidAudioWaveform: React.FC<FluidAudioWaveformProps> = ({
       const normalizedVol = currentVolRef.current / 100;
       const maxAmplitude = Math.min(height / 2 - 2, 4 + normalizedVol * (height / 2 - 4));
 
-      // Draw 2 harmonic organic sine waves with pure-white/titanium glow
+      // Draw 2 harmonic organic sine waves with iridescent prism glow
       if (isCapturing) {
-        ctx.shadowColor = 'rgba(255, 255, 255, 0.45)';
-        ctx.shadowBlur = 6;
+        ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
+        ctx.shadowBlur = 8;
       } else {
         ctx.shadowBlur = 0;
       }
@@ -66,8 +66,8 @@ export const FluidAudioWaveform: React.FC<FluidAudioWaveformProps> = ({
         {
           color: isCapturing
             ? normalizedVol > 0.4
-              ? 'rgba(255, 255, 255, 0.95)'
-              : 'rgba(228, 228, 231, 0.9)'
+              ? 'rgba(56, 189, 248, 0.95)'
+              : 'rgba(167, 139, 250, 0.9)'
             : 'rgba(113, 113, 122, 0.25)',
           freq: 0.045,
           speed: 1,
@@ -76,7 +76,7 @@ export const FluidAudioWaveform: React.FC<FluidAudioWaveformProps> = ({
         },
         {
           color: isCapturing
-            ? 'rgba(212, 212, 216, 0.65)'
+            ? 'rgba(0, 210, 148, 0.7)'
             : 'rgba(82, 82, 91, 0.15)',
           freq: 0.035,
           speed: 1.3,

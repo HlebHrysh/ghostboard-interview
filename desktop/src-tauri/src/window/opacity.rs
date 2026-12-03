@@ -6,9 +6,16 @@ use tauri::{Manager, WebviewWindow};
 pub fn set_window_opacity(window: &WebviewWindow, opacity: f32) -> Result<(), String> {
     let clamped = opacity.clamp(0.05, 1.0);
 
-    #[cfg(windows)]
-    {
-        if let Ok(hwnd_raw) = window.hwnd() {
+    // Win32 / AppKit / GTK handle lookups and mutations are only legal on the main thread.
+    let win = window.clone();
+    let app = window.app_handle().clone();
+    let script = format!(
+        "if (document.documentElement) {{ document.documentElement.style.setProperty('--hud-opacity', '{0}'); }} if (document.body) {{ document.body.style.opacity = '{0}'; }}",
+        clamped
+    );
+    crate::window::run_window_op_on_main_thread(&app, move || {
+        #[cfg(windows)]
+        if let Ok(hwnd_raw) = win.hwnd() {
             use windows_sys::Win32::Foundation::HWND;
             use windows_sys::Win32::UI::WindowsAndMessaging::{
                 GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW,
@@ -23,11 +30,9 @@ pub fn set_window_opacity(window: &WebviewWindow, opacity: f32) -> Result<(), St
                 SetLayeredWindowAttributes(hwnd, 0, alpha, LWA_ALPHA);
             }
         }
-    }
 
-    #[cfg(target_os = "macos")]
-    {
-        if let Ok(ns_win) = window.ns_window() {
+        #[cfg(target_os = "macos")]
+        if let Ok(ns_win) = win.ns_window() {
             use cocoa::base::id;
             use objc::{msg_send, sel, sel_impl};
             let ns_win = ns_win as id;
@@ -36,26 +41,16 @@ pub fn set_window_opacity(window: &WebviewWindow, opacity: f32) -> Result<(), St
                 let _: () = msg_send![ns_win, setAlphaValue: alpha];
             }
         }
-    }
 
-    #[cfg(target_os = "linux")]
-    {
-        let win = window.clone();
-        let app = window.app_handle().clone();
-        let _ = app.run_on_main_thread(move || {
-            if let Ok(gtk_win) = win.gtk_window() {
-                use gtk::prelude::*;
-                gtk_win.set_opacity(clamped as f64);
-            }
-        });
-    }
+        #[cfg(target_os = "linux")]
+        if let Ok(gtk_win) = win.gtk_window() {
+            use gtk::prelude::*;
+            gtk_win.set_opacity(clamped as f64);
+        }
 
-    // Defense-in-depth: inject CSS custom property and body opacity into the Webview
-    let script = format!(
-        "if (document.documentElement) {{ document.documentElement.style.setProperty('--hud-opacity', '{0}'); }} if (document.body) {{ document.body.style.opacity = '{0}'; }}",
-        clamped
-    );
-    let _ = window.eval(&script);
+        // Defense-in-depth: inject CSS custom property and body opacity into the Webview
+        let _ = win.eval(&script);
+    })?;
 
     Ok(())
 }

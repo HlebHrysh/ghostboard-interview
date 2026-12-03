@@ -40,6 +40,7 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
   const isUa = locale === "ua";
   const [sessions, setSessions] = useState<SavedPastSession[]>([]);
   const [loading, setLoading] = useState(true);
+  const [deletingId, setDeletingId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
   const [activeTranscriptSession, setActiveTranscriptSession] = useState<SavedPastSession | null>(null);
 
@@ -47,7 +48,7 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
     setLoading(true);
     let loaded: SavedPastSession[] = [];
 
-    // 1. LocalStorage
+    // 1. LocalStorage cache (used only if unauthenticated or offline)
     try {
       const local = localStorage.getItem("ghostboard_saved_sessions");
       if (local) {
@@ -55,12 +56,12 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
       }
     } catch {}
 
-    // 2. Remote API
+    // 2. Remote authoritative server DB
     try {
-      const res = await fetch("/api/sessions/history");
+      const res = await fetch("/api/sessions/history", { cache: "no-store" });
       if (res.ok) {
         const data = await res.json();
-        if (Array.isArray(data.history) && data.history.length > 0) {
+        if (Array.isArray(data.history)) {
           const apiSessions: SavedPastSession[] = data.history.map((h: {
             id: string;
             title?: string;
@@ -77,10 +78,7 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
             questionsCount: h.questionsCount || (h.items ? h.items.length : 0),
             items: Array.isArray(h.items) ? h.items : [],
           }));
-
-          const map = new Map<string, SavedPastSession>();
-          [...apiSessions, ...loaded].forEach((s) => map.set(s.id || String(s.timestamp), s));
-          loaded = Array.from(map.values());
+          loaded = apiSessions;
         }
       }
     } catch {}
@@ -100,15 +98,50 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
     loadSessions();
   }, [locale]);
 
-  const handleDeleteSession = (sessionId: string) => {
+  const handleDeleteSession = async (sessionId: string) => {
+    if (deletingId) return;
+    setDeletingId(sessionId);
     try {
+      const res = await fetch(`/api/sessions/history?id=${encodeURIComponent(sessionId)}`, {
+        method: "DELETE",
+      });
+      if (!res.ok && res.status !== 404) {
+        const errData = await res.json().catch(() => ({}));
+        toast.error(
+          typeof errData?.error === "string"
+            ? errData.error
+            : isUa
+              ? "Не вдалося видалити сесію на сервері"
+              : "Failed to delete session on server"
+        );
+        return;
+      }
+
       const updated = sessions.filter((s) => s.id !== sessionId);
       setSessions(updated);
-      localStorage.setItem("ghostboard_saved_sessions", JSON.stringify(updated));
-      toast.success(isUa ? "Сесію видалено з історії" : "Session removed from history");
+      try {
+        const rawLocal = localStorage.getItem("ghostboard_saved_sessions");
+        if (rawLocal) {
+          const parsedLocal = JSON.parse(rawLocal);
+          if (Array.isArray(parsedLocal)) {
+            const filteredLocal = parsedLocal.filter(
+              (item: { id?: string }) => item?.id !== sessionId
+            );
+            localStorage.setItem("ghostboard_saved_sessions", JSON.stringify(filteredLocal));
+          }
+        }
+      } catch {}
+
+      if (activeTranscriptSession?.id === sessionId) {
+        setActiveTranscriptSession(null);
+      }
+
+      toast.success(isUa ? "Сесію видалено назавжди" : "Session permanently deleted");
       onRefreshStats?.();
     } catch {
-      toast.error(isUa ? "Помилка видалення" : "Failed to delete");
+      toast.error(isUa ? "Помилка мережі при видаленні" : "Network error while deleting session");
+    } finally {
+      setDeletingId(null);
     }
   };
 
@@ -170,12 +203,12 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
   return (
     <div className="space-y-6">
       {/* ── Top Header & Stats Strip ── */}
-      <div className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-zinc-950/70 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
+      <div className="relative overflow-hidden rounded-3xl surface-specular bg-[#0A0A0D]/80 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-white/[0.08]">
           <div>
             <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold text-white tracking-tight flex items-center gap-2">
-                <Activity className="w-4 h-4 text-emerald-400" />
+              <h2 className="text-base font-semibold gb-crimson-display tracking-tight flex items-center gap-2">
+                <Activity className="w-4 h-4 text-red-400" />
                 <span>{isUa ? "Історія сесій та 3D-Скоркарди" : "Session History & 3D Scorecards"}</span>
               </h2>
             </div>
@@ -228,11 +261,11 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
               <span className="text-[11px] font-mono text-zinc-500 uppercase block">
                 {isUa ? "Опрацьовано питань" : "Q&A Answered"}
               </span>
-              <span className="text-xl font-bold font-mono text-emerald-400 mt-0.5 block">
+              <span className="text-xl font-bold font-mono text-red-400 mt-0.5 block">
                 {totalQuestionsAll}
               </span>
             </div>
-            <div className="w-9 h-9 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400">
+            <div className="w-9 h-9 rounded-xl bg-red-500/15 border border-red-500/25 flex items-center justify-center text-red-400">
               <CheckCircle2 className="w-4 h-4" />
             </div>
           </div>
@@ -355,7 +388,7 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
                     <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-white/[0.06] text-zinc-300 border border-white/10 uppercase">
                       {durationMin} {isUa ? "хв" : "min"}
                     </span>
-                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 uppercase font-semibold">
+                    <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-red-500/15 text-red-200 border border-red-500/30 uppercase font-semibold">
                       {questionsCount} {isUa ? "Q&A" : "questions"}
                     </span>
                   </div>
@@ -406,7 +439,8 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
                   <button
                     type="button"
                     onClick={() => handleDeleteSession(session.id)}
-                    className="p-2 rounded-xl bg-white/[0.03] hover:bg-red-500/20 border border-white/10 hover:border-red-500/30 text-zinc-500 hover:text-red-400 transition-colors cursor-pointer"
+                    disabled={deletingId === session.id}
+                    className="p-2 rounded-xl bg-white/[0.03] hover:bg-red-500/20 border border-white/10 hover:border-red-500/30 text-zinc-500 hover:text-red-400 transition-colors cursor-pointer disabled:opacity-40"
                     title={isUa ? "Видалити з історії" : "Delete session"}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -426,7 +460,7 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
             <div className="flex items-center justify-between p-5 border-b border-white/10 bg-zinc-950/80">
               <div className="space-y-0.5">
                 <div className="flex items-center gap-2">
-                  <FileText className="w-4 h-4 text-emerald-400" />
+                  <FileText className="w-4 h-4 text-red-400" />
                   <h3 className="text-sm font-bold text-white font-mono truncate max-w-lg">
                     {activeTranscriptSession.title}
                   </h3>
@@ -490,7 +524,7 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
                     )}
 
                     {qa.codeSnippet && (
-                      <div className="p-3 rounded-xl bg-black/80 border border-white/10 font-mono text-xs text-emerald-300 overflow-x-auto">
+                      <div className="p-3 rounded-xl bg-[#050507]/85 border border-red-500/20 font-mono text-xs text-red-200 overflow-x-auto">
                         <pre>
                           <code>{qa.codeSnippet}</code>
                         </pre>

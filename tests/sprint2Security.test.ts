@@ -9,7 +9,7 @@ import { POST as sessionPost, GET as sessionGet } from '../src/app/api/auth/sess
 import { GET as healthGet } from '../src/app/api/health/route';
 import { GET as deepgramGet, POST as deepgramPost } from '../src/app/api/ai/deepgram/route';
 import { POST as stripeConfigPost } from '../src/app/api/stripe/config/route';
-import { createUser } from '../src/lib/serverDb';
+import { createUser, resetDbCircuitBreaker, tripDbCircuitBreaker } from '../src/lib/serverDb';
 
 describe('Sprint 2 Security & DoS Hardening Suite', () => {
   beforeEach(() => {
@@ -58,7 +58,7 @@ describe('Sprint 2 Security & DoS Hardening Suite', () => {
       expect(r3.retryAfterSec).toBeGreaterThan(0);
     });
 
-    it('enforces email-based brute-force rate limit in /api/auth/login (5 attempts per 15m)', async () => {
+    it('enforces (email, clientIp) brute-force rate limit in /api/auth/login without locking out other IPs', async () => {
       const email = `brute_force_${Date.now()}@ghostboard.ai`;
 
       for (let i = 0; i < 5; i++) {
@@ -68,17 +68,33 @@ describe('Sprint 2 Security & DoS Hardening Suite', () => {
             'Content-Type': 'application/json',
             host: 'localhost:3000',
             origin: 'http://localhost:3000',
-            'cf-connecting-ip': `10.0.0.${i + 1}`, // different IPs to isolate email limit
+            'cf-connecting-ip': '10.0.0.1',
           },
           body: JSON.stringify({ email, password: 'WrongPassword!' }),
         });
         const res = await loginPost(req);
-        // First 5 attempts return 404 (user not found)
-        expect(res.status).toBe(404);
+        // First 5 attempts return uniform 401 (never revealing account existence)
+        expect(res.status).toBe(401);
       }
 
-      // 6th attempt with same email from any IP must be blocked by email rate limit
+      // 6th attempt with same (email, clientIp) must be blocked by rate limit
       const blockedReq = new NextRequest('http://localhost:3000/api/auth/login', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          host: 'localhost:3000',
+          origin: 'http://localhost:3000',
+          'cf-connecting-ip': '10.0.0.1',
+        },
+        body: JSON.stringify({ email, password: 'WrongPassword!' }),
+      });
+      const blockedRes = await loginPost(blockedReq);
+      expect(blockedRes.status).toBe(429);
+      const data = await blockedRes.json();
+      expect(data.code).toBe('RATE_LIMITED');
+
+      // Attacker cannot lock out legitimate users arriving from a different IP
+      const legitimateIpReq = new NextRequest('http://localhost:3000/api/auth/login', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
@@ -88,10 +104,8 @@ describe('Sprint 2 Security & DoS Hardening Suite', () => {
         },
         body: JSON.stringify({ email, password: 'WrongPassword!' }),
       });
-      const blockedRes = await loginPost(blockedReq);
-      expect(blockedRes.status).toBe(429);
-      const data = await blockedRes.json();
-      expect(data.code).toBe('RATE_LIMITED');
+      const legitimateIpRes = await loginPost(legitimateIpReq);
+      expect(legitimateIpRes.status).toBe(401);
     });
 
     it('rate-limits guest session minting in /api/auth/session (max 5 per window)', async () => {
@@ -248,21 +262,59 @@ describe('Sprint 2 Security & DoS Hardening Suite', () => {
       expect(res.status).toBe(200);
       const data = await res.json();
       expect(data.status).toBe('healthy');
+      expect(data.ready).toBe(true);
       expect(data.services.geminiAi).toBe('ready');
       expect(data.services.deepgramStt).toBe('ready');
       expect(data.services.storage).toBe('ready');
     });
 
-    it('returns status 503 degraded when required AI keys are missing', async () => {
+    it('returns status 200 degraded when optional AI/STT keys are missing in local/staging setups', async () => {
       vi.stubEnv('GEMINI_API_KEY', '');
       vi.stubEnv('DEEPGRAM_API_KEY', '');
 
       const res = await healthGet();
-      expect(res.status).toBe(503);
+      expect(res.status).toBe(200);
       const data = await res.json();
+      expect(data.ok).toBe(false);
+      expect(data.ready).toBe(true);
       expect(data.status).toBe('degraded');
       expect(data.services.geminiAi).toBe('missing_key');
       expect(data.services.deepgramStt).toBe('missing_key');
+    });
+
+    it('returns status 503 when core storage is unavailable in production', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('ALLOW_MEMORY_DB', 'false');
+      vi.stubEnv('DATABASE_URL', '');
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+
+      const res = await healthGet();
+      expect(res.status).toBe(503);
+      const data = await res.json();
+      expect(data.ok).toBe(false);
+      expect(data.ready).toBe(false);
+      expect(data.status).toBe('degraded');
+      expect(data.services.storage).toBe('unavailable');
+    });
+
+    it('returns status 503 when DATABASE_URL is configured but DB circuit breaker is active in production', async () => {
+      vi.stubEnv('NODE_ENV', 'production');
+      vi.stubEnv('ALLOW_MEMORY_DB', 'false');
+      vi.stubEnv('DATABASE_URL', 'postgresql://example:5432/db');
+      vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://example.upstash.io');
+      vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'token');
+      tripDbCircuitBreaker(5000);
+
+      try {
+        const res = await healthGet();
+        expect(res.status).toBe(503);
+        const data = await res.json();
+        expect(data.ok).toBe(false);
+        expect(data.ready).toBe(false);
+        expect(data.services.storage).toBe('unavailable');
+      } finally {
+        resetDbCircuitBreaker();
+      }
     });
   });
 });

@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionUser } from '@/lib/serverDb';
+import { getSessionUser, getUserInterviewSessions } from '@/lib/serverDb';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { callGeminiWithFallback, FLASH_MODELS, getCleanGeminiKey } from '@/lib/geminiApi';
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store' };
 const MAX_CHEAT_SHEET_CACHE = 500;
@@ -27,6 +28,9 @@ export interface SystemDesignTopic {
 
 export interface BattleCheatSheetData {
   generatedAt: number;
+  source?: 'ai' | 'fallback';
+  modelUsed?: string;
+  fallbackReason?: string;
   role: string;
   level: string;
   techStack: string[];
@@ -56,8 +60,361 @@ export interface BattleCheatSheetData {
   reverseQuestions: string[];
 }
 
-// In-memory cache for ultra-fast repeated loads (userId/token -> CheatSheet)
 const cheatSheetCache = new Map<string, BattleCheatSheetData>();
+
+function extractJsonObject(raw: string): Record<string, unknown> | null {
+  if (!raw || typeof raw !== 'string') return null;
+  let cleaned = raw.trim();
+  if (cleaned.startsWith('```')) {
+    cleaned = cleaned.replace(/^```(?:json)?\s*/i, '').replace(/```\s*$/, '').trim();
+  }
+  try {
+    const parsed = JSON.parse(cleaned);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      return parsed as Record<string, unknown>;
+    }
+  } catch {
+    const first = cleaned.indexOf('{');
+    const last = cleaned.lastIndexOf('}');
+    if (first !== -1 && last > first) {
+      try {
+        const parsed = JSON.parse(cleaned.slice(first, last + 1));
+        if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+          return parsed as Record<string, unknown>;
+        }
+      } catch {
+        return null;
+      }
+    }
+  }
+  return null;
+}
+
+function asStringArray(value: unknown, maxLen: number): string[] {
+  if (!Array.isArray(value)) return [];
+  return value
+    .slice(0, maxLen)
+    .map((v) => String(v ?? '').trim())
+    .filter(Boolean);
+}
+
+function normalizeAiCheatSheet(
+  parsed: Record<string, unknown>,
+  defaults: {
+    role: string;
+    level: string;
+    techStack: string[];
+    readinessScore: number;
+    isUa: boolean;
+    modelUsed?: string;
+  }
+): BattleCheatSheetData | null {
+  const rawQuestions = Array.isArray(parsed.trickyQuestions) ? parsed.trickyQuestions : [];
+  const trickyQuestions: TrickyQuestionItem[] = rawQuestions
+    .slice(0, 10)
+    .map((item, idx): TrickyQuestionItem | null => {
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const question = String(obj.question || '').trim();
+      const leadHook = String(obj.leadHook || obj.hook || '').trim();
+      if (!question || !leadHook) return null;
+      const pillars = asStringArray(obj.keyPillars || obj.pillars, 4);
+      return {
+        id: String(obj.id || `q_ai_${idx + 1}`),
+        category: String(obj.category || 'Architecture').trim(),
+        question,
+        whyTheyAsk: String(obj.whyTheyAsk || 'Tests practical production reasoning.').trim(),
+        leadHook,
+        keyPillars: pillars.length > 0 ? pillars : [leadHook],
+        codeSnippet: typeof obj.codeSnippet === 'string' && obj.codeSnippet.trim() ? obj.codeSnippet.trim() : undefined,
+        pitfall: String(obj.pitfall || 'Giving abstract textbook definitions without trade-offs.').trim(),
+      };
+    })
+    .filter((q): q is TrickyQuestionItem => q !== null);
+
+  if (trickyQuestions.length === 0) {
+    return null;
+  }
+
+  const rawPitch = (parsed.elevatorPitch && typeof parsed.elevatorPitch === 'object'
+    ? parsed.elevatorPitch
+    : {}) as Record<string, unknown>;
+  const pitchHook = String(rawPitch.hook || '').trim();
+  const pitchBody = String(rawPitch.body || '').trim();
+  if (!pitchHook || !pitchBody) {
+    return null;
+  }
+
+  const metricsHighlighted = asStringArray(rawPitch.metricsHighlighted, 5);
+  const rawSystemDesign = Array.isArray(parsed.systemDesign) ? parsed.systemDesign : [];
+  const systemDesign: SystemDesignTopic[] = rawSystemDesign
+    .slice(0, 5)
+    .map((item) => {
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const title = String(obj.title || '').trim();
+      const pattern = String(obj.pattern || '').trim();
+      const tradeoffs = String(obj.tradeoffs || '').trim();
+      if (!title || !pattern) return null;
+      return {
+        title,
+        pattern,
+        tradeoffs: tradeoffs || pattern,
+        bestPractices: asStringArray(obj.bestPractices, 5),
+      };
+    })
+    .filter((s): s is SystemDesignTopic => s !== null);
+
+  const rawRedFlags = Array.isArray(parsed.redFlags) ? parsed.redFlags : [];
+  const redFlags = rawRedFlags
+    .slice(0, 8)
+    .map((item) => {
+      const obj = (item && typeof item === 'object' ? item : {}) as Record<string, unknown>;
+      const mistake = String(obj.mistake || '').trim();
+      const fix = String(obj.fix || '').trim();
+      if (!mistake || !fix) return null;
+      return { mistake, fix };
+    })
+    .filter((r): r is { mistake: string; fix: string } => r !== null);
+
+  const reverseQuestions = asStringArray(parsed.reverseQuestions, 6);
+  const rawReadiness = Number(parsed.readinessScore);
+  const readinessScore =
+    Number.isFinite(rawReadiness) && rawReadiness > 0 && rawReadiness <= 100
+      ? Math.round(rawReadiness)
+      : defaults.readinessScore;
+
+  return {
+    generatedAt: Date.now(),
+    source: 'ai',
+    modelUsed: defaults.modelUsed,
+    role: defaults.role,
+    level: defaults.level,
+    techStack: defaults.techStack,
+    readinessScore,
+    elevatorPitch: {
+      hook: pitchHook,
+      body: pitchBody,
+      metricsHighlighted: metricsHighlighted.length > 0 ? metricsHighlighted : [pitchBody],
+      conclusion: String(rawPitch.conclusion || '').trim() || pitchHook,
+    },
+    trickyQuestions,
+    battleCards: trickyQuestions.slice(0, 6).map((q) => ({
+      id: q.id,
+      title: q.question,
+      domain: q.category,
+      domainBadge: q.category,
+      hook: q.leadHook,
+      pillars: [
+        q.keyPillars[0] || q.leadHook,
+        q.keyPillars[1] || q.whyTheyAsk,
+        q.keyPillars[2] || q.pitfall,
+      ],
+      trap: {
+        question: defaults.isUa
+          ? '«Які крайні випадки або trade-offs виникають під навантаженням?»'
+          : '«What edge cases or trade-offs emerge under peak load?»',
+        counterAnswer: q.pitfall,
+      },
+      codeSnippet: q.codeSnippet,
+    })),
+    systemDesign,
+    redFlags,
+    reverseQuestions,
+  };
+}
+
+function buildDynamicOfflineFallback(params: {
+  role: string;
+  level: string;
+  techStack: string[];
+  resumeContext: string;
+  recentTopics: string[];
+  isUa: boolean;
+}): BattleCheatSheetData {
+  const { role, level, techStack, resumeContext, recentTopics, isUa } = params;
+  const primaryTech = techStack[0] || 'System Architecture';
+  const secondaryTech = techStack[1] || primaryTech;
+  const stackSummary = techStack.slice(0, 5).join(', ');
+
+  const questions: TrickyQuestionItem[] = techStack.slice(0, 6).map((tech, idx) => ({
+    id: `q_stack_${idx}_${tech.toLowerCase().replace(/[^a-z0-9]/g, '')}`,
+    category: `${tech} Internals`,
+    question: isUa
+      ? `Як у ${tech} вирішуються вузькі місця продуктивності, конкурентність та типові продакшен-збої на рівні ${level}?`
+      : `How do you diagnose performance bottlenecks, concurrency hazards, and failure modes in ${tech} at the ${level} level?`,
+    whyTheyAsk: isUa
+      ? `Перевірка реального практичного досвіду кандидата зі стеком ${tech} для ролі ${role}.`
+      : `Validates hands-on production depth with ${tech} for the ${role} role.`,
+    leadHook: isUa
+      ? `Для ${tech} критично ізолювати стан, контролювати алокації пам'яті/пули з'єднань та вимірювати p95/p99 затримку перед оптимізацією.`
+      : `With ${tech}, start by bounding resource pools, eliminating shared mutable state bottlenecks, and profiling p95/p99 latency.`,
+    keyPillars: [
+      isUa ? `Профілювання та метрики p95/p99 у ${tech}` : `${tech} profiling & p95/p99 bottleneck isolation`,
+      isUa ? `Таймаути, ідемпотентність та graceful degradation` : `Bounded timeouts, idempotency & graceful degradation`,
+      isUa ? `Спостережуваність: структуровані логи та трейсинг` : `Observability via structured traces & saturation alerts`,
+    ],
+    pitfall: isUa
+      ? `Оптимізувати наосліп без вимірювань або плутати симптоми з кореневою причиною у ${tech}.`
+      : `Applying premature optimizations without profiling ${tech} bottlenecks under load.`,
+  }));
+
+  const extraCount = Math.max(0, 10 - questions.length);
+  const crossCuttingTopics = [
+    ...(recentTopics.length > 0 ? recentTopics : []),
+    'Distributed Idempotency & Retries',
+    'Database Locking & Indexing Trade-offs',
+    'Circuit Breakers & Backpressure',
+    'Security & Token Lifecycle',
+    'Zero-Downtime Rollouts & Rollbacks',
+    'Observability & Incident Postmortems',
+    'Memory Leaks & Async Scheduling',
+    'Multi-Tier Caching & Invalidations',
+    'Data Consistency Under Partitions',
+    'Testing Pyramid & Contract Verification',
+  ];
+
+  for (let i = 0; i < extraCount; i++) {
+    const topic = crossCuttingTopics[i] || `Architecture Trade-off #${i + 1}`;
+    questions.push({
+      id: `q_topic_${i + 1}`,
+      category: 'Architecture & Reliability',
+      question: isUa
+        ? `Як застосувати принципи "${topic}" у сервісах на ${primaryTech} та ${secondaryTech}?`
+        : `How would you architect "${topic}" in a production ${primaryTech}/${secondaryTech} service?`,
+      whyTheyAsk: isUa
+        ? `Оцінюють системне мислення для ${role} (${level}).`
+        : `Evaluates system design judgment expected for ${role} (${level}).`,
+      leadHook: isUa
+        ? `Спочатку фіксуємо інваріанти даних і бюджет затримки, а потім обираємо протокол узгодженості та механізм відкату.`
+        : `Anchor on strict data invariants and latency budgets before selecting consistency guarantees and fallback paths.`,
+      keyPillars: [
+        isUa ? `Межі відмов та деградація функціоналу` : `Failure domains & explicit blast-radius isolation`,
+        isUa ? `Інтеграція зі стеком ${stackSummary}` : `Direct integration across ${stackSummary}`,
+        isUa ? `Тестування під навантаженням і контроль регресій` : `Load verification & automated regression checks`,
+      ],
+      pitfall: isUa
+        ? `Давати загальну відповідь без прив'язки до реальних обмежень пам'яті, мережі чи бази даних.`
+        : `Proposing an idealized design while ignoring network partitions, locks, or tail latency.`,
+    });
+  }
+
+  const cvSnippet = resumeContext
+    ? resumeContext.split('\n').map((l) => l.trim()).filter(Boolean).slice(0, 2).join(' ').slice(0, 200)
+    : '';
+
+  return {
+    generatedAt: Date.now(),
+    source: 'fallback',
+    role,
+    level,
+    techStack,
+    readinessScore: Math.min(85 + (techStack.length >= 4 ? 7 : 2) + (cvSnippet ? 5 : 0), 97),
+    elevatorPitch: {
+      hook: isUa
+        ? `Я — ${role} (${level}), фокусуюся на надійній архітектурі та практичних рішеннях на ${stackSummary}.`
+        : `I am a ${role} (${level}) focused on resilient production systems built with ${stackSummary}.`,
+      body: cvSnippet
+        ? isUa
+          ? `У моєму досвіді: ${cvSnippet}. Ключові технології в щоденній роботі: ${stackSummary}.`
+          : `Grounded in my background: ${cvSnippet}. Core production stack: ${stackSummary}.`
+        : isUa
+          ? `У практиці я працював із ${stackSummary}, відповідаючи за стабільність, оптимізацію затримок і чисту архітектуру.`
+          : `Across recent projects I built and operated services using ${stackSummary}, owning reliability and latency.`,
+      metricsHighlighted: [
+        isUa ? `Основний стек: ${stackSummary}` : `Core technical stack: ${stackSummary}`,
+        isUa ? `Фокус на p95/p99 latency та передбачуваності релізів` : `Production focus on p95/p99 latency and safe rollouts`,
+        isUa ? `Чітка аргументація компромісів на рівні ${level}` : `Trade-off driven design calibrated to ${level} expectations`,
+      ],
+      conclusion: isUa
+        ? `У вашій команді зможу швидко включитися в роботу над ${primaryTech}-сервісами та посилити надійність ключових потоків.`
+        : `I can step directly into your ${primaryTech} workloads and harden reliability from week one.`,
+    },
+    trickyQuestions: questions.slice(0, 10),
+    battleCards: questions.slice(0, 6).map((q) => ({
+      id: q.id,
+      title: q.question,
+      domain: q.category,
+      domainBadge: q.category,
+      hook: q.leadHook,
+      pillars: [
+        q.keyPillars[0] || q.leadHook,
+        q.keyPillars[1] || q.whyTheyAsk,
+        q.keyPillars[2] || q.pitfall,
+      ],
+      trap: {
+        question: isUa
+          ? '«Який головний trade-off цього рішення?»'
+          : '«What is the primary operational trade-off of this choice?»',
+        counterAnswer: q.pitfall,
+      },
+    })),
+    systemDesign: [
+      {
+        title: isUa ? `${primaryTech} Event Pipeline` : `${primaryTech} Event & State Pipeline`,
+        pattern: 'Transactional Outbox + Idempotent Consumers',
+        tradeoffs: isUa
+          ? 'Надійна доставка без розподілених 2PC транзакцій.'
+          : 'Guarantees delivery consistency without distributed 2PC coordination overhead.',
+        bestPractices: [
+          isUa ? 'Збереження події в межах локальної ACID-транзакції' : 'Persist domain state and outbox event atomically',
+          isUa ? 'Дедуплікація на стороні споживача за event_id' : 'Deduplicate consumer writes using idempotency keys',
+        ],
+      },
+      {
+        title: isUa ? 'Багаторівневе кешування та захист від збоїв' : 'Bounded Caching & Backpressure',
+        pattern: 'Short-TTL Cache + Singleflight + Circuit Breaker',
+        tradeoffs: isUa
+          ? 'Зменшує навантаження на БД ціною контрольованого вікна stale-даних.'
+          : 'Absorbs burst load on storage at the cost of bounded staleness.',
+        bestPractices: [
+          isUa ? 'Додавати jitter до TTL проти cache stampede' : 'Apply TTL jitter to prevent synchronized expiration',
+          isUa ? 'Обмежувати одночасні запити через singleflight' : 'Coalesce concurrent misses via in-flight deduplication',
+        ],
+      },
+      {
+        title: isUa ? 'Спостережуваність та безпечні релізи' : 'Observability & Progressive Rollouts',
+        pattern: 'OpenTelemetry + Canary Health Gates',
+        tradeoffs: isUa
+          ? 'Раннє виявлення регресій до повного викочування.'
+          : 'Catches error spikes and latency regressions before full rollout.',
+        bestPractices: [
+          isUa ? 'Відстеження RED-метрик (Rate, Errors, Duration)' : 'Track RED metrics per critical endpoint',
+          isUa ? 'Автоматичний rollback при порушенні SLO' : 'Enforce automated rollback gates on p99 degradation',
+        ],
+      },
+    ],
+    redFlags: [
+      {
+        mistake: isUa ? 'Починати кодити або малювати схему без уточнення вимог' : 'Designing or coding before clarifying scale and constraints',
+        fix: isUa ? 'Задайте 2-3 уточнюючі питання про обсяг даних, SLA та крайні випадки' : 'Spend 60 seconds clarifying throughput, bounds, and failure tolerances',
+      },
+      {
+        mistake: isUa ? 'Мовчати під час розв’язання задачі' : 'Thinking silently during live debugging or design',
+        fix: isUa ? 'Коментуйте хід думок і чому відкидаєте альтернативи' : 'Narrate hypotheses and explain why weaker alternatives are rejected',
+      },
+      {
+        mistake: isUa ? 'Називати технологію без пояснення компромісів' : 'Dropping buzzwords without discussing trade-offs',
+        fix: isUa ? 'Додавайте ціну рішення: latency, памʼять, складність операцій' : 'Pair every architectural choice with its operational and latency cost',
+      },
+      {
+        mistake: isUa ? 'Ігнорувати обробку помилок та таймаути' : 'Ignoring timeouts, retries, and partial failures',
+        fix: isUa ? 'Проговорюйте fallback-сценарій, таймаути та ідемпотентність' : 'Explicitly state timeout budgets, retry jitter, and idempotency guarantees',
+      },
+      {
+        mistake: isUa ? 'Вигадувати факти замість чесного обмеження' : 'Guessing unfamiliar APIs or bluffing experience',
+        fix: isUa ? 'Чесно окресліть межі досвіду та виведіть рішення з базових принципів' : 'State the gap clearly and reason transparently from first principles',
+      },
+    ],
+    reverseQuestions: [
+      isUa
+        ? `Який головний технічний виклик у роботі з ${primaryTech} очікує інженера у перші 90 днів?`
+        : `What is the hardest engineering problem around ${primaryTech} awaiting this role in the first 90 days?`,
+      isUa ? 'Як влаштований шлях змін від PR до продакшену та відкату?' : 'How does a change safely travel from PR to production and rollback?',
+      isUa ? 'Які DORA/SLO-метрики команда вважає найважливішими?' : 'Which engineering metrics and SLOs matter most for this team?',
+      isUa ? 'Як приймаються архітектурні рішення (RFC, tech design reviews)?' : 'How does the team evaluate and align on architectural decisions?',
+      isUa ? 'Який технічний борг зараз найбільше гальмує швидкість команди?' : 'What technical debt currently creates the most friction for the team?',
+    ],
+  };
+}
 
 export async function GET(req: NextRequest) {
   try {
@@ -105,7 +462,6 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Forbidden origin' }, { status: 403, headers: NO_STORE_HEADERS });
     }
 
-    // Rate limit: 20 per minute
     const rateLimit = await checkRateLimit(req, 20, 60000, 'cheat_sheet_gen');
     if (!rateLimit.allowed) {
       return NextResponse.json(
@@ -128,459 +484,178 @@ export async function POST(req: NextRequest) {
         { status: 403, headers: NO_STORE_HEADERS }
       );
     }
-    const body = await req.json().catch(() => ({}));
 
-    const role = String(body.role || user?.role || 'Senior Software Engineer').trim().slice(0, 120);
-    const level = String(body.level || 'senior').trim().toLowerCase().slice(0, 40);
-    const rawTechStack = Array.isArray(body.techStack)
-      ? body.techStack
-          .slice(0, 30)
-          .map((t: unknown) => String(t ?? '').trim().slice(0, 60))
-          .filter(Boolean)
-      : [];
-    const techStack: string[] =
-      rawTechStack.length > 0
-        ? rawTechStack
-        : ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'Docker', 'Redis'];
-    const resumeContext = String(body.resumeContext || user?.resumeContext || '').trim().slice(0, 8000);
+    const body = await req.json().catch(() => ({}));
+    const storedProfile =
+      user?.candidateProfile && typeof user.candidateProfile === 'object' && !Array.isArray(user.candidateProfile)
+        ? (user.candidateProfile as Record<string, unknown>)
+        : null;
+
+    const role = String(
+      body.role || storedProfile?.role || user?.role || 'Senior Software Engineer'
+    )
+      .trim()
+      .slice(0, 120);
+    const level = String(body.level || storedProfile?.level || 'senior')
+      .trim()
+      .toLowerCase()
+      .slice(0, 40);
+
+    const rawBodyStack = asStringArray(body.techStack, 30).map((t) => t.slice(0, 60));
+    const rawStoredStack = asStringArray(storedProfile?.techStack, 30).map((t) => t.slice(0, 60));
+    const techStack =
+      rawBodyStack.length > 0
+        ? rawBodyStack
+        : rawStoredStack.length > 0
+          ? rawStoredStack
+          : ['TypeScript', 'React', 'Node.js', 'PostgreSQL', 'Docker', 'Redis'];
+
+    const resumeContext = String(
+      body.resumeContext || storedProfile?.cvContext || storedProfile?.customContext || user?.resumeContext || ''
+    )
+      .trim()
+      .slice(0, 8000);
+    const jobDescription = String(body.jobDescription || storedProfile?.jobDescription || '')
+      .trim()
+      .slice(0, 2000);
     const isUa = body.locale === 'ua' || !body.locale;
 
-    const stackLower = techStack.map((t) => t.toLowerCase());
-
-    // ───────────────────────── Dynamic Question Generator ─────────────────────────
-    const questions: TrickyQuestionItem[] = [];
-
-    // 1. Stack-specific deep dives
-    if (stackLower.some((t) => t.includes('react') || t.includes('next'))) {
-      questions.push({
-        id: 'q_react_concurrency',
-        category: 'React & Frontend Core',
-        question: isUa
-          ? 'Як саме React 19 та Fiber Reconciler обробляють Concurrent Transitions та як уникнути Tearing у useSyncExternalStore?'
-          : 'How do React 19 concurrent transitions interact with the Fiber Reconciler, and how do you prevent tearing with useSyncExternalStore?',
-        whyTheyAsk: isUa
-          ? 'Перевіряють чи розуміє кандидат як влаштований Scheduler, тайм-слайсинг та роботу зі сторонніми сторами (Zustand, Redux).'
-          : 'Testing deep knowledge of Scheduler time-slicing and tear-free external state synchronization.',
-        leadHook: isUa
-          ? 'У конкурентному режимі React рендерить дерево в пам\'яті кількома інкрементальними чанками без блокування головного потоку.'
-          : 'In concurrent mode, React yields back to the browser main thread between lane-prioritized work units.',
-        keyPillars: [
-          'Lanes Architecture: пріоритезація кліків перед фоновими переходами',
-          'useSyncExternalStore: гарантія узгодженості снапшоту під час переривань рендеру',
-          'Tearing prevention: відкат незавершених дерев якщо зовнішній стан змінився',
-        ],
-        codeSnippet: `const state = useSyncExternalStore(\n  store.subscribe,\n  store.getSnapshot,\n  store.getServerSnapshot\n);`,
-        pitfall: isUa
-          ? 'Сказати що useEffect викликається синхронно або що useMemo гарантує семантичну незмінність об\'єкта.'
-          : 'Assuming useEffect runs synchronously or that useMemo guarantees semantic retention.',
-      });
-
-      questions.push({
-        id: 'q_rsc_server_actions',
-        category: 'Next.js & SSR Architecture',
-        question: isUa
-          ? 'Як влаштована серіалізація пропсів між Server Components (RSC) та Client Components і які вразливості виникають при використанні Server Actions?'
-          : 'How does props serialization work across RSC flight payloads and Client boundaries, and what security vectors exist in Server Actions?',
-        whyTheyAsk: isUa
-          ? 'Тестують практичний досвід з Next.js 14-16 App Router та розуміння чому не можна передавати функції чи цикли через клієнтську межу.'
-          : 'Validates real production experience with RSC Flight payload boundaries and zero-trust public RPC endpoints.',
-        leadHook: isUa
-          ? 'Server Actions — це публічні HTTP POST ендпоінти, тому вони вимагають такої ж суворої валідації вхідних даних та аутентифікації, як REST API.'
-          : 'Server Actions are public POST endpoints that expose direct RPC calls and must be guarded like standard public REST handlers.',
-        keyPillars: [
-          'RSC Flight Stream: компактний текстовий JSON-подібний протокол з ID компонентів',
-          'Client boundary: props повинні бути валідними JSON-примітивами без секретів',
-          'CSRF & Origin checks: валідація Host / Origin заголовків та Zod-схеми в кожному action',
-        ],
-        pitfall: isUa
-          ? 'Вважати Server Actions закритими внутрішніми функціями, яким можна безумовно довіряти без Zod-перевірки.'
-          : 'Treating Server Actions as private trusted code without runtime input schemas.',
-      });
+    // Include recent interview session topics so regeneration adapts to user's actual interview history
+    const recentSessions = user ? await getUserInterviewSessions(user.id).catch(() => []) : [];
+    const recentTopics: string[] = [];
+    for (const s of recentSessions.slice(0, 5)) {
+      if (Array.isArray(s.items)) {
+        for (const it of s.items.slice(0, 4)) {
+          const q = (it as { question?: unknown })?.question;
+          if (typeof q === 'string' && q.trim()) {
+            recentTopics.push(q.trim().slice(0, 160));
+          }
+        }
+      }
     }
 
-    if (stackLower.some((t) => t.includes('node') || t.includes('typescript') || t.includes('backend'))) {
-      questions.push({
-        id: 'q_node_eventloop',
-        category: 'Node.js Runtime & Memory',
-        question: isUa
-          ? 'У якій фазі Event Loop виконується setImmediate, process.nextTick та черга Promise microtasks, і як викликати Starvation?'
-          : 'In which Event Loop phase do setImmediate, process.nextTick and Promise microtasks execute, and how does starvation occur?',
-        whyTheyAsk: isUa
-          ? 'Визначає різницю між junior/middle, що завчили визначення, і senior, що дебажив заблоковані сервери під 20k RPS.'
-          : 'Separates surface knowledge from senior developers who diagnosed blocked threadpools under load.',
-        leadHook: isUa
-          ? 'Мікротаски та nextTick мають абсолютний пріоритет і вичищаються повністю після кожної поточної операції до переходу до наступної фази libuv.'
-          : 'Microtask and nextTick queues drain completely between each libuv phase, making infinite recursion capable of starving I/O.',
-        keyPillars: [
-          'process.nextTick Queue: виконується негайно перед будь-якими Promise microtasks',
-          'Check Phase: setImmediate запускається після Poll (I/O) фази',
-          'Threadpool Offloading: криптографія та файлові операції у UV_THREADPOOL_SIZE (default 4)',
-        ],
-        codeSnippet: `// Microtask Starvation Example:\nfunction starve() {\n  Promise.resolve().then(starve);\n}`,
-        pitfall: isUa
-          ? 'Плутати setTimeout(fn, 0) і setImmediate, або стверджувати що Node.js багатопотоковий для всього коду.'
-          : 'Confusing setTimeout(fn, 0) with setImmediate or claiming JS execution is multi-threaded.',
-      });
-    }
+    const baseReadiness = Math.min(85 + (techStack.length >= 4 ? 7 : 3) + (resumeContext ? 5 : 0), 97);
+    const apiKey = getCleanGeminiKey();
 
-    if (stackLower.some((t) => t.includes('postgres') || t.includes('sql') || t.includes('database'))) {
-      questions.push({
-        id: 'q_pg_isolation',
-        category: 'PostgreSQL & Database Engines',
-        question: isUa
-          ? 'Чим відрізняються рівні ізоляції Read Committed та Repeatable Read у PostgreSQL через MVCC, і що таке Write Skew?'
-          : 'How do Read Committed and Repeatable Read differ under PostgreSQL MVCC, and what causes Write Skew anomalies?',
-        whyTheyAsk: isUa
-          ? 'Критично для платіжних систем, інвентарю та запобігання втраченим оновленням (Lost Updates).'
-          : 'Essential for financial ledgers, inventory booking, and distributed locking.',
-        leadHook: isUa
-          ? 'У Postgres MVCC використовує xmin/xmax у хедерах кортежів; Repeatable Read фіксує снапшот на початку першого запиту транзакції.'
-          : 'Postgres implements MVCC using tuple visibility headers; Repeatable Read locks the transaction snapshot at the first query.',
-        keyPillars: [
-          'Read Committed: кожен окремий SELECT бере новий актуальний снапшот',
-          'Repeatable Read: єдиний снапшот на всю транзакцію, кидає serialization_failure при конфлікті',
-          'Write Skew: аномалія, коли дві транзакції читають спільні дані і змінюють різні рядки, порушуючи інваріант',
-        ],
-        codeSnippet: `BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ;\nSELECT * FROM accounts WHERE id = 1 FOR UPDATE;`,
-        pitfall: isUa
-          ? 'Думати що Repeatable Read захищає від усіх аномалій без Serializable або SELECT FOR UPDATE.'
-          : 'Assuming Repeatable Read eliminates all race conditions without explicit locking or Serializable.',
-      });
-    }
+    let cheatSheetData: BattleCheatSheetData | null = null;
 
-    if (stackLower.some((t) => t.includes('redis') || t.includes('cache'))) {
-      questions.push({
-        id: 'q_redis_stampede',
-        category: 'Caching & Resilience',
-        question: isUa
-          ? 'Як вирішити проблему Cache Stampede (Dogpiling) при раптовому випаданні гарячого ключа з TTL?'
-          : 'How do you prevent Cache Stampede (Dogpiling) when a hot key expires under high concurrency?',
-        whyTheyAsk: isUa
-          ? 'Питання зі скринінгів HighLoad систем: перевіряє захист бази даних від миттєвого падіння.'
-          : 'HighLoad question testing database survivability when key cache entries invalidate.',
-        leadHook: isUa
-          ? 'Для запобігання Cache Stampede використовують імовірнісне раннє оновлення (XFetch) або дедуплікацію запитів через Singleflight.'
-          : 'Cache Stampede is mitigated either by probabilistic early expiration (XFetch algorithm) or in-flight singleflight request collapsing.',
-        keyPillars: [
-          'Singleflight pattern: лише 1 воркер іде в БД, решта чекають у черзі того самого Promise/каналу',
-          'Probabilistic Early Expiry: delta * beta * ln(rand()) для оновлення у фоні до TTL',
-          'Distributed Lock: Redis SET NX з коротким TTL на час регенерації',
-        ],
-        pitfall: isUa
-          ? 'Пропонувати просто збільшити TTL або робити тупий sleep в надії що ключ з\'явиться.'
-          : 'Suggesting a static sleep loop or merely increasing TTL without concurrency guards.',
-      });
-    }
+    if (apiKey) {
+      const targetLang = isUa ? 'Ukrainian' : 'English';
+      const prompt = [
+        `You are an expert Staff Engineering Interview Coach preparing a tailored pre-interview Battle Cheat-Sheet.`,
+        `Respond STRICTLY with a valid JSON object (no markdown fences) in ${targetLang}.`,
+        `Candidate Role: ${role}`,
+        `Seniority Level: ${level}`,
+        `Tech Stack: ${techStack.join(', ')}`,
+        resumeContext ? `Candidate CV / Experience Context:\n${resumeContext}` : '',
+        jobDescription ? `Target Job Description:\n${jobDescription}` : '',
+        recentTopics.length > 0
+          ? `Recent Interview Questions from User History:\n- ${recentTopics.slice(0, 8).join('\n- ')}`
+          : '',
+        `Required JSON shape:`,
+        `{`,
+        `  "readinessScore": number (85-98),`,
+        `  "elevatorPitch": { "hook": string (mention exact role), "body": string (reference user's stack and CV experience), "metricsHighlighted": [string, string, string], "conclusion": string },`,
+        `  "trickyQuestions": [10 objects tailored specifically to the candidate's tech stack (${techStack.join(', ')}), CV, and history: { "id": string, "category": string, "question": string, "whyTheyAsk": string, "leadHook": string, "keyPillars": [string, string, string], "codeSnippet": optional string, "pitfall": string }],`,
+        `  "systemDesign": [3 objects: { "title": string, "pattern": string, "tradeoffs": string, "bestPractices": [string, string, string] }],`,
+        `  "redFlags": [5 objects: { "mistake": string, "fix": string }],`,
+        `  "reverseQuestions": [5 tailored questions the candidate should ask the interviewer]`,
+        `}`,
+      ]
+        .filter(Boolean)
+        .join('\n\n');
 
-    if (stackLower.some((t) => t.includes('docker') || t.includes('k8s') || t.includes('devops'))) {
-      questions.push({
-        id: 'q_k8s_graceful',
-        category: 'Containers & Cloud Operations',
-        question: isUa
-          ? 'Що відбувається з мережевим трафіком під час видалення Pod у Kubernetes і навіщо потрібен preStop hook?'
-          : 'What happens to active network ingress during a Kubernetes Pod termination, and why is a preStop hook required?',
-        whyTheyAsk: isUa
-          ? 'Перевіряє чи знає розробник як досягти Zero Downtime Deployment (502 Bad Gateway prevention).'
-          : 'Tests if candidate can prevent 502/504 errors during rolling deployments.',
-        leadHook: isUa
-          ? 'Оновлення Endpoints у kube-proxy та відправка SIGTERM відбуваються асинхронно, тому без паузи pod закриє сокет до видалення з iptables.'
-          : 'Kube-proxy endpoint de-registration and SIGTERM signal dispatch occur asynchronously, causing dropped packets without a preStop delay.',
-        keyPillars: [
-          'Race Condition: kube-proxy iptables update займає 1-3 секунди',
-          'preStop sleep: затримка 5-10 секунд перед викликом SIGTERM серверу',
-          'Graceful Shutdown: сервер припиняє приймати нові з\'єднання і дочікується існуючих запитів',
-        ],
-        codeSnippet: `lifecycle:\n  preStop:\n    exec:\n      command: ["/bin/sh", "-c", "sleep 5"]`,
-        pitfall: isUa
-          ? 'Вважати що kubelet миттєво відключає трафік перед відправкою SIGTERM.'
-          : 'Believing traffic cutoff is instantaneously coordinated with process termination.',
-      });
-    }
-
-    if (stackLower.some((t) => t.includes('go') || t.includes('golang'))) {
-      questions.push({
-        id: 'q_go_memory',
-        category: 'Go Runtime Internals',
-        question: isUa
-          ? 'Як працює Escape Analysis у Go компіляторі і що викликає витік пам\'яті у Goroutines?'
-          : 'How does Go compiler escape analysis determine heap vs stack allocations, and what causes goroutine leaks?',
-        whyTheyAsk: isUa
-          ? 'Тестує розуміння навантаження на Garbage Collector та асинхронного життєвого циклу.'
-          : 'Tests GC overhead awareness and context lifetime management in microservices.',
-        leadHook: isUa
-          ? 'Якщо змінна переживає фрейм стеку (повернення вказівника чи передача в інтерфейс), компілятор ескейпить її в купу.'
-          : 'Any variable whose lifetime cannot be proven to terminate with the stack frame escapes to the heap.',
-        keyPillars: [
-          'Escape triggers: повернення &struct, передача у fmt.Println (any/interface{}), невизначений розмір зрізу',
-          'Goroutine leaks: блокування на незакритому небуферизованому каналі без context timeout',
-          'pprof inspection: go tool pprof -alloc_space для аудиту виділень',
-        ],
-        pitfall: isUa
-          ? 'Вважати що `new()` завжди виділяє в купі, а оголошення за значенням завжди на стеку.'
-          : 'Believing new() forces heap allocation regardless of escape analysis.',
-      });
-    }
-
-    if (stackLower.some((t) => t.includes('python') || t.includes('fastapi') || t.includes('django'))) {
-      questions.push({
-        id: 'q_py_gil',
-        category: 'Python Concurrency & Asyncio',
-        question: isUa
-          ? 'Чому CPU-bound задачі не прискорюються через asyncio/threading у CPython і як масштабувати обчислення?'
-          : 'Why do CPU-bound workloads fail to scale with asyncio or threading in CPython, and how do you achieve true parallelism?',
-        whyTheyAsk: isUa
-          ? 'Перевіряє реальне розуміння GIL (Global Interpreter Lock), multiprocessing та ProcessPoolExecutor.'
-          : 'Checks understanding of the GIL, multiprocessing boundaries, and IPC overhead.',
-        leadHook: isUa
-          ? 'GIL дозволяє виконувати лише один байткод CPython за раз у межах процесу, тому потоки ефективні лише для блокуючого I/O.'
-          : 'The GIL serializes CPython bytecode execution per process, restricting multi-threading benefits strictly to I/O-wait states.',
-        keyPillars: [
-          'asyncio: кооперативна багатозадачність в одному потоці для мережевих сокетів',
-          'ProcessPoolExecutor / Celery: окремі процеси з власним адресним простором та GIL',
-          'Python 3.13 free-threaded: експериментальне вимкнення GIL без шкоди для стабільності C-extensions',
-        ],
-        pitfall: isUa
-          ? 'Спроба прискорити обчислення хешів чи парсинг масивів через threading.Thread.'
-          : 'Attempting to parallelize compute-bound loops with asyncio.gather().',
-      });
-    }
-
-    // Always fill up to 10 high-impact questions with universal architectural depth
-    const universalQuestions: TrickyQuestionItem[] = [
-      {
-        id: 'q_distributed_idempotency',
-        category: 'Distributed Systems',
-        question: isUa
-          ? 'Як гарантувати ідемпотентність платіжних операцій при ретраях у розподіленій системі?'
-          : 'How do you guarantee payment idempotency across network retries in a distributed architecture?',
-        whyTheyAsk: isUa
-          ? 'Одне з улюблених питань на системний дизайн у фінтеху та e-commerce.'
-          : 'Fundamental system design question for fintech, e-commerce, and transaction processing.',
-        leadHook: isUa
-          ? 'Ідемпотентність досягається клієнтським Idempotency-Key у заголовку, що атомарно лочиться в Redis або Postgres перед виконанням бізнес-логіки.'
-          : 'Idempotency requires a unique client-generated Idempotency-Key atomically reserved in storage before processing side-effects.',
-        keyPillars: [
-          'Unique Constraint: таблиця idempotent_requests зі статусами PENDING, COMPLETED, FAILED',
-          'Two-Phase Execution: атомарний INSERT або очікування результату паралельного запиту',
-          'Payload hashing: перевірка, що тіло повторного запиту ідентичне первинному',
-        ],
-        pitfall: isUa
-          ? 'Розраховувати на те, що клієнт сам не пошле повторний запит при таймауті.'
-          : 'Relying on optimistic client behavior or trusting HTTP retry headers blindly.',
-      },
-      {
-        id: 'q_cap_tradeoff',
-        category: 'Architecture Trade-offs',
-        question: isUa
-          ? 'PACELC теорема: що обирає ваша система під час нормальної роботи коли немає мережевого розділення (Normal vs Partition)?'
-          : 'PACELC theorem: what trade-off does your architecture make during normal operations without network partitions (Latency vs Consistency)?',
-        whyTheyAsk: isUa
-          ? 'Senior / Lead рівень: перевіряє чи знає кандидат PACELC як розширення CAP.'
-          : 'Senior/Lead interview criterion validating modern distributed tradeoffs beyond simplified CAP.',
-        leadHook: isUa
-          ? 'CAP описує лише поведінку при збої (Partition), тоді як PACELC фіксує вибір між затримкою (Latency) та узгодженістю (Consistency) у штатному режимі.'
-          : 'While CAP only addresses failure modes (Partition), PACELC governs the daily trade-off between Latency and Consistency.',
-        keyPillars: [
-          'PA/EL: DynamoDB / Cassandra обирають низьку затримку (L) за рахунок eventual consistency',
-          'PC/EC: Spanner / Postgres обирають узгодженість (C) ціною збільшення RTT через кворуми',
-          'Read-your-own-writes: маршрутизація запитів користувача на Primary репліку після мутації',
-        ],
-        pitfall: isUa
-          ? 'Стверджувати що система може одночасно мати нульову затримку і миттєву строгу узгодженість через океан.'
-          : 'Claiming a globally distributed database can provide strict consistency at zero latency cost.',
-      },
-      {
-        id: 'q_security_jwt',
-        category: 'Application Security',
-        question: isUa
-          ? 'Чому збереження JWT у localStorage є критичною вразливістю і як організувати безпечний Token Rotation?'
-          : 'Why is storing access tokens in localStorage an XSS vulnerability, and how do you implement secure sliding session rotation?',
-        whyTheyAsk: isUa
-          ? 'Стандарт безпеки для Enterprise-проєктів: захист від крадіжки токенів через npm-залежності.'
-          : 'Checks web security fundamentals and protection against third-party dependency injection.',
-        leadHook: isUa
-          ? 'Будь-який сторонній скрипт чи XSS-ін\'єкція може прочитати localStorage, тому токени повинні передаватися лише через HttpOnly SameSite=Strict cookies.'
-          : 'Any XSS vulnerability exposes localStorage entirely; session credentials must reside in HttpOnly, SameSite cookies with short TTLs.',
-        keyPillars: [
-          'HttpOnly + Secure + SameSite=Lax/Strict: браузер блокує доступ з JavaScript',
-          'Short-lived Access Token (15 хв) у пам\'яті RAM, Refresh Token в HttpOnly cookie',
-          'Refresh Token Rotation: одноразове використання токена з інвалідацією всієї сім\'ї сесій при спробі реюза',
-        ],
-        pitfall: isUa
-          ? 'Вважати що HTTPS повністю захищає від викрадення токена з localStorage.'
-          : 'Believing HTTPS prevents JavaScript access to client-side storage.',
-      },
-      {
-        id: 'q_db_indexing',
-        category: 'Database Performance',
-        question: isUa
-          ? 'Чому порядок стовпців у складеному (composite) B-Tree індексі є вирішальним і коли індекс не використовується?'
-          : 'Why is column ordering decisive in composite B-Tree indexes, and when does the query planner ignore them?',
-        whyTheyAsk: isUa
-          ? 'Одне з найчастіших практичних завдань при оптимізації повільних запитів на продакшені.'
-          : 'Fundamental query tuning question for diagnosing slow production queries under index scan failure.',
-        leadHook: isUa
-          ? 'B-Tree індекс працює за правилом лівого префікса: стовпець з перевіркою на рівність (=) завжди повинен передувати діапазонним фільтрам (<, >, BETWEEN).'
-          : 'Composite B-Tree indexes enforce leftmost-prefix matching: equality columns must precede range filters to prevent index skip-scans.',
-        keyPillars: [
-          'Leftmost Prefix Rule: індекс (A, B, C) ефективний для (A) та (A, B), але марний для пошуку тільки за (B, C)',
-          'High Cardinality: рівності першими, діапазони останніми',
-          'Covering Index (INCLUDE): додавання стовпців у листові вузли для Index-Only Scan без звернення до таблиці (Heap)',
-        ],
-        pitfall: isUa
-          ? 'Створювати окремі індекси на кожне поле замість одного продуманого складеного індексу.'
-          : 'Creating individual single-column indexes on every table column expecting PostgreSQL to merge them efficiently.',
-      },
-    ];
-
-    universalQuestions.forEach((uq) => {
-      if (questions.length < 10) questions.push(uq);
-    });
-
-    // ───────────────────────── System Design Blueprint ─────────────────────────
-    const systemDesign: SystemDesignTopic[] = [
-      {
-        title: isUa ? 'Відмовостійка черга подій та Outbox Pattern' : 'Fault-Tolerant Event Queue & Transactional Outbox',
-        pattern: 'Transactional Outbox + Debezium CDC / Polling Publisher',
-        tradeoffs: isUa
-          ? 'Атомарність зміни стану БД і відправки події в Kafka/RabbitMQ без distributed transactions (2PC).'
-          : 'Guarantees dual-write consistency between relational state and event streaming without 2PC overhead.',
-        bestPractices: [
-          'Збереження події в outbox_events у тій самій SQL-транзакції',
-          'CDC (Change Data Capture) зчитує WAL лог без навантаження на пул з\'єднань',
-          'Idempotent consumers з перевіркою processed_events',
-        ],
-      },
-      {
-        title: isUa ? 'Багаторівневе кэшування (L1 In-Memory + L2 Distributed Redis)' : 'Multi-Tier Caching (L1 In-Memory + L2 Distributed Redis)',
-        pattern: 'Near-Cache with Redis Pub/Sub Invalidation',
-        tradeoffs: isUa
-          ? 'Субмілісекундна віддача з локальної пам\'яті процесу ціною координації інвалідації через Pub/Sub.'
-          : 'Sub-millisecond reads from local process heap with bus-driven cache invalidation broadcasts.',
-        bestPractices: [
-          'L1 LRU cache з коротким TTL (5-30с) для гарячих об\'єктів',
-          'L2 Redis cluster для спільного стану між репліками',
-          'Jitter у TTL (+- 15%) для запобігання синхронному випаданню ключів',
-        ],
-      },
-      {
-        title: isUa ? 'Шардування баз даних та Consistent Hashing' : 'Database Sharding & Consistent Hashing',
-        pattern: 'Virtual Node Ring with Range / Hash Partitioning',
-        tradeoffs: isUa
-          ? 'Горизонтальне масштабування запису ціною ускладнення міжшардових JOIN та агрегацій.'
-          : 'Unlocks horizontal write capacity at the expense of distributed multi-shard joins and distributed transactions.',
-        bestPractices: [
-          'Вибір природного Shard Key (напр. tenant_id або user_id)',
-          'Virtual Nodes (100-200 на сервер) для рівномірного розподілу навантаження',
-          'Асинхронна фонова реплікація та Read Replicas для важких аналітичних звітів',
-        ],
-      },
-    ];
-
-    // ───────────────────────── Tailored STAR Pitch ─────────────────────────
-    let cvSummaryMention = '';
-    if (resumeContext) {
-      const firstLines = resumeContext.split('\n').filter((l: string) => l.trim().length > 15).slice(0, 3).join(' ');
-      cvSummaryMention = firstLines.slice(0, 220);
-    }
-
-    const elevatorPitch = {
-      hook: isUa
-        ? `Я — ${role} з фокусом на високонавантажених відмовостійких сервісах, чистих архітектурних патернах та швидкому запуску бізнес-фіч.`
-        : `I am a ${role} specializing in scalable microservices, high-throughput distributed systems, and rapid feature delivery.`,
-      body: cvSummaryMention
-        ? isUa
-          ? `У моєму бекграунді: ${cvSummaryMention}. Останні роки я фокусувався на оптимізації latency, надійній інтеграції платіжних контурів та проєктуванні систем на ${techStack.slice(0, 4).join(', ')}.`
-          : `Drawing from my background: ${cvSummaryMention}, my primary focus has been optimizing p99 latency, hardening core payment flows, and building modular systems with ${techStack.slice(0, 4).join(', ')}.`
-        : isUa
-        ? `Останні роки я проєктував та розвивав продакшен-сервіси на ${techStack.slice(0, 4).join(', ')}, автоматизував CI/CD пайплайни та вирішував задачі оптимізації запитів під реальним користувацьким трафіком.`
-        : `Over recent years, I have architected and scaled production systems across ${techStack.slice(0, 4).join(', ')}, streamlining CI/CD and debugging performance bottlenecks under genuine user load.`,
-      metricsHighlighted: [
-        isUa ? 'Скорочення p99 latency на 35-45% завдяки оптимізації SQL-індексів та Redis' : 'Reduced p99 latency by 35-45% through composite index tuning and Redis caching',
-        isUa ? 'Забезпечення 99.95% SLA доступності під час пікових промо-акцій' : 'Maintained 99.95% SLA uptime during high-concurrency surge events',
-        isUa ? 'Zero-downtime міграції баз даних без блокування користувачів' : 'Executed zero-downtime schema migrations across distributed environments',
-      ],
-      conclusion: isUa
-        ? 'У вашій команді я прагну вирішувати найскладніші технічні виклики, покращувати інженерну культуру та приносити вимірну цінність бізнесу з перших тижнів.'
-        : 'In this role, I aim to tackle your most demanding technical hurdles, elevate engineering rigor, and drive measurable product impact.',
-    };
-
-    // ───────────────────────── Red Flags & Pitfalls ─────────────────────────
-    const redFlags = [
-      {
-        mistake: isUa ? 'Починати писати код без уточнення обмежень та крайніх випадків' : 'Immediately coding without clarifying inputs, scales, and edge constraints',
-        fix: isUa ? 'Завжди витрачайте перші 90 секунд на уточнення обсягу даних, null-значень та асимптотики' : 'Spend the first 90 seconds discussing throughput, data ranges, memory bounds, and empty states',
-      },
-      {
-        mistake: isUa ? 'Мовчати більше 15 секунд під час роздумів над архітектурою' : 'Staying completely silent while designing or debugging algorithms',
-        fix: isUa ? 'Думайте вголос: промовляйте гіпотези ("Розглянемо варіант із hash map, але якщо пам\'ять обмежена...")' : 'Think out loud: vocalize tradeoffs, hypotheses, and why certain data structures are rejected',
-      },
-      {
-        mistake: isUa ? 'Критикувати минулого роботодавця або скаржитися на поганий легасі-код' : 'Badmouthing prior employers or disparaging team codebases',
-        fix: isUa ? 'Формулюйте нейтрально через інженерні виклики та системні уроки, які ви винесли' : 'Frame legacy constraints constructively around the business context and technical lessons learned',
-      },
-      {
-        mistake: isUa ? 'Казати "Це неможливо" замість аналізу trade-offs' : 'Saying "that is impossible" instead of evaluating architectural tradeoffs',
-        fix: isUa ? 'Пояснюйте через CAP/PACELC: "Ми можемо гарантувати це, але ціною збільшення затримки на 200мс"' : 'Frame solutions through tradeoffs: "We can achieve strict durability, but at the cost of write throughput"',
-      },
-      {
-        mistake: isUa ? 'Стверджувати що знаєте технологію на 100% або придумувати неіснуючі факти' : 'Faking answers or claiming 100% mastery of tools you only touched briefly',
-        fix: isUa ? 'Чесно скажіть: "У продакшені я з цим конкретним нюансом не стикався, але логічно це працює так..."' : 'Acknowledge boundaries confidently: "I haven\'t encountered this edge case in production, but from first principles..."',
-      },
-    ];
-
-    // ───────────────────────── Reverse Interview Questions ─────────────────────────
-    const reverseQuestions = [
-      isUa
-        ? 'Який технічний борг чи архітектурне вузьке місце зараз найбільше гальмує продуктивність вашої інженерної команди?'
-        : 'What technical debt or architectural bottleneck is currently having the biggest impact on engineering velocity?',
-      isUa
-        ? 'Як влаштований процес релізу: наскільки легко розробнику безпечно викотити фічу в прод і скільки займає відкат (rollback)?'
-        : 'What does your release cycle look like, and how friction-free is it for an engineer to ship and rollback code in production?',
-      isUa
-        ? 'Які ключові інженерні метрики успіху (DORA metrics / SLA) відстежуються для цієї посади в перші 6 місяців?'
-        : 'What are the defining engineering metrics of success (e.g. DORA, incident response, throughput) for this role over the first 6 months?',
-      isUa
-        ? 'Як у команді вирішуються суперечки щодо вибору технологій та архітектурних рішень (RFC, Tech Design Docs)?'
-        : 'How does the team resolve technical disagreements when choosing between conflicting architectural proposals (RFCs, design reviews)?',
-      isUa
-        ? 'Що стало головною причиною відкриття цієї вакансії — розширення нового продуктового напрямку чи зміцнення ядра?'
-        : 'What triggered the opening for this position — scaling out an existing pillar or pioneering a new product initiative?',
-    ];
-
-    const cheatSheetData: BattleCheatSheetData = {
-      generatedAt: Date.now(),
-      role,
-      level,
-      techStack,
-      readinessScore: Math.min(85 + (techStack.length >= 4 ? 10 : 5), 98),
-      elevatorPitch,
-      trickyQuestions: questions.slice(0, 10),
-      battleCards: questions.slice(0, 6).map((q) => ({
-        id: q.id,
-        title: q.question,
-        domain: q.category,
-        domainBadge: q.category,
-        hook: q.leadHook,
-        pillars: [
-          q.keyPillars[0] || 'Core architecture and reliability',
-          q.keyPillars[1] || 'Failure resilience and bottleneck mitigation',
-          q.keyPillars[2] || 'Resource efficiency and error handling',
-        ],
-        trap: {
-          question: isUa
-            ? '«Як ваша система поведеться при раптовому випаданні або розділенні мережі?»'
-            : '«How does this behave under sudden network partition or peak load?»',
-          counterAnswer: q.pitfall,
+      const geminiRes = await callGeminiWithFallback({
+        apiKey,
+        models: FLASH_MODELS,
+        prompt,
+        generationConfig: {
+          temperature: 0.35,
+          maxOutputTokens: 4096,
+          responseMimeType: 'application/json',
         },
-        codeSnippet: q.codeSnippet,
-      })),
-      systemDesign,
-      redFlags,
-      reverseQuestions,
-    };
+        timeoutMs: 12_000,
+      });
 
-    // Cache result (bounded LRU-style eviction at MAX_CHEAT_SHEET_CACHE)
+      if (!geminiRes.ok || !geminiRes.text) {
+        if (process.env.NODE_ENV === 'production') {
+          return NextResponse.json(
+            {
+              success: false,
+              error: geminiRes.error || 'AI cheat-sheet generation failed. Please retry.',
+            },
+            { status: 502, headers: NO_STORE_HEADERS }
+          );
+        }
+        cheatSheetData = {
+          ...buildDynamicOfflineFallback({
+            role,
+            level,
+            techStack,
+            resumeContext,
+            recentTopics,
+            isUa,
+          }),
+          fallbackReason: geminiRes.error || 'AI provider unavailable',
+        };
+      } else {
+        const parsedJson = extractJsonObject(geminiRes.text);
+        const normalized = parsedJson
+          ? normalizeAiCheatSheet(parsedJson, {
+              role,
+              level,
+              techStack,
+              readinessScore: baseReadiness,
+              isUa,
+              modelUsed: geminiRes.modelUsed,
+            })
+          : null;
+
+        if (!normalized) {
+          if (process.env.NODE_ENV === 'production') {
+            return NextResponse.json(
+              {
+                success: false,
+                error: 'AI returned an invalid cheat-sheet format. Please retry.',
+              },
+              { status: 502, headers: NO_STORE_HEADERS }
+            );
+          }
+          cheatSheetData = {
+            ...buildDynamicOfflineFallback({
+              role,
+              level,
+              techStack,
+              resumeContext,
+              recentTopics,
+              isUa,
+            }),
+            fallbackReason: 'Invalid AI JSON payload',
+          };
+        } else {
+          cheatSheetData = normalized;
+        }
+      }
+    } else {
+      if (process.env.NODE_ENV === 'production') {
+        return NextResponse.json(
+          {
+            success: false,
+            error: 'AI cheat-sheet generator is not configured (missing GEMINI_API_KEY).',
+          },
+          { status: 503, headers: NO_STORE_HEADERS }
+        );
+      }
+      cheatSheetData = buildDynamicOfflineFallback({
+        role,
+        level,
+        techStack,
+        resumeContext,
+        recentTopics,
+        isUa,
+      });
+    }
+
     const cacheKey = user ? user.id : 'guest_cheat_sheet';
     if (cheatSheetCache.size >= MAX_CHEAT_SHEET_CACHE) {
       const oldestKey = cheatSheetCache.keys().next().value;

@@ -61,9 +61,12 @@ describe('Eyeline Teleprompter Mobile Companion', () => {
 
     it('handles FREEZE_TOGGLE and PANIC_TOGGLE commands', async () => {
       // 1. Freeze toggle
-      const freezeReq = new NextRequest('http://localhost:3000/api/companion/stream?token=valid_token', {
+      const freezeReq = new NextRequest('http://localhost:3000/api/companion/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer valid_token',
+        },
         body: JSON.stringify({ action: 'FREEZE_TOGGLE' }),
       });
       const freezeRes = await streamPOST(freezeReq);
@@ -73,9 +76,12 @@ describe('Eyeline Teleprompter Mobile Companion', () => {
       expect(freezeData.isFrozen).toBe(true);
 
       // 2. Panic toggle
-      const panicReq = new NextRequest('http://localhost:3000/api/companion/stream?token=valid_token', {
+      const panicReq = new NextRequest('http://localhost:3000/api/companion/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer valid_token',
+        },
         body: JSON.stringify({ action: 'PANIC_TOGGLE' }),
       });
       const panicRes = await streamPOST(panicReq);
@@ -98,9 +104,12 @@ describe('Eyeline Teleprompter Mobile Companion', () => {
       await syncStore.addOrUpdateQA(initialQA, 'qa_sample_1', testUserId);
 
       // Remote action: MAKE_CONCISE
-      const conciseReq = new NextRequest('http://localhost:3000/api/companion/stream?token=valid_token', {
+      const conciseReq = new NextRequest('http://localhost:3000/api/companion/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer valid_token',
+        },
         body: JSON.stringify({ action: 'MAKE_CONCISE', activeId: 'qa_sample_1' }),
       });
       const conciseRes = await streamPOST(conciseReq);
@@ -110,9 +119,12 @@ describe('Eyeline Teleprompter Mobile Companion', () => {
       expect(conciseData.updatedActiveQA?.deliveryTip).toContain('Коротше');
 
       // Remote action: SIMPLIFY
-      const simplifyReq = new NextRequest('http://localhost:3000/api/companion/stream?token=valid_token', {
+      const simplifyReq = new NextRequest('http://localhost:3000/api/companion/stream', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer valid_token',
+        },
         body: JSON.stringify({ action: 'SIMPLIFY', activeId: 'qa_sample_1' }),
       });
       const simplifyRes = await streamPOST(simplifyReq);

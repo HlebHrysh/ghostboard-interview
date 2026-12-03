@@ -45,7 +45,7 @@ const NAV_GROUPS: Array<{
       { id: 'audio', label: 'Аудіо та Канали', sub: 'Audio Studio', icon: Headphones },
       { id: 'ai', label: 'ШІ та Промпт', sub: 'AI Brain', icon: Cpu },
       { id: 'context', label: 'Профіль та CV', sub: 'Candidate', icon: FileText },
-      { id: 'stealth', label: 'Стелс та Хоткеї', sub: 'Stealth & OS', icon: Shield },
+      { id: 'stealth', label: 'Стелс та Хоткеї', sub: 'Stealth, OS & Updates', icon: Shield },
     ],
   },
 ];
@@ -63,6 +63,8 @@ export const OfficeNavRail: React.FC<OfficeNavRailProps> = ({
   const isCloud = baseUrl.includes('ghostboard.ai') || baseUrl.includes('https://');
   const isDemo = !user || user.id === 'usr_demo' || user.email === 'demo@ghostboard.ai';
   const avatarLetter = (user?.email?.trim()?.[0] || 'G').toUpperCase();
+  const stealthUnsupported = Boolean(stealthArmed && envInfo && !envInfo.stealthSupported);
+  const stealthEffective = stealthArmed && !stealthUnsupported;
 
   return (
     <aside
@@ -87,7 +89,7 @@ export const OfficeNavRail: React.FC<OfficeNavRailProps> = ({
                   Ghostboard
                 </span>
                 <span className="mt-1 inline-flex items-center gap-1 text-[9.5px] font-mono uppercase tracking-[0.08em] text-zinc-500">
-                  OFFICE · v2.0
+                  OFFICE · v{envInfo?.appVersion || '1.2.0'}
                 </span>
               </div>
             </div>
@@ -95,8 +97,9 @@ export const OfficeNavRail: React.FC<OfficeNavRailProps> = ({
 
           {/* STEALTH ARMED hardware indicator */}
           <div
+            title={envInfo?.stealthNote}
             className={`flex items-center justify-between rounded-xl border px-2.5 py-1.5 text-[10px] font-mono uppercase tracking-[0.09em] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] ${
-              stealthArmed
+              stealthEffective
                 ? 'border-emerald-500/25 bg-emerald-500/[0.08] text-emerald-300'
                 : 'border-amber-500/25 bg-amber-500/[0.08] text-amber-300'
             }`}
@@ -104,12 +107,12 @@ export const OfficeNavRail: React.FC<OfficeNavRailProps> = ({
             <span className="flex items-center gap-1.5 font-medium">
               <span
                 className={`h-1.5 w-1.5 rounded-full ${
-                  stealthArmed
+                  stealthEffective
                     ? 'bg-emerald-400 shadow-[0_0_7px_rgba(52,211,153,0.85)]'
                     : 'bg-amber-400'
                 }`}
               />
-              {stealthArmed ? 'STEALTH ARMED' : 'STEALTH OFF'}
+              {stealthUnsupported ? 'STEALTH LIMITED' : stealthEffective ? 'STEALTH ARMED' : 'STEALTH OFF'}
             </span>
             <span className="rounded border border-white/10 bg-black/30 px-1.5 py-0.5 text-[9px] opacity-85">
               {envInfo?.hyprland

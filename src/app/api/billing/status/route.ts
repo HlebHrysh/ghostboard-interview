@@ -10,8 +10,12 @@ import {
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const token = req.cookies.get('ghostboard_session')?.value;
-  const sessionUser = token ? await getSessionUser(token) : null;
+  const cookieToken = req.cookies.get('ghostboard_session')?.value?.trim();
+  const bearerToken = req.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  let sessionUser = cookieToken ? await getSessionUser(cookieToken) : null;
+  if (!sessionUser && bearerToken && bearerToken !== cookieToken) {
+    sessionUser = await getSessionUser(bearerToken);
+  }
   const capabilities = getBillingCapabilities();
 
   if (!sessionUser) {

@@ -3,6 +3,8 @@ name = "ghostboard-desktop"
 version = "1.2.0"
 description = "Ghostboard Stealth HUD - Autonomous AI Interview Copilot with Screen Share Invisibility"
 authors = ["Ghostboard Team"]
+homepage = "https://ghostboard.ai"
+repository = "https://github.com/HlebHrysh/ghostboard-interview"
 edition = "2021"
 
 [build-dependencies]

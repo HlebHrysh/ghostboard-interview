@@ -37,11 +37,11 @@ import { SubscriptionStatusCard } from "@/app/profile/SubscriptionStatusCard";
 function Section({ title, children }: { title: string; children: React.ReactNode }) {
   return (
     <div className="mb-8">
-      <h2 className="text-xs font-bold text-zinc-200 font-mono tracking-widest uppercase mb-3 flex items-center gap-2">
-        <span className="w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.6)]" />
+      <h2 className="text-xs font-bold gb-crimson-display font-mono tracking-widest uppercase mb-3 flex items-center gap-2">
+        <span className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.8)]" />
         {title}
       </h2>
-      <div className="spatial-glass-window rounded-3xl p-6 sm:p-7 space-y-4 border border-white/[0.1] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]">
+      <div className="surface-specular spatial-glass-window rounded-3xl p-6 sm:p-7 space-y-4">
         {children}
       </div>
     </div>
@@ -49,9 +49,9 @@ function Section({ title, children }: { title: string; children: React.ReactNode
 }
 
 const PLATFORM_ICONS: Record<Platform, React.ReactNode> = {
-  linux: <Server className="w-4 h-4 text-emerald-400" />,
-  windows: <Monitor className="w-4 h-4 text-sky-400" />,
-  macos: <Apple className="w-4 h-4 text-zinc-300" />,
+  linux: <Server className="w-4 h-4 text-red-400" />,
+  windows: <Monitor className="w-4 h-4 text-red-300" />,
+  macos: <Apple className="w-4 h-4 text-white" />,
 };
 
 export default function SettingsPage() {
@@ -70,6 +70,35 @@ export default function SettingsPage() {
   const [aiMode, setAiMode] = useState<"fast" | "deep">("fast");
   const [conciseMode, setConciseMode] = useState<boolean>(true);
 
+  const syncProfileAndSettingsToServer = (
+    nextProfile: CandidateProfile | null,
+    nextPrefs: {
+      aiMode: "fast" | "deep";
+      conciseMode: boolean;
+      speechLanguage: string;
+      outputLanguage: string;
+    }
+  ) => {
+    try {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("ghostboard:settings-changed", { detail: nextPrefs }));
+      }
+    } catch {}
+
+    const baseProfile = nextProfile || getStoredCandidateProfile();
+    fetch("/api/profile/context", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        candidateProfile: {
+          ...baseProfile,
+          copilotSettings: nextPrefs,
+        },
+        ...(baseProfile?.cvContext ? { resumeContext: baseProfile.cvContext } : {}),
+      }),
+    }).catch(() => {});
+  };
+
   useEffect(() => {
     // OS detection
     const ua = navigator.userAgent.toLowerCase();
@@ -77,17 +106,32 @@ export default function SettingsPage() {
     else if (ua.includes("mac")) setPlatform("macos");
     else setPlatform("linux");
 
+    let localSl = "uk";
+    let localOl = "uk";
+    let localAiMode: "fast" | "deep" = "fast";
+    let localConcise = true;
+    let localProfile: CandidateProfile | null = null;
+
     try {
       const sl = localStorage.getItem("ghostboard_speech_language");
       const ol = localStorage.getItem("ghostboard_output_language");
-      const storedAiMode = (localStorage.getItem("ghostboard_ai_mode") as "fast" | "deep") || "fast";
+      const storedAiMode = localStorage.getItem("ghostboard_ai_mode") === "deep" ? "deep" : "fast";
       const storedConcise = localStorage.getItem("ghostboard_concise_mode") !== "false";
 
-      if (sl) setSpeechLang(sl);
-      if (ol) setOutputLang(ol);
+      if (sl) {
+        localSl = sl;
+        setSpeechLang(sl);
+      }
+      if (ol) {
+        localOl = ol;
+        setOutputLang(ol);
+      }
+      localAiMode = storedAiMode;
+      localConcise = storedConcise;
       setAiMode(storedAiMode);
       setConciseMode(storedConcise);
-      setProfile(getStoredCandidateProfile());
+      localProfile = getStoredCandidateProfile();
+      setProfile(localProfile);
     } catch {}
 
     fetch("/api/sessions/me")
@@ -98,44 +142,146 @@ export default function SettingsPage() {
         }
       })
       .catch(() => {});
+
+    // Hydrate unified CandidateProfile & Copilot settings from /api/profile/context (matching Desktop)
+    fetch("/api/profile/context", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data) return;
+        const serverProf =
+          data.candidateProfile && typeof data.candidateProfile === "object"
+            ? (data.candidateProfile as CandidateProfile & {
+                copilotSettings?: {
+                  aiMode?: "fast" | "deep";
+                  conciseMode?: boolean;
+                  speechLanguage?: string;
+                  outputLanguage?: string;
+                };
+              })
+            : null;
+
+        if (serverProf) {
+          const mergedProfile: CandidateProfile = {
+            ...(localProfile || {
+              role: "Software Engineer",
+              techStack: [],
+              petProjects: [],
+              customContext: "",
+            }),
+            ...serverProf,
+            ...(typeof data.resumeContext === "string" && data.resumeContext.trim() && !serverProf.cvContext
+              ? { cvContext: data.resumeContext }
+              : {}),
+          };
+          setProfile(mergedProfile);
+          try {
+            localStorage.setItem("ghostboard_candidate_profile", JSON.stringify(mergedProfile));
+          } catch {}
+
+          const cs = serverProf.copilotSettings;
+          if (cs) {
+            if (cs.aiMode === "fast" || cs.aiMode === "deep") {
+              setAiMode(cs.aiMode);
+              try {
+                localStorage.setItem("ghostboard_ai_mode", cs.aiMode);
+              } catch {}
+            }
+            if (typeof cs.conciseMode === "boolean") {
+              setConciseMode(cs.conciseMode);
+              try {
+                localStorage.setItem("ghostboard_concise_mode", String(cs.conciseMode));
+              } catch {}
+            }
+            if (typeof cs.speechLanguage === "string" && cs.speechLanguage) {
+              setSpeechLang(cs.speechLanguage);
+              try {
+                localStorage.setItem("ghostboard_speech_language", cs.speechLanguage);
+              } catch {}
+            }
+            if (typeof cs.outputLanguage === "string" && cs.outputLanguage) {
+              setOutputLang(cs.outputLanguage);
+              try {
+                localStorage.setItem("ghostboard_output_language", cs.outputLanguage);
+              } catch {}
+            }
+          }
+        } else if (localProfile) {
+          // Server has no saved profile yet — push local profile to server for Desktop sync
+          fetch("/api/profile/context", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              candidateProfile: {
+                ...localProfile,
+                copilotSettings: {
+                  aiMode: localAiMode,
+                  conciseMode: localConcise,
+                  speechLanguage: localSl,
+                  outputLanguage: localOl,
+                },
+              },
+              ...(localProfile.cvContext ? { resumeContext: localProfile.cvContext } : {}),
+            }),
+          }).catch(() => {});
+        }
+      })
+      .catch(() => {});
   }, []);
 
   const handleSetAiMode = (mode: "fast" | "deep") => {
     setAiMode(mode);
     try {
       localStorage.setItem("ghostboard_ai_mode", mode);
-      toast.success(
-        isUa
-          ? mode === "fast"
-            ? "Увімкнено Fast Mode (sub-1.2s відповіді)"
-            : "Увімкнено Deep Mode (поглиблений Staff-дизайн)"
-          : mode === "fast"
-          ? "Fast Mode active (sub-1.2s answers)"
-          : "Deep Mode active (Staff-level architecture)"
-      );
     } catch {}
+    syncProfileAndSettingsToServer(profile, {
+      aiMode: mode,
+      conciseMode,
+      speechLanguage: speechLang,
+      outputLanguage: outputLang,
+    });
+    toast.success(
+      isUa
+        ? mode === "fast"
+          ? "Увімкнено Fast Mode (швидкі відповіді)"
+          : "Увімкнено Deep Mode (поглиблений Staff-дизайн)"
+        : mode === "fast"
+          ? "Fast Mode active (rapid answers)"
+          : "Deep Mode active (Staff-level architecture)"
+    );
   };
 
   const handleToggleConcise = (val: boolean) => {
     setConciseMode(val);
     try {
       localStorage.setItem("ghostboard_concise_mode", String(val));
-      toast.success(
-        isUa
-          ? val
-            ? "Concise Mode увімкнено (короткі буллети STAR)"
-            : "Детальний режим увімкнено"
-          : val
+    } catch {}
+    syncProfileAndSettingsToServer(profile, {
+      aiMode,
+      conciseMode: val,
+      speechLanguage: speechLang,
+      outputLanguage: outputLang,
+    });
+    toast.success(
+      isUa
+        ? val
+          ? "Concise Mode увімкнено (короткі буллети STAR)"
+          : "Детальний режим увімкнено"
+        : val
           ? "Concise Mode enabled (bullet points)"
           : "Detailed explanation mode enabled"
-      );
-    } catch {}
+    );
   };
 
   const saveLangPrefs = () => {
     try {
       localStorage.setItem("ghostboard_speech_language", speechLang);
       localStorage.setItem("ghostboard_output_language", outputLang);
+      syncProfileAndSettingsToServer(profile, {
+        aiMode,
+        conciseMode,
+        speechLanguage: speechLang,
+        outputLanguage: outputLang,
+      });
       toast.success(s.toastLangSaved);
     } catch {
       toast.error(t.common.error);
@@ -145,7 +291,7 @@ export default function SettingsPage() {
   const guide = s.guides[platform];
 
   return (
-    <div className="min-h-screen bg-black text-zinc-100 flex flex-col justify-between selection:bg-white/20 selection:text-white">
+    <div className="min-h-screen gb-page-canvas text-[#F7EFF1] flex flex-col justify-between selection:bg-red-500/30 selection:text-white">
       <UnifiedNavbar />
 
       <SubpageStripesContainer pattern="blueprint" className="flex-1 py-10 px-4 sm:px-6">
@@ -155,7 +301,7 @@ export default function SettingsPage() {
             <div className="flex items-center gap-3">
               <Link
                 href="/interview"
-                className="p-2 rounded-xl bg-zinc-900/80 border border-white/10 text-zinc-400 hover:text-white transition-colors cursor-pointer hover:border-white/20"
+                className="p-2 rounded-xl bg-[#0A0A0D]/90 border border-white/10 text-zinc-400 hover:text-white transition-colors cursor-pointer hover:border-red-500/35"
                 title="Назад до суфлера"
               >
                 <ArrowLeft className="w-4 h-4" />
@@ -163,12 +309,12 @@ export default function SettingsPage() {
               <div>
                 <div className="flex items-center gap-2">
                   <GhostDetectiveLogo size="mini" />
-                  <h1 className="text-base font-black text-white font-mono tracking-wider uppercase flex items-center gap-2">
-                    <Sliders className="w-4 h-4 text-zinc-300" />
+                  <h1 className="text-base font-black gb-crimson-display font-mono tracking-wider uppercase flex items-center gap-2">
+                    <Sliders className="w-4 h-4 text-red-400" />
                     {s.title}
                   </h1>
                 </div>
-                <p className="text-xs text-zinc-500 font-mono mt-0.5">
+                <p className="text-xs text-zinc-400 font-mono mt-0.5">
                   {isUa
                     ? "Технічні параметри ШІ, налаштування мов та loopback аудіо"
                     : "Copilot AI parameters, language models & audio routing"}
@@ -179,16 +325,16 @@ export default function SettingsPage() {
             <div className="flex items-center gap-2">
               <Link
                 href="/profile"
-                className="p-2 sm:px-3 sm:py-2 rounded-xl bg-zinc-900/80 hover:bg-zinc-800 border border-white/10 hover:border-white/25 text-xs font-mono text-zinc-300 hover:text-white transition-all cursor-pointer flex items-center gap-1.5"
+                className="p-2 sm:px-3 sm:py-2 rounded-xl bg-[#0A0A0D]/90 hover:bg-red-500/[0.08] border border-white/10 hover:border-red-500/35 text-xs font-mono text-zinc-300 hover:text-white transition-all cursor-pointer flex items-center gap-1.5"
                 title="Перейти в профіль / Profile"
               >
-                <User className="w-3.5 h-3.5 text-zinc-300" />
+                <User className="w-3.5 h-3.5 text-red-400" />
                 <span className="hidden sm:inline">{isUa ? "Профіль" : "Profile"}</span>
               </Link>
 
               <Link
                 href="/interview"
-                className="hidden sm:inline-flex text-xs font-mono font-bold text-black bg-white px-4 py-2 rounded-xl hover:bg-zinc-200 transition-all cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.15)] items-center gap-1.5"
+                className="hidden sm:inline-flex btn-resend-primary text-xs font-mono font-bold !px-4 !py-2 !rounded-xl items-center gap-1.5"
               >
                 <span>{s.toCopilot}</span>
                 <ArrowRight className="w-3.5 h-3.5" />
@@ -220,18 +366,18 @@ export default function SettingsPage() {
                     onClick={() => handleSetAiMode("fast")}
                     className={`p-4 rounded-2xl border text-left transition-all cursor-pointer space-y-1.5 ${
                       aiMode === "fast"
-                        ? "bg-white/[0.08] border-white/30 shadow-[0_0_20px_rgba(255,255,255,0.06)]"
-                        : "bg-black/40 border-white/[0.06] hover:border-white/15 text-zinc-400"
+                        ? "bg-red-500/[0.08] border-red-500/35 shadow-[0_0_24px_rgba(239,68,68,0.14)]"
+                        : "bg-[#0A0A0D]/70 border-white/[0.06] hover:border-red-500/25 text-zinc-400"
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <Zap className={`w-4 h-4 ${aiMode === "fast" ? "text-amber-400 fill-amber-400" : "text-zinc-500"}`} />
+                        <Zap className={`w-4 h-4 ${aiMode === "fast" ? "text-red-400 fill-red-400" : "text-zinc-500"}`} />
                         <span className={`text-xs font-mono font-bold ${aiMode === "fast" ? "text-white" : "text-zinc-400"}`}>
                           Fast Mode (Sub-1.2s)
                         </span>
                       </div>
-                      {aiMode === "fast" && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                      {aiMode === "fast" && <Check className="w-3.5 h-3.5 text-red-400" />}
                     </div>
                     <p className="text-[11px] text-zinc-400 leading-relaxed font-sans">
                       {isUa
@@ -245,18 +391,18 @@ export default function SettingsPage() {
                     onClick={() => handleSetAiMode("deep")}
                     className={`p-4 rounded-2xl border text-left transition-all cursor-pointer space-y-1.5 ${
                       aiMode === "deep"
-                        ? "bg-white/[0.08] border-white/30 shadow-[0_0_20px_rgba(255,255,255,0.06)]"
-                        : "bg-black/40 border-white/[0.06] hover:border-white/15 text-zinc-400"
+                        ? "bg-red-500/[0.08] border-red-500/35 shadow-[0_0_24px_rgba(239,68,68,0.14)]"
+                        : "bg-[#0A0A0D]/70 border-white/[0.06] hover:border-red-500/25 text-zinc-400"
                     }`}
                   >
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-2">
-                        <Cpu className={`w-4 h-4 ${aiMode === "deep" ? "text-sky-400" : "text-zinc-500"}`} />
+                        <Cpu className={`w-4 h-4 ${aiMode === "deep" ? "text-red-300" : "text-zinc-500"}`} />
                         <span className={`text-xs font-mono font-bold ${aiMode === "deep" ? "text-white" : "text-zinc-400"}`}>
                           Deep Reasoning (Staff-Level)
                         </span>
                       </div>
-                      {aiMode === "deep" && <Check className="w-3.5 h-3.5 text-emerald-400" />}
+                      {aiMode === "deep" && <Check className="w-3.5 h-3.5 text-red-400" />}
                     </div>
                     <p className="text-[11px] text-zinc-400 leading-relaxed font-sans">
                       {isUa
@@ -280,13 +426,15 @@ export default function SettingsPage() {
                   </p>
                 </div>
 
-                <button
-                  type="button"
-                  onClick={() => handleToggleConcise(!conciseMode)}
-                  className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${
-                    conciseMode ? "bg-white" : "bg-white/15"
-                  }`}
-                >
+                  <button
+                    type="button"
+                    onClick={() => handleToggleConcise(!conciseMode)}
+                    className={`w-12 h-6 rounded-full transition-colors relative cursor-pointer shrink-0 ${
+                      conciseMode
+                        ? "bg-gradient-to-r from-[#DC2626] via-[#EF4444] to-[#FFFFFF] shadow-[0_0_16px_rgba(239,68,68,0.35)]"
+                        : "bg-white/15"
+                    }`}
+                  >
                   <span
                     className={`block w-4 h-4 rounded-full transition-transform bg-black absolute top-1 ${
                       conciseMode ? "right-1" : "left-1"
@@ -323,7 +471,7 @@ export default function SettingsPage() {
             <div className="flex flex-col sm:flex-row sm:items-center gap-4 pb-2">
               <SpatialSquircleBadge
                 src="/videos/headphones.mp4"
-                accent="cyan"
+                accent="crimson"
                 size="sm"
                 className="shrink-0"
               />
@@ -334,14 +482,14 @@ export default function SettingsPage() {
               </p>
             </div>
             {/* OS Switcher */}
-            <div className="flex gap-1.5 p-1 bg-black/40 rounded-xl border border-white/5">
+            <div className="gb-apple-dock flex gap-1.5 p-1 rounded-xl">
               {(["linux", "windows", "macos"] as Platform[]).map((p) => (
                 <button
                   key={p}
                   type="button"
                   onClick={() => setPlatform(p)}
-                  className={`flex-1 py-1.5 rounded-lg text-[11px] font-mono font-bold transition-all cursor-pointer ${
-                    platform === p ? "bg-white text-black" : "text-zinc-500 hover:text-zinc-300"
+                  className={`flex-1 py-1.5 rounded-lg text-[11px] font-mono font-bold ${
+                    platform === p ? "gb-apple-primary" : "text-zinc-400 hover:text-white cursor-pointer"
                   }`}
                 >
                   {p === "linux" ? "🐧 Linux" : p === "windows" ? "🪟 Windows" : "🍎 macOS"}
@@ -425,10 +573,8 @@ export default function SettingsPage() {
                         setLocale(loc as SupportedLocale);
                         toast.success(t.settings.interfaceLangSaved);
                       }}
-                      className={`py-2 px-3 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer border flex items-center gap-2 ${
-                        locale === loc
-                          ? "bg-white text-black border-white"
-                          : "bg-black/30 border-white/[0.08] text-zinc-400 hover:border-white/20 hover:text-white"
+                      className={`py-2 px-3 rounded-xl text-xs font-mono font-bold flex items-center gap-2 ${
+                        locale === loc ? "gb-apple-primary" : "gb-apple-pill text-zinc-300"
                       }`}
                     >
                       <span>{meta.flag}</span>
@@ -461,10 +607,8 @@ export default function SettingsPage() {
                     key={o.val}
                     type="button"
                     onClick={() => setSpeechLang(o.val)}
-                    className={`py-2 px-3 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer border ${
-                      speechLang === o.val
-                        ? "bg-white text-black border-white"
-                        : "bg-black/30 border-white/[0.08] text-zinc-400 hover:border-white/20 hover:text-white"
+                    className={`py-2 px-3 rounded-xl text-xs font-mono font-bold ${
+                      speechLang === o.val ? "gb-apple-primary" : "gb-apple-pill text-zinc-300"
                     }`}
                   >
                     {o.label}
@@ -494,10 +638,8 @@ export default function SettingsPage() {
                     key={o.val}
                     type="button"
                     onClick={() => setOutputLang(o.val)}
-                    className={`py-2 px-3 rounded-xl text-xs font-mono font-bold transition-all cursor-pointer border ${
-                      outputLang === o.val
-                        ? "bg-white text-black border-white"
-                        : "bg-black/30 border-white/[0.08] text-zinc-400 hover:border-white/20 hover:text-white"
+                    className={`py-2 px-3 rounded-xl text-xs font-mono font-bold ${
+                      outputLang === o.val ? "gb-apple-primary" : "gb-apple-pill text-zinc-300"
                     }`}
                   >
                     {o.label}

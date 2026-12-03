@@ -19,7 +19,13 @@ import {
   type SessionAction,
   type SessionState,
 } from '../lib/session';
-import { buildAnswerPayload, streamAnswer, type AnswerRequest, type DirectorModifier } from '../lib/answerStream';
+import {
+  buildAnswerPayload,
+  requestLineExplanation,
+  streamAnswer,
+  type AnswerRequest,
+  type DirectorModifier,
+} from '../lib/answerStream';
 import { isTauriEnvironment, streamAiAnswer, clearSession as nativeClearSession } from '../lib/tauriBridge';
 import { runDemoInterview, type DemoHandle } from '../lib/demoInterview';
 import { analyzeScreen } from '../lib/screenshotAnswer';
@@ -382,9 +388,46 @@ export function useCopilotSession({ settings, getProfile, onHotkey }: UseCopilot
     dispatch({ type: 'togglePillar', answerId, pillarIndex });
   }, []);
 
-  const setLineExplanation = useCallback((answerId: string, lineIndex: number, explanation: string) => {
-    dispatch({ type: 'setLineExplanation', answerId, lineIndex, explanation });
-  }, []);
+  const explainLine = useCallback(
+    async (
+      answerId: string,
+      lineKey: string,
+      lineText: string,
+      codeContext: string,
+      codeLang: string
+    ) => {
+      if (!lineText.trim()) return;
+      dispatch({
+        type: 'setLineExplanation',
+        answerId,
+        lineKey,
+        entry: { status: 'loading' },
+      });
+      try {
+        const text = await requestLineExplanation({
+          lineText,
+          codeContext,
+          codeLang,
+          language: settingsRef.current.hintLanguage,
+        });
+        dispatch({
+          type: 'setLineExplanation',
+          answerId,
+          lineKey,
+          entry: { status: 'done', text },
+        });
+      } catch (err) {
+        const message = err instanceof Error ? err.message : typeof err === 'string' ? err : 'Не вдалося пояснити рядок';
+        dispatch({
+          type: 'setLineExplanation',
+          answerId,
+          lineKey,
+          entry: { status: 'error', error: message },
+        });
+      }
+    },
+    []
+  );
 
   return useMemo(
     () => ({
@@ -404,9 +447,9 @@ export function useCopilotSession({ settings, getProfile, onHotkey }: UseCopilot
       captureAndAnalyze,
       runDemo,
       togglePillar,
-      setLineExplanation,
+      explainLine,
       dispatch: dispatch as (a: SessionAction) => void,
     }),
-    [state, stt, isSpeech, clickThrough, nativeError, screenBusy, ask, activateMessage, selectAnswer, togglePause, clear, captureAndAnalyze, runDemo, togglePillar, setLineExplanation]
+    [state, stt, isSpeech, clickThrough, nativeError, screenBusy, ask, activateMessage, selectAnswer, togglePause, clear, captureAndAnalyze, runDemo, togglePillar, explainLine]
   );
 }

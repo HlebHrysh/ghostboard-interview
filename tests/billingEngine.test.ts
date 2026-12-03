@@ -6,6 +6,7 @@ import {
   BILLING_PLANS,
   createBillingCheckout,
   getL1BillingEntitlement,
+  getSandboxCheckoutSession,
   listEnrichedPayments,
   resetBillingCacheForTests,
   resetPaymentStoreForTests,
@@ -14,6 +15,7 @@ import {
 } from '@/lib/billing';
 import { POST as adminRevenuePost, GET as adminRevenueGet } from '@/app/api/admin/revenue/route';
 import { POST as billingCheckoutPost } from '@/app/api/billing/checkout/route';
+import { POST as billingPortalPost } from '@/app/api/billing/portal/route';
 import { POST as sandboxConfirmPost } from '@/app/api/billing/sandbox/confirm/route';
 import { GET as billingStatusGet } from '@/app/api/billing/status/route';
 import { POST as billingWebhookPost } from '@/app/api/billing/webhook/route';
@@ -608,5 +610,81 @@ describe('Ghostboard Modular Multi-Provider Billing Engine', () => {
 
     expect(results.every((r) => r.valid)).toBe(true);
     expect(pubkeyCalls).toBe(1);
+  });
+
+  it('resolves Authorization: Bearer sessions and reverse-proxy getAppBaseUrl origins in checkout and portal routes', async () => {
+    process.env.BILLING_PROVIDER = 'sandbox';
+    process.env.TRUST_PROXY = '1';
+
+    const user = await createUser('bearer.proxy@example.com', 'Bearer Proxy User', 'free');
+    const session = await createSession(user.id, 'desktop');
+
+    const checkoutReq = new NextRequest('http://127.0.0.1:8080/api/billing/checkout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        cookie: 'ghostboard_session=stale_expired_cookie_token',
+        Authorization: `Bearer ${session.token}`,
+        host: '127.0.0.1:8080',
+        'x-forwarded-host': 'billing.ghostboard.ai',
+        'x-forwarded-proto': 'https',
+        'cf-connecting-ip': '198.51.100.44',
+      },
+      body: JSON.stringify({
+        planId: 'pro_monthly',
+        currency: 'USD',
+        successUrl: 'https://billing.ghostboard.ai/interview?upgrade=custom',
+      }),
+    });
+
+    const checkoutRes = await billingCheckoutPost(checkoutReq);
+    expect(checkoutRes.status).toBe(200);
+    const checkoutJson = await checkoutRes.json();
+    expect(checkoutJson.mode).toBe('sandbox');
+    expect(checkoutJson.redirectUrl).toBe('https://billing.ghostboard.ai/interview?upgrade=custom');
+    const savedSession = await getSandboxCheckoutSession(checkoutJson.invoiceId);
+    expect(savedSession?.userId).toBe(user.id);
+
+    // Internal container origin (http://127.0.0.1:8080) must be ignored in favor of canonical getAppBaseUrl(req)
+    const internalSuccessReq = new NextRequest('http://127.0.0.1:8080/api/billing/checkout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${session.token}`,
+        host: '127.0.0.1:8080',
+        'x-forwarded-host': 'billing.ghostboard.ai',
+        'x-forwarded-proto': 'https',
+        'cf-connecting-ip': '198.51.100.44',
+      },
+      body: JSON.stringify({
+        planId: 'pro_monthly',
+        currency: 'USD',
+        successUrl: 'http://127.0.0.1:8080/interview?upgrade=internal',
+      }),
+    });
+    const internalSuccessRes = await billingCheckoutPost(internalSuccessReq);
+    expect(internalSuccessRes.status).toBe(200);
+    const internalSuccessJson = await internalSuccessRes.json();
+    expect(internalSuccessJson.redirectUrl).toBe(
+      'https://billing.ghostboard.ai/interview?upgrade=success&plan=pro&provider=sandbox',
+    );
+
+    const portalReq = new NextRequest('http://127.0.0.1:8080/api/billing/portal', {
+      method: 'POST',
+      headers: {
+        cookie: 'ghostboard_session=stale_expired_cookie_token',
+        Authorization: `Bearer ${session.token}`,
+        host: '127.0.0.1:8080',
+        origin: 'tauri://localhost',
+        'x-forwarded-host': 'billing.ghostboard.ai',
+        'x-forwarded-proto': 'https',
+        'cf-connecting-ip': '198.51.100.44',
+      },
+    });
+
+    const portalRes = await billingPortalPost(portalReq);
+    expect(portalRes.status).toBe(200);
+    const portalJson = await portalRes.json();
+    expect(portalJson.url).toBe('https://billing.ghostboard.ai/pricing?manage=subscription');
   });
 });

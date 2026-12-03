@@ -17,58 +17,58 @@ export function FooterSmartCta({ t }: Props) {
   const cleanPrimaryCta = t.footerCta.primaryButton.replace(/\s*→\s*$/, '');
 
   return (
-    <section className="relative py-20 sm:py-28 px-4 sm:px-6 overflow-hidden border-t border-white/[0.08]">
-      {/* Ambient Radial Lighting */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute bottom-0 left-1/2 -translate-x-1/2 w-[900px] h-[400px] bg-gradient-to-t from-emerald-500/10 via-indigo-500/10 to-transparent blur-[120px] -z-10"
-      />
+    <section className="relative py-20 sm:py-28 px-4 sm:px-6 overflow-x-clip border-t border-white/[0.06]">
+      <div className="gb-iridescent-card gb-iridescent-beam max-w-4xl mx-auto text-center rounded-3xl p-8 sm:p-14 relative overflow-hidden">
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 bottom-0 h-48 bg-[radial-gradient(ellipse_65%_100%_at_50%_100%,rgba(48,128,255,0.14),rgba(141,84,255,0.08)_45%,transparent_75%)]"
+        />
 
-      <div className="gb-beam max-w-4xl mx-auto text-center spatial-glass-window rounded-3xl p-8 sm:p-14 border border-white/[0.12] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_25px_70px_rgba(0,0,0,0.65)]">
-        <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.1] text-xs font-mono text-zinc-200 mb-6">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-          <span>{cleanBadge}</span>
-        </div>
+        <div className="relative z-10">
+          <div className="gb-apple-pill px-3.5 py-1 rounded-full text-[11px] font-mono text-zinc-200 mb-6 gap-2">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span>{cleanBadge}</span>
+          </div>
 
-        <h2 className="font-display text-3xl sm:text-5xl md:text-6xl font-extrabold tracking-tight text-white max-w-3xl mx-auto leading-tight">
-          {t.footerCta.title}
-        </h2>
+          <h2 className="font-display text-3xl sm:text-5xl md:text-[3.25rem] font-extrabold tracking-[-0.035em] leading-[1.06] gb-display-heading max-w-3xl mx-auto">
+            {t.footerCta.title}
+          </h2>
 
-        <p className="mt-6 text-sm sm:text-base text-zinc-300 max-w-2xl mx-auto leading-relaxed">
-          {t.footerCta.subtitle}
-        </p>
+          <p className="mt-5 text-sm sm:text-base text-zinc-300 max-w-2xl mx-auto leading-relaxed">
+            {t.footerCta.subtitle}
+          </p>
 
-        <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
-          <Link
-            href="/interview"
-            data-magnetic
-            onClick={() =>
-              trackFunnelEvent('hero_cta_download_clicked', {
-                locale,
-                target: '/interview',
-              })
-            }
-            className="w-full sm:w-auto px-8 py-4 rounded-2xl bg-white hover:bg-zinc-100 text-zinc-950 font-bold text-sm shadow-[0_0_40px_rgba(255,255,255,0.22),inset_0_1px_0_rgba(255,255,255,0.8)] transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98]"
-          >
-            <span>{cleanPrimaryCta}</span>
-            <ArrowRight className="w-4 h-4" />
-          </Link>
+          <div className="mt-9 flex flex-col sm:flex-row items-center justify-center gap-3.5">
+            <Link
+              href="/interview"
+              onClick={() =>
+                trackFunnelEvent('hero_cta_download_clicked', {
+                  locale,
+                  target: '/interview',
+                })
+              }
+              className="gb-apple-primary w-full sm:w-auto px-7 py-3.5 rounded-2xl text-sm gap-2"
+            >
+              <span>{cleanPrimaryCta}</span>
+              <ArrowRight className="w-4 h-4" />
+            </Link>
 
-          <Link
-            href="/download"
-            data-magnetic
-            className="w-full sm:w-auto px-8 py-4 rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.14)] text-white font-semibold text-sm transition-all flex items-center justify-center gap-2 backdrop-blur-xl cursor-pointer active:scale-[0.98]"
-          >
-            <Download className="w-4 h-4 text-zinc-400" />
-            <span>{t.footerCta.secondaryButton}</span>
-          </Link>
-        </div>
+            <Link
+              href="/download"
+              className="gb-apple-pill w-full sm:w-auto px-7 py-3.5 rounded-2xl font-semibold text-sm gap-2"
+            >
+              <Download className="w-4 h-4 text-sky-400" />
+              <span>{t.footerCta.secondaryButton}</span>
+            </Link>
+          </div>
 
-        <div className="mt-6 text-xs text-zinc-400 flex items-center justify-center gap-2 font-mono">
-          <ShieldCheck className="w-4 h-4 text-emerald-400" />
-          <span>{t.footerCta.guaranteeNote}</span>
+          <div className="mt-6 text-xs text-zinc-400 flex items-center justify-center gap-2 font-mono">
+            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            <span>{t.footerCta.guaranteeNote}</span>
+          </div>
         </div>
       </div>
     </section>
   );
 }
+export default FooterSmartCta;

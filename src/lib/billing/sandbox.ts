@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import { isProdSimulatorAllowed, isProduction } from '@/lib/envGuard';
+import { getOrCreateGlobalBoundedCache } from '@/lib/boundedCache';
 import { getBillingRedis, setBoundedMapEntry } from './cache';
 import type {
   BillingCurrency,
@@ -38,15 +39,14 @@ export interface SandboxWebhookPayload {
   timestamp: string;
 }
 
-const g = globalThis as typeof globalThis & {
-  __ghostboardSandboxSessions?: Map<string, SandboxSessionRecord>;
-};
-
 function getSandboxStore(): Map<string, SandboxSessionRecord> {
-  if (!g.__ghostboardSandboxSessions) {
-    g.__ghostboardSandboxSessions = new Map();
-  }
-  return g.__ghostboardSandboxSessions;
+  return getOrCreateGlobalBoundedCache<string, SandboxSessionRecord>(
+    '__ghostboardSandboxSessions',
+    {
+      maxEntries: 1_000,
+      ttlMs: 24 * 60 * 60 * 1000,
+    },
+  );
 }
 
 export function isSandboxAllowed(): boolean {

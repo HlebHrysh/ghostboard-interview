@@ -1,4 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isSafeDesktopRedirectUri } from '@/lib/redirectSafety';
+import { issueOneTimeCode } from '@/lib/oneTimeCodeStore';
 import { getAppBaseUrl, validateOAuthState, clearOAuthCookie, sanitizeRelativeRedirectPath } from '@/lib/oauth';
 import { findOrCreateUser, createSession } from '@/lib/serverDb';
 import { bindDesktopHandshake } from '@/lib/desktopHandshakeStore';
@@ -148,12 +150,12 @@ export async function GET(req: NextRequest) {
     // 5. Successful redirect (Desktop loopback or Web destination)
     if (isDesktop && payload.redirectUri) {
       try {
-        const u = new URL(payload.redirectUri);
-        if (
-          (u.protocol === 'http:' || u.protocol === 'https:') &&
-          ['127.0.0.1', 'localhost'].includes(u.hostname)
-        ) {
-          u.searchParams.set('token', session.token);
+        // Strict allow-list (loopback with port or ghostboard:// / copilot://) and a
+        // single-use exchange code instead of the raw session token in the URL.
+        if (isSafeDesktopRedirectUri(payload.redirectUri)) {
+          const u = new URL(payload.redirectUri);
+          const { code } = await issueOneTimeCode('desktop_auth', { token: session.token });
+          u.searchParams.set('code', code);
           if (payload.desktopState) {
             u.searchParams.set('state', payload.desktopState);
           }

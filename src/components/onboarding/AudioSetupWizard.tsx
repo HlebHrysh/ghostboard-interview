@@ -134,8 +134,9 @@ export const AudioSetupWizard: React.FC<AudioSetupWizardProps> = ({
               <p className="text-sm text-zinc-400 mt-1">{m.subtitle}</p>
             </div>
             <button 
+              type="button"
               onClick={onClose}
-              className="p-2 rounded-full bg-white/5 hover:bg-white/10 text-zinc-400 transition-colors"
+              className="gb-apple-pill p-2 rounded-full text-zinc-300"
             >
               <X className="w-5 h-5" />
             </button>
@@ -155,22 +156,25 @@ export const AudioSetupWizard: React.FC<AudioSetupWizardProps> = ({
                   <h3 className="text-lg font-semibold text-white mb-4">{m.step1Title}</h3>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <button
+                      type="button"
                       onClick={() => { setEnvironment('browser'); setStep(2); }}
-                      className="p-4 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-left transition-colors flex flex-col items-center gap-3 text-center"
+                      className="gb-iridescent-card p-4 rounded-xl text-left flex flex-col items-center gap-3 text-center cursor-pointer"
                     >
-                      <MonitorPlay className="w-8 h-8 text-cyan-400" />
+                      <MonitorPlay className="w-8 h-8 text-sky-400" />
                       <span className="text-sm font-semibold text-white">{m.step1Browser}</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => { setEnvironment('app'); setStep(2); }}
-                      className="p-4 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-left transition-colors flex flex-col items-center gap-3 text-center"
+                      className="gb-iridescent-card p-4 rounded-xl text-left flex flex-col items-center gap-3 text-center cursor-pointer"
                     >
-                      <MonitorPlay className="w-8 h-8 text-amber-400" />
+                      <MonitorPlay className="w-8 h-8 text-violet-400" />
                       <span className="text-sm font-semibold text-white">{m.step1App}</span>
                     </button>
                     <button
+                      type="button"
                       onClick={() => { setEnvironment('phone'); setStep(2); }}
-                      className="p-4 rounded-xl border border-white/10 bg-white/5 hover:bg-white/10 text-left transition-colors flex flex-col items-center gap-3 text-center"
+                      className="gb-iridescent-card p-4 rounded-xl text-left flex flex-col items-center gap-3 text-center cursor-pointer"
                     >
                       <Smartphone className="w-8 h-8 text-emerald-400" />
                       <span className="text-sm font-semibold text-white">{m.step1Phone}</span>
@@ -193,12 +197,13 @@ export const AudioSetupWizard: React.FC<AudioSetupWizardProps> = ({
                   </div>
                   
                   <div className="flex justify-between items-center pt-4">
-                    <button onClick={() => setStep(1)} className="text-zinc-400 text-sm hover:text-white">
+                    <button type="button" onClick={() => setStep(1)} className="gb-apple-pill px-4 py-2 rounded-xl text-xs">
                       Back
                     </button>
                     <button 
+                      type="button"
                       onClick={() => setStep(3)}
-                      className="px-6 py-2 rounded-lg bg-white text-black font-bold text-sm hover:bg-zinc-200"
+                      className="gb-apple-primary px-6 py-2 rounded-xl text-sm"
                     >
                       Continue
                     </button>
@@ -216,38 +221,41 @@ export const AudioSetupWizard: React.FC<AudioSetupWizardProps> = ({
                 >
                   <h3 className="text-lg font-semibold text-white">{m.step3Title}</h3>
                   
-                  <div className="grid grid-cols-2 gap-4">
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                     {/* Control Panel */}
-                    <div className="p-4 rounded-xl border border-white/10 bg-white/5 space-y-4">
+                    <div className="gb-iridescent-card p-4 rounded-xl space-y-3">
                       {!isCapturing ? (
                         <button
+                          type="button"
                           onClick={() => onStartCapture(environment === 'browser' ? 'tab' : 'mic')}
-                          className="w-full py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-white font-bold flex justify-center items-center gap-2"
+                          className="gb-apple-primary w-full py-2.5 rounded-xl font-bold flex justify-center items-center gap-2 text-sm"
                         >
                           <Mic className="w-4 h-4" /> Start Capturing
                         </button>
                       ) : (
                         <button
+                          type="button"
                           onClick={onStopCapture}
-                          className="w-full py-2.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-white font-bold flex justify-center items-center gap-2"
+                          className="w-full py-2.5 rounded-xl bg-red-600 hover:bg-red-500 text-white font-bold flex justify-center items-center gap-2 cursor-pointer text-sm"
                         >
                           <Square className="w-4 h-4" /> Stop Capturing
                         </button>
                       )}
 
                       <button
+                        type="button"
                         onClick={handlePlayTest}
                         disabled={isPlayingTest}
-                        className="w-full py-2.5 rounded-lg bg-white hover:bg-white text-black font-bold flex justify-center items-center gap-2 disabled:opacity-50"
+                        className="gb-apple-pill w-full py-2.5 rounded-xl font-semibold flex justify-center items-center gap-2 text-sm"
                       >
-                        <Play className="w-4 h-4" /> {isPlayingTest ? m.testingBtn : m.testBtn}
+                        <Play className="w-4 h-4 text-sky-400" /> {isPlayingTest ? m.testingBtn : m.testBtn}
                       </button>
                     </div>
 
                     {/* Status Panel */}
                     <div className="p-4 rounded-xl border border-white/10 bg-black/40 flex flex-col justify-center items-center gap-3">
                       <div className="text-sm font-mono text-zinc-400">Signal Level</div>
-                      <div className="text-3xl font-black font-mono text-white">
+                      <div className="text-3xl font-black font-mono text-white tabular-nums">
                         {liveVolume}%
                       </div>
                       
@@ -260,15 +268,16 @@ export const AudioSetupWizard: React.FC<AudioSetupWizardProps> = ({
                   </div>
 
                   <div className="flex justify-between items-center pt-4">
-                    <button onClick={onComplete} className="text-zinc-500 text-sm hover:text-white">
+                    <button type="button" onClick={onComplete} className="gb-apple-pill px-4 py-2 rounded-xl text-xs text-zinc-300">
                       {m.skipBtn}
                     </button>
                     <button 
+                      type="button"
                       onClick={() => {
                         onComplete();
                         onClose();
                       }}
-                      className="px-6 py-2 rounded-lg bg-white text-black font-bold text-sm hover:bg-zinc-200 flex items-center gap-2"
+                      className="gb-apple-primary px-6 py-2 rounded-xl text-sm flex items-center gap-2"
                     >
                       {m.startBtn} <ArrowRight className="w-4 h-4" />
                     </button>

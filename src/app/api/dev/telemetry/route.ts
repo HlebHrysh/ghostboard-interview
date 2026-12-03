@@ -16,7 +16,6 @@ import {
 } from '@/lib/geminiApi';
 import { getDesktopFleetStats, listDesktopNodes } from '@/lib/desktopFleetStore';
 import { isRedisSyncConfigured, syncStore } from '@/lib/interviewSyncStore';
-import type { DesktopHandshakeRecord } from '@/lib/desktopHandshakeStore';
 
 export const dynamic = 'force-dynamic';
 
@@ -209,26 +208,15 @@ export async function GET(req: NextRequest) {
     lastSeen: n.lastSeen,
   }));
 
-  const handshakeMap = (
-    globalThis as unknown as {
-      __desktopHandshakes?: Map<string, DesktopHandshakeRecord>;
-    }
-  ).__desktopHandshakes;
-
-  const now = Date.now();
-  const handshakes = handshakeMap
-    ? Array.from(handshakeMap.values())
-        .sort((a, b) => b.createdAt - a.createdAt)
-        .slice(0, 10)
-        .map((h) => ({
-          id: h.id,
-          status: h.expiresAt < now && h.status === 'pending' ? 'expired' : h.status,
-          userEmail: h.user?.email ?? null,
-          userRole: h.user?.role ?? null,
-          createdAt: h.createdAt,
-          expiresAt: h.expiresAt,
-        }))
-    : [];
+  // Security: never expose active desktop handshake IDs or session tokens in telemetry payloads.
+  const handshakes: Array<{
+    id: string;
+    status: 'pending' | 'ready' | 'expired';
+    userEmail: string | null;
+    userRole: string | null;
+    createdAt: number;
+    expiresAt: number;
+  }> = [];
 
   return NextResponse.json(
     {

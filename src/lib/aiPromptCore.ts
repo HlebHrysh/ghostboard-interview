@@ -662,7 +662,8 @@ export function mergeContinuationQuestion(
   const basePrev = prev.replace(/[?.!]+$/, '').trim();
 
   // Subordinate words / prepositions / conjunctions that seamlessly continue the sentence
-  const isSubordinate = /^(assuming|given|with|without|if|when|but|and|or|where|considering|specifically|let's say|якщо|але|при цьому|враховуючи|скажімо)\b/i.test(
+  // NOTE: `\b` is ASCII-only in JS, so Cyrillic keywords need a Unicode-aware boundary.
+  const isSubordinate = /^(assuming|given|with|without|if|when|but|and|or|where|considering|specifically|let's say|якщо|але|при цьому|враховуючи|скажімо)(?![\p{L}\p{N}_])/iu.test(
     cleanFrag
   );
 
@@ -753,11 +754,17 @@ export function parseBilingualParts(text: string): Array<{ text: string; isTrans
 export function stripTrailingPartialTags(text: string): string {
   if (!text) return '';
   return text
-    .replace(/(?:\r?\n|\s)*(?:<<<END>>>|\[DONE\])\s*$/gi, '')
-    // Strip trailing partial delimiters: e.g. <<<PHASE_4:TRAP, <<<PHASE_4, <<, <
-    .replace(/(?:\r?\n|\s)*(?:<{3,}[A-Za-z0-9_:>|\s\-]*>{0,2}|<{1,2})$/i, '')
+    .replace(/(?:\r?\n|\s)*(?:<<<\s*END\s*>>>|\[DONE\])\s*$/gi, '')
+    // Strip trailing partial delimiters: e.g. <<<PHASE_4:TRAP, <<<PHASE_4, <<<META: C++
+    .replace(/(?:\r?\n|\s)*<{3,}[^\n<>]*>{0,2}$/i, '')
+    // Lone < or << at start of buffer or start of a new line (preserves inline C++ std::cout <<)
+    .replace(/(?:^|\r?\n)[ \t]*<{1,2}$/, '')
+    .replace(
+      /(?:\r?\n|\s)*<{1,2}[ \t]*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)$/i,
+      ''
+    )
     .replace(/(?:\r?\n|\s)*\[(?:D(?:O(?:N(?:E\]?)?)?)?)?$/i, '')
-    .replace(/(?:\r?\n|\s)*(?:<{3,}|>{3,})\s*$/g, '')
+    .replace(/(?:^|\s)(?:<{3,}|>{3,})\s*$/g, '')
     .trim();
 }
 
@@ -818,7 +825,7 @@ export function parseStructuredGhostboardOutput(raw: string): {
   let deepDive = '';
   let followUpTrap: { question: string; answer: string } | undefined = undefined;
 
-  if (!raw) {
+  if (!raw || /^\s*<<<\s*IGNORE\s*>>>(?:\s*(?:<<<\s*END\s*>>>|\[DONE\]))?\s*$/i.test(raw)) {
     return { hook, pillars, deepDive, followUpTrap };
   }
 
@@ -834,10 +841,16 @@ export function parseStructuredGhostboardOutput(raw: string): {
     };
   }
 
-  // Remove meta tag and clean trailing partial delimiters
+  // Remove meta tag / ignore guardrail and clean trailing partial delimiters
   const cleanRaw = raw
-    .replace(/<<<META:[^>]+>>>/gi, '')
-    .replace(/(?:\r?\n|\s)*(?:<{3,}[A-Za-z0-9_:|\s\-]*>{0,2}|<{1,2})$/i, '');
+    .replace(/<<<\s*META:[^>]+>>>/gi, '')
+    .replace(/<<<\s*IGNORE\s*>>>/gi, '')
+    .replace(/(?:\r?\n|\s)*<{3,}[^\n<>]*>{0,2}$/i, '')
+    .replace(/(?:^|\r?\n)[ \t]*<{1,2}$/, '')
+    .replace(
+      /(?:\r?\n|\s)*<{1,2}[ \t]*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)$/i,
+      ''
+    );
 
   // 2. Phase 1: Hook
   const hasPhase1 = /<<<PHASE_1:HOOK>>>/i.test(cleanRaw);
@@ -920,12 +933,12 @@ export function parseStructuredGhostboardOutput(raw: string): {
         } else {
           const qMatch = rawTrap.match(/(?:^|\n)\s*(?:Q|Question)\s*:\s*([^\n]+)/i);
           const aMatch = rawTrap.match(/(?:^|\n)\s*(?:A|Answer)\s*:\s*([\s\S]+)/i);
-          question = qMatch ? stripTrailingPartialTags(qMatch[1].trim()) : '';
+          question = qMatch ? stripTrailingPartialTags(qMatch[1].replace(/\|{1,2}$/, '').trim()) : '';
           answer = aMatch ? stripTrailingPartialTags(aMatch[1].trim()) : '';
 
           if (!question && !answer && rawTrap.trim()) {
             const lines = rawTrap.split('\n').map((l) => l.trim()).filter(Boolean);
-            if (lines.length > 0) question = lines[0];
+            if (lines.length > 0) question = lines[0].replace(/\|{1,2}$/, '').trim();
             if (lines.length > 1) answer = lines.slice(1).join(' ');
           }
         }

@@ -34,7 +34,7 @@ export async function POST(req: NextRequest) {
     // Generate a fresh session token specifically for the paired companion phone device
     const deviceSession = await createSession(user.id, 'phone');
     const baseUrl = getAppBaseUrl(req);
-    const companionUrl = `${baseUrl}/companion/${deviceSession.token}?token=${deviceSession.token}`;
+    const companionUrl = `${baseUrl}/companion/${deviceSession.token}`;
     const desktopDeepLink = `ghostboard://pair?token=${deviceSession.token}`;
 
     return NextResponse.json(

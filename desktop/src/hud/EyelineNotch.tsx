@@ -13,7 +13,7 @@ import {
 } from 'lucide-react';
 import type { AskOptions, SttStatus } from '../hooks/useCopilotSession';
 import type { DirectorModifier } from '../lib/answerStream';
-import { parseAnswer } from '../lib/answerParser';
+import { parseAnswer } from '@shared/answerParser';
 import type { AnswerEntry } from '../lib/session';
 import { EyelineAnswer, copyText } from './AnswerView';
 
@@ -71,10 +71,7 @@ export const EyelineNotch = memo(function EyelineNotch({
   }, [onAsk]);
 
   const sttProblem = stt?.status === 'reconnecting' || stt?.status === 'failed';
-  const latencyLabel =
-    typeof activeAnswer?.ttftMs === 'number' && activeAnswer.ttftMs > 0
-      ? `${activeAnswer.ttftMs}ms`
-      : '180ms';
+  const hasTtft = typeof activeAnswer?.ttftMs === 'number' && activeAnswer.ttftMs > 0;
 
   return (
     <div
@@ -114,12 +111,12 @@ export const EyelineNotch = memo(function EyelineNotch({
                 <RefreshCw size={9} className={stt?.status === 'reconnecting' ? 'animate-spin' : ''} />
                 <span>{stt?.status === 'failed' ? 'Збій STT' : 'Перепідключення STT'}</span>
               </button>
-            ) : (
+            ) : hasTtft ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#141418] px-2 py-0.5 text-[10px] font-mono text-emerald-300 tabular-nums">
                 <Zap size={9} />
-                {latencyLabel}
+                {`${activeAnswer!.ttftMs}ms`}
               </span>
-            )}
+            ) : null}
 
             <button
               type="button"

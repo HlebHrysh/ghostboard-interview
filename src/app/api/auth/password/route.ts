@@ -1,5 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionUser, getUserById, setUserPassword, verifyPassword, MIN_PASSWORD_LENGTH } from '@/lib/serverDb';
+import {
+  getSessionUser,
+  getUserById,
+  setUserPassword,
+  verifyPassword,
+  MIN_PASSWORD_LENGTH,
+  revokeAllOtherUserSessions,
+  invalidateSessionUserCache,
+} from '@/lib/serverDb';
 import { validateStrictSameOrigin, checkRateLimit } from '@/lib/rateLimit';
 
 export async function POST(req: NextRequest) {
@@ -54,7 +62,12 @@ export async function POST(req: NextRequest) {
 
     await setUserPassword(user.id, newPassword);
 
-    return NextResponse.json({ success: true, message: 'Password updated successfully' });
+    // Invalidate every other session (DB + memory + session cache) so a stolen/old
+    // session cannot survive a password change. The caller's current session stays valid.
+    const revokedSessions = token ? await revokeAllOtherUserSessions(user.id, token) : 0;
+    invalidateSessionUserCache(undefined, user.id);
+
+    return NextResponse.json({ success: true, message: 'Password updated successfully', revokedSessions });
   } catch (err: unknown) {
     return NextResponse.json({ error: (err as { message?: string })?.message || 'Server error', code: 'SERVER_ERROR' }, { status: 500 });
   }

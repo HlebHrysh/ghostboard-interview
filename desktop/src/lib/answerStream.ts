@@ -8,9 +8,16 @@
  */
 
 import { detectBackendUrl } from './apiClient';
-import { parseAnswer, parsedAnswerToSlots } from './answerParser';
-import { getAccessToken, streamAiAnswer, isTauriEnvironment, listenTauriEvent, clearSession } from './tauriBridge';
-import { normalizeTechnicalSpeech } from './techSpeechNormalizer';
+import { parseAnswer, parsedAnswerToSlots, holdUnclosedTagBuffer } from '@shared/answerParser';
+import {
+  getAccessToken,
+  streamAiAnswer,
+  explainCodeLine,
+  isTauriEnvironment,
+  listenTauriEvent,
+  clearSession,
+} from './tauriBridge';
+import { normalizeTechnicalSpeech } from '@shared/techSpeechNormalizer';
 import { buildEmergencyCoachingCard } from '../../../src/lib/aiPromptCore';
 import {
   mergeSurgicalAnswerSlots,
@@ -193,7 +200,8 @@ export function applySlotMergeToBuffer(
  */
 export function cleanStreamText(raw: string): string {
   if (!raw) return '';
-  return raw
+  // Hide half-received markers (incl. a lone `<` / `<<`) before the tag replacements run.
+  return holdUnclosedTagBuffer(raw)
     .replace(/<<<\s*META:[^>]*>>>/gi, '')
     .replace(/<<<\s*IGNORE\s*>>>/gi, '')
     .replace(/<<<\s*PHASE[-_]?1:[A-Za-z0-9_\-]*\s*>>>/gi, '')
@@ -611,4 +619,102 @@ export function streamAnswer(req: AnswerRequest, handlers: AnswerStreamHandlers)
   })();
 
   return { abort: () => controller.abort() };
+}
+
+/**
+ * Explains a single clicked code line via the isolated `explain_line` Tauri command
+ * (or `/api/ai/dual-stream` with `directorModifier: 'explain_line'` in browser mode).
+ */
+export async function requestLineExplanation(params: {
+  lineText: string;
+  codeContext: string;
+  codeLang: string;
+  language: HintLanguage;
+}): Promise<string> {
+  const trimmed = params.lineText.trim();
+  if (!trimmed) {
+    throw new Error('Порожній рядок коду не потребує пояснення');
+  }
+
+  const outputLanguage = resolveLanguage(params.language, trimmed);
+  const helperLanguage = params.language === 'bilingual_ru' ? 'ru' : 'uk';
+
+  if (isTauriEnvironment()) {
+    const raw = await explainCodeLine({
+      lineText: trimmed,
+      codeContext: params.codeContext,
+      codeLang: params.codeLang,
+      outputLanguage,
+      helperLanguage,
+    });
+    const cleaned = cleanStreamText(raw).trim();
+    if (!cleaned) {
+      throw new Error('ШІ не повернув пояснення для цього рядка');
+    }
+    return cleaned;
+  }
+
+  const [baseUrl, token] = await Promise.all([detectBackendUrl(), getAccessToken()]);
+  const headers: Record<string, string> = {
+    'Content-Type': 'application/json',
+    Accept: 'text/event-stream',
+    'x-ghostboard-client': 'desktop-app',
+  };
+  if (token) headers.Authorization = `Bearer ${token}`;
+
+  const langTag = params.codeLang.trim() || 'code';
+  const snippet = params.codeContext.trim().slice(0, 2000);
+  const question = snippet
+    ? `Explain concisely (1-2 sentences) this single ${langTag} line:\n\`${trimmed}\`\n\nContext:\n\`\`\`${langTag}\n${snippet}\n\`\`\``
+    : `Explain concisely (1-2 sentences) this single ${langTag} line:\n\`${trimmed}\``;
+
+  const response = await fetch(`${baseUrl.replace(/\/+$/, '')}/api/ai/dual-stream`, {
+    method: 'POST',
+    headers,
+    body: JSON.stringify({
+      question,
+      directorModifier: 'explain_line',
+      outputLanguage,
+      helperLanguage,
+      history: [],
+    }),
+  });
+
+  if (!response.ok || !response.body) {
+    const body = await response.text().catch(() => '');
+    throw new Error(describeHttpError(response.status, body));
+  }
+
+  const isSse = (response.headers.get('content-type') || '').includes('text/event-stream');
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder('utf-8');
+  let rawBody = '';
+  while (true) {
+    const { value, done } = await reader.read();
+    if (value) rawBody += decoder.decode(value, { stream: !done });
+    if (done) break;
+  }
+
+  let acc = '';
+  if (!isSse) {
+    acc = rawBody;
+  } else {
+    for (const line of rawBody.split(/\r?\n/)) {
+      if (!line.startsWith('data:')) continue;
+      const data = line.slice(5).replace(/^ /, '').trim();
+      if (!data || data === '[DONE]' || data === '<<<END>>>') continue;
+      try {
+        const parsed = JSON.parse(data) as { text?: string };
+        if (typeof parsed.text === 'string') acc += parsed.text;
+      } catch {
+        acc += data;
+      }
+    }
+  }
+
+  const cleaned = cleanStreamText(acc).trim();
+  if (!cleaned) {
+    throw new Error('ШІ не повернув пояснення для цього рядка');
+  }
+  return cleaned;
 }

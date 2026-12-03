@@ -1147,6 +1147,13 @@ impl SpeculativeLlmClient {
 mod tests {
     use super::*;
 
+    /// Cooldown / circuit-breaker state is process-global; serialise every test that touches it.
+    static COOLDOWN_TEST_LOCK: StdMutex<()> = StdMutex::new(());
+
+    fn lock_cooldowns() -> std::sync::MutexGuard<'static, ()> {
+        COOLDOWN_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
     #[test]
     fn test_parse_sse_openai_groq_delta() {
         let chunk_json = r#"{"choices":[{"delta":{"content":"PostgreSQL "}}]}"#;
@@ -1188,6 +1195,7 @@ mod tests {
 
     #[test]
     fn test_circuit_breaker_cooldown() {
+        let _g = lock_cooldowns();
         let model = "test-gemini-model";
         clear_model_cooldown(model);
         assert!(!is_model_cooling_down(model));
@@ -1220,6 +1228,7 @@ mod tests {
 
     #[test]
     fn test_never_dead_cooldown_bypass_and_thinking_rejection_cache() {
+        let _g = lock_cooldowns();
         clear_all_model_cooldowns();
         clear_models_rejecting_thinking();
         clear_preferred_fast_model();
@@ -1264,5 +1273,69 @@ mod tests {
         clear_models_rejecting_thinking();
         clear_all_model_cooldowns();
         clear_preferred_fast_model();
+    }
+    #[test]
+    fn test_never_dead_partial_cooldown_keeps_healthy_models_and_skips_cooling_ones() {
+        let _g = lock_cooldowns();
+        clear_all_model_cooldowns();
+        let candidates: Vec<String> = ["m-a", "m-b", "m-c"].iter().map(|s| s.to_string()).collect();
+        mark_model_cooldown("m-a", Duration::from_secs(60));
+        mark_model_cooldown("m-c", Duration::from_secs(60));
+
+        // Not ALL cooling => no bypass: only the healthy model is returned and cooldowns stay intact.
+        let resolved = resolve_available_models(&candidates);
+        assert_eq!(resolved, vec!["m-b".to_string()]);
+        assert!(is_model_cooling_down("m-a"));
+        assert!(is_model_cooling_down("m-c"));
+        clear_all_model_cooldowns();
+    }
+
+    #[test]
+    fn test_never_dead_all_cooling_returns_full_ordered_list_and_clears_state() {
+        let _g = lock_cooldowns();
+        clear_all_model_cooldowns();
+        let candidates: Vec<String> = ["m-x", "m-y", "m-z"].iter().map(|s| s.to_string()).collect();
+        for m in &candidates {
+            mark_model_cooldown(m, Duration::from_secs(300));
+        }
+        let resolved = resolve_available_models(&candidates);
+        assert_eq!(resolved, candidates, "order must be preserved after bypass");
+        for m in &candidates {
+            assert!(!is_model_cooling_down(m), "{m} must be cleared by the bypass");
+        }
+        // A second resolve is a plain pass-through.
+        assert_eq!(resolve_available_models(&candidates), candidates);
+    }
+
+    #[test]
+    fn test_never_dead_empty_candidates_stay_empty() {
+        let _g = lock_cooldowns();
+        clear_all_model_cooldowns();
+        mark_model_cooldown("unrelated", Duration::from_secs(60));
+        assert!(resolve_available_models(&[]).is_empty());
+        // Empty candidate list must not wipe unrelated cooldown state.
+        assert!(is_model_cooling_down("unrelated"));
+        clear_all_model_cooldowns();
+    }
+
+    #[test]
+    fn test_cooldown_expires_on_its_own() {
+        let _g = lock_cooldowns();
+        clear_all_model_cooldowns();
+        mark_model_cooldown("m-short", Duration::from_millis(30));
+        assert!(is_model_cooling_down("m-short"));
+        std::thread::sleep(Duration::from_millis(80));
+        assert!(!is_model_cooling_down("m-short"));
+        let c = vec!["m-short".to_string()];
+        assert_eq!(resolve_available_models(&c), c);
+    }
+
+    #[test]
+    fn test_success_clears_cooldown_for_model() {
+        let _g = lock_cooldowns();
+        clear_all_model_cooldowns();
+        mark_model_cooldown("m-ok", Duration::from_secs(60));
+        clear_model_cooldown("m-ok");
+        assert!(!is_model_cooling_down("m-ok"));
     }
 }

@@ -173,14 +173,12 @@ export const StealthHistoryDrawer: React.FC<StealthHistoryDrawerProps> = ({
         </div>
 
         {/* Tab Switcher */}
-        <div className="flex items-center gap-1.5 p-1 rounded-xl bg-black/40 border border-white/10 my-3">
+        <div className="gb-apple-dock flex items-center gap-1.5 p-1 rounded-xl my-3">
           <button
             type="button"
             onClick={() => setActiveTab('current')}
-            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-              activeTab === 'current'
-                ? 'bg-white text-black '
-                : 'text-zinc-400 hover:text-white'
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-mono font-bold flex items-center justify-center gap-1.5 ${
+              activeTab === 'current' ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-300'
             }`}
           >
             <span>{t.tabCurrent}</span>
@@ -191,10 +189,8 @@ export const StealthHistoryDrawer: React.FC<StealthHistoryDrawerProps> = ({
           <button
             type="button"
             onClick={() => setActiveTab('archive')}
-            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-mono font-bold transition-all cursor-pointer flex items-center justify-center gap-1.5 ${
-              activeTab === 'archive'
-                ? 'bg-white text-black '
-                : 'text-zinc-400 hover:text-white'
+            className={`flex-1 py-1.5 px-3 rounded-lg text-xs font-mono font-bold flex items-center justify-center gap-1.5 ${
+              activeTab === 'archive' ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-300'
             }`}
           >
             <span>{t.tabArchive}</span>

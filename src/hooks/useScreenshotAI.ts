@@ -19,6 +19,52 @@ interface UseScreenshotAIOptions {
   sessionDuration: number;
 }
 
+/**
+ * Grabs a single PNG frame from an active MediaStreamTrack and guarantees
+ * `bitmap.close()` is called in a `finally` block to prevent GPU/memory leaks.
+ */
+export async function captureFrameFromVideoTrack(
+  videoTrack: MediaStreamTrack
+): Promise<string | null> {
+  if (!videoTrack || videoTrack.readyState === 'ended') {
+    return null;
+  }
+
+  const ImageCaptureCtor = (
+    globalThis as unknown as {
+      ImageCapture?: new (track: MediaStreamTrack) => { grabFrame: () => Promise<ImageBitmap> };
+    }
+  ).ImageCapture;
+  if (!ImageCaptureCtor) {
+    return null;
+  }
+
+  let bitmap: ImageBitmap | null = null;
+  try {
+    const imageCapture = new ImageCaptureCtor(videoTrack);
+    bitmap = await imageCapture.grabFrame();
+
+    const canvas = document.createElement('canvas');
+    canvas.width = bitmap.width;
+    canvas.height = bitmap.height;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return null;
+    ctx.drawImage(bitmap, 0, 0);
+
+    const dataUrl = canvas.toDataURL('image/png', 0.8);
+    return dataUrl.split(',')[1] || null;
+  } catch (err) {
+    console.warn('Failed to capture local video frame:', err);
+    return null;
+  } finally {
+    if (bitmap && typeof bitmap.close === 'function') {
+      try {
+        bitmap.close();
+      } catch {}
+    }
+  }
+}
+
 export function useScreenshotAI({
   speechLanguageRef,
   outputLanguageRef,
@@ -42,26 +88,40 @@ export function useScreenshotAI({
   };
 
   const captureScreenFrame = async (): Promise<string | null> => {
-    if (!tabCaptureRef.current?.stream) return null;
-    const videoTrack = tabCaptureRef.current.stream.getVideoTracks()[0];
-    if (!videoTrack) return null;
-
-    try {
-      const imageCapture = new (window as unknown as { ImageCapture: new (track: MediaStreamTrack) => { grabFrame: () => Promise<ImageBitmap> } }).ImageCapture(videoTrack);
-      const bitmap = await imageCapture.grabFrame();
-
-      const canvas = document.createElement('canvas');
-      canvas.width = bitmap.width;
-      canvas.height = bitmap.height;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return null;
-      ctx.drawImage(bitmap, 0, 0);
-
-      const dataUrl = canvas.toDataURL('image/png', 0.8);
-      return dataUrl.split(',')[1]; 
-    } catch (err) {
-      console.warn('Failed to capture local video frame:', err);
+    const activeStream =
+      tabCaptureRef.current?.stream ||
+      (typeof tabCaptureRef.current?.getStream === 'function'
+        ? tabCaptureRef.current.getStream()
+        : null);
+    const activeVideoTrack = activeStream?.getVideoTracks?.()[0];
+    if (activeVideoTrack) {
+      const captured = await captureFrameFromVideoTrack(activeVideoTrack);
+      if (captured) return captured;
     }
+
+    // One-shot fallback via browser getDisplayMedia when no active video track is bound
+    if (typeof navigator !== 'undefined' && navigator.mediaDevices?.getDisplayMedia) {
+      let tempStream: MediaStream | null = null;
+      try {
+        tempStream = await navigator.mediaDevices.getDisplayMedia({
+          video: true,
+          audio: false,
+        });
+        const tempTrack = tempStream.getVideoTracks()[0];
+        if (tempTrack) {
+          return await captureFrameFromVideoTrack(tempTrack);
+        }
+      } catch (err) {
+        console.warn('One-shot getDisplayMedia screenshot cancelled or failed:', err);
+      } finally {
+        tempStream?.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {}
+        });
+      }
+    }
+
     return null;
   };
 
@@ -128,37 +188,34 @@ export function useScreenshotAI({
     try {
       const liveFrameBase64 = await captureScreenFrame();
 
-      let res: Response;
-      if (liveFrameBase64) {
-        res = await fetch('/api/ai/screenshot', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            imageBase64: liveFrameBase64,
-            mimeType: 'image/png',
-            locale: speechLanguageRef.current,
-            outputLanguage: outputLanguageRef.current,
-            candidateProfile: candidateProfileRef.current,
-            sessionMode: sessionModeRef.current,
-          }),
-        });
-      } else {
-        res = await fetch('/api/ai/screenshot', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({
-            captureHost: true,
-            locale: speechLanguageRef.current,
-            outputLanguage: outputLanguageRef.current,
-            candidateProfile: candidateProfileRef.current,
-            sessionMode: sessionModeRef.current,
-          }),
-        });
+      if (!liveFrameBase64) {
+        const isEn =
+          outputLanguageRef.current === 'en' || speechLanguageRef.current === 'en';
+        toast.error(
+          isEn
+            ? 'Share a tab or screen with video access to capture and analyze a screenshot.'
+            : 'Увімкніть шаринг вкладки чи екрана з відео, щоб зробити та проаналізувати знімок коду.',
+          { id: toastId }
+        );
+        return;
       }
+
+      const res = await fetch('/api/ai/screenshot', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          imageBase64: liveFrameBase64,
+          mimeType: 'image/png',
+          locale: speechLanguageRef.current,
+          outputLanguage: outputLanguageRef.current,
+          candidateProfile: candidateProfileRef.current,
+          sessionMode: sessionModeRef.current,
+        }),
+      });
 
       if (!res.ok) {
         const errData = await res.json().catch(() => ({}));
-        throw new Error(errData.error || 'Помилка захоплення екрана ПК');
+        throw new Error(errData.error || 'Помилка аналізу знімка екрана');
       }
 
       const data = await res.json();

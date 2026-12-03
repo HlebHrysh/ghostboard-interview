@@ -14,6 +14,7 @@ FROM base AS builder
 WORKDIR /app
 COPY --from=deps /app/node_modules ./node_modules
 COPY . .
+COPY shared ./shared
 
 # Generate Prisma Client for PostgreSQL
 ENV DATABASE_URL="postgresql://postgres:dummy@localhost:5432/dummy?sslmode=disable"
@@ -23,7 +24,7 @@ RUN npx prisma generate
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 
-RUN npm run build
+RUN SESSION_SECRET="build_time_placeholder_session_secret_32_chars_min" npm run build
 
 # 3. Production image, copy all the files and run next
 FROM base AS runner
@@ -42,6 +43,7 @@ RUN mkdir -p .next && chown nextjs:nodejs .next
 
 # Copy static assets and standalone server output
 COPY --from=builder --chown=nextjs:nodejs /app/public ./public
+COPY --from=builder --chown=nextjs:nodejs /app/shared ./shared
 COPY --from=builder --chown=nextjs:nodejs /app/.next/standalone ./
 COPY --from=builder --chown=nextjs:nodejs /app/.next/static ./.next/static
 

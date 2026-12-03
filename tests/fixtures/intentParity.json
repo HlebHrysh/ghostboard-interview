@@ -1,0 +1,26 @@
+{
+  "_comment": "Shared Web/Desktop(Rust) speech-intent parity corpus. question=true => must trigger an answer; false => must NOT trigger (dangling, noise, story).",
+  "cases": [
+    { "text": "What is the difference between a process and a thread?", "question": true },
+    { "text": "How does the JavaScript event loop work?", "question": true },
+    { "text": "Як працює event loop в Node.js?", "question": true },
+    { "text": "Як працюють індекси в PostgreSQL і коли B-Tree деградує?", "question": true },
+    { "text": "How would you design a rate limiter for a public API?", "question": true },
+    { "text": "Explain how PostgreSQL handles MVCC when two transactions update the same row", "question": true },
+    { "text": "Explain how PostgreSQL handles MVCC when", "question": false },
+    { "text": "Розкажи мені про event loop і", "question": false },
+    { "text": "Чому ми використовуємо Redis тому що", "question": false },
+    { "text": "Can you explain how a hash map works and", "question": false },
+    { "text": "Why would you pick PostgreSQL over MongoDB because", "question": false },
+    { "text": "І основна частина нашого вебінару це все-таки буде", "question": false },
+    { "text": "Привіт усім", "question": false },
+    { "text": "Can you hear me", "question": false },
+    { "text": "Hello", "question": false },
+    { "text": "Welcome everyone to today's webinar", "question": false },
+    { "text": "Вітаю всіх на нашому вебінарі, пишіть плюсики в чат", "question": false },
+    { "text": "У нашій компанії ми розробляємо фінансовий продукт і команда складається з 15 інженерів", "question": false },
+    { "text": "How does Redis work? And what about", "question": false },
+    { "text": "Почему мы используем Redis потому что", "question": false },
+    { "text": "Всем привет на нашем вебинаре, поставьте плюсики в чат", "question": false }
+  ]
+}

@@ -172,11 +172,11 @@ function SimulatorContent() {
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2.5">
             <GhostDetectiveLogo size="mini" />
-            <span className="w-2 h-2 rounded-full bg-white animate-pulse" />
-            <span className="font-mono text-xs font-black tracking-widest text-zinc-200">
+            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+            <span className="font-mono text-xs font-black tracking-widest gb-crimson-display">
               GHOSTBOARD PAYMENTS
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-white/10 text-zinc-300 border border-white/20 text-[10px] font-mono">
+            <span className="px-2 py-0.5 rounded-full bg-red-500/12 text-rose-200 border border-red-500/30 text-[10px] font-mono">
               DEV SANDBOX MODE
             </span>
           </div>
@@ -188,23 +188,23 @@ function SimulatorContent() {
       <main className="max-w-5xl w-full mx-auto px-4 sm:px-6 py-8 sm:py-12 my-auto">
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
           {/* Left Column: Order Summary */}
-          <div className="lg:col-span-5 rounded-3xl bg-zinc-950/80 border border-white/10 p-6 sm:p-8 flex flex-col justify-between shadow-2xl backdrop-blur-sm">
+          <div className="lg:col-span-5 surface-specular rounded-3xl p-6 sm:p-8 flex flex-col justify-between">
             <div>
               <div className="flex items-center justify-between pb-4 border-b border-white/10 mb-6">
                 <span className="text-xs font-mono text-zinc-400 uppercase tracking-wider">
                   {sim.orderSummaryTitle}
                 </span>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 flex items-center gap-1">
-                  <ShieldCheck className="w-3 h-3" />
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-red-500/12 text-rose-200 border border-red-500/25 flex items-center gap-1">
+                  <ShieldCheck className="w-3 h-3 text-red-400" />
                   <span>256-BIT SSL</span>
                 </span>
               </div>
 
-              <h2 className="text-2xl font-black text-white font-sans tracking-tight mb-2">
+              <h2 className="text-2xl font-black gb-crimson-display font-sans tracking-tight mb-2">
                 {planName}
               </h2>
 
-              <div className="text-4xl font-mono font-black text-white my-4">
+              <div className="text-4xl font-mono font-black gb-crimson-display my-4">
                 {priceDisplay}
               </div>
 
@@ -241,11 +241,11 @@ function SimulatorContent() {
           </div>
 
           {/* Right Column: Stripe Interactive Form */}
-          <div className="lg:col-span-7 rounded-3xl bg-zinc-950/90 border border-white/20 p-6 sm:p-8 shadow-2xl relative backdrop-blur-md">
+          <div className="lg:col-span-7 surface-specular rounded-3xl p-6 sm:p-8 relative">
             <div className="flex items-center justify-between mb-6 pb-4 border-b border-white/10">
               <div className="flex items-center gap-2">
-                <CreditCard className="w-5 h-5 text-white" />
-                <h3 className="text-base font-bold text-white font-sans">
+                <CreditCard className="w-5 h-5 text-red-400" />
+                <h3 className="text-base font-bold gb-crimson-display font-sans">
                   {sim.cardPaymentTitle}
                 </h3>
               </div>
@@ -253,9 +253,9 @@ function SimulatorContent() {
             </div>
 
             {/* Test Cards Quick Selector */}
-            <div className="mb-6 p-4 rounded-2xl bg-zinc-900/80 border border-white/10">
+            <div className="mb-6 p-4 rounded-2xl bg-black/50 border border-white/10">
               <div className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-zinc-300" />
+                <Sparkles className="w-3.5 h-3.5 text-red-400" />
                 <span>{sim.presetsTitle}</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -264,14 +264,14 @@ function SimulatorContent() {
                     key={i}
                     type="button"
                     onClick={() => handleSelectTestCard(c.number)}
-                    className={`p-2.5 rounded-xl border text-left text-xs font-mono transition-all cursor-pointer ${
+                    className={`p-2.5 rounded-xl border text-left text-xs font-mono transition-colors cursor-pointer ${
                       cardNumber === c.number
-                        ? 'bg-white/15 border-white/40 text-white shadow-[0_0_15px_rgba(255,255,255,0.1)]'
+                        ? 'bg-red-500/15 border-red-500/40 text-white'
                         : 'bg-black/40 border-white/10 text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
                     <div className="font-bold flex items-center gap-1 text-[11px]">
-                      <span className={c.status === 'ok' ? 'text-emerald-400' : 'text-rose-400'}>●</span>
+                      <span className={c.status === 'ok' ? 'text-white' : 'text-red-400'}>●</span>
                       <span>{c.status === 'ok' ? sim.testCards.successTag : c.status === 'insufficient' ? sim.testCards.insufficientTag : sim.testCards.declinedTag}</span>
                     </div>
                     <div className="text-[10px] text-zinc-500 mt-1 truncate">{c.number}</div>
@@ -293,9 +293,9 @@ function SimulatorContent() {
 
             {/* Success State */}
             {paymentStatus === 'success' && (
-              <div className="mb-6 p-5 rounded-2xl bg-emerald-500/15 border border-emerald-500/40 text-emerald-300 text-center animate-in zoom-in-95 duration-200">
-                <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto mb-2 animate-bounce" />
-                <h4 className="text-lg font-bold text-white">{sim.successTitle}</h4>
+              <div className="mb-6 p-5 rounded-2xl bg-red-500/15 border border-red-500/40 text-rose-200 text-center animate-in zoom-in-95 duration-200">
+                <CheckCircle2 className="w-10 h-10 text-red-400 mx-auto mb-2 animate-bounce" />
+                <h4 className="text-lg font-bold gb-crimson-display">{sim.successTitle}</h4>
                 <p className="text-xs text-zinc-300 mt-1">
                   {sim.successDesc(targetPlan === 'lifetime' ? 'Lifetime Founder' : 'Pro Unlimited')}
                 </p>

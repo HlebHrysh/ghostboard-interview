@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { syncStore, SyncQAItem } from '@/lib/interviewSyncStore';
 import { generateFastTextWithGemini } from '@/lib/geminiApi';
 import { parseStructuredGhostboardOutput } from '@/lib/aiPromptCore';
-import { getSessionUser } from '@/lib/serverDb';
+import { getSessionUser, incrementUserTrialQuestions } from '@/lib/serverDb';
 import { checkRateLimit, checkKeyRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
+import { resolveEffectivePlan } from '@/lib/devGuard';
+import { FREE_TRIAL_QUESTIONS, FREE_TIER_QUOTAS } from '@/lib/billing/plans';
 import { logger } from '@/lib/logger';
 
 const log = logger.child({ component: 'push-problem' });
@@ -66,6 +68,20 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const effectivePlan = resolveEffectivePlan(user);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
+    const trialQuestionsUsed = Number(user.trialQuestionsUsed || 0);
+    if (!isPro && trialQuestionsUsed >= FREE_TRIAL_QUESTIONS) {
+      return NextResponse.json(
+        {
+          ok: false,
+          error: `Trial limit reached (${FREE_TIER_QUOTAS.aiAnswers} questions). Please upgrade to Ghostboard Pro or Lifetime.`,
+          code: 'TRIAL_LIMIT_REACHED',
+        },
+        { status: 403, headers: corsHeaders }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
     const rawTitle = body?.title === undefined ? 'Coding Challenge' : String(body.title ?? '');
     const rawDescription = typeof body?.description === 'string' ? body.description : '';
@@ -88,6 +104,10 @@ export async function POST(req: NextRequest) {
     const outputLanguage = body?.outputLanguage === 'uk' ? 'uk' : 'en';
 
     const targetUserId = user.id;
+
+    if (!isPro) {
+      await incrementUserTrialQuestions(user.id).catch(() => {});
+    }
 
     const prompt = `You are Ghostboard Live-Coding Copilot, an elite FAANG Principal Engineer assisting a candidate in a real-time coding interview.
 Generate an optimal, instant solution and explanation for the following problem.

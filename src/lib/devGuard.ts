@@ -4,110 +4,63 @@ import { getSessionUser, type DbUser } from './serverDb';
 import { signSessionPayload, verifySessionSignature } from './server/session';
 import { can, normalizePlan, type Feature, type Plan } from './plans';
 import { checkRateLimit, validateOrigin } from './rateLimit';
+import { getL1BillingEntitlement } from './billing/cache';
+import { hydrateDesktopFleetFromRedis } from './desktopFleetStore';
+import {
+  VALID_PLAN_OVERRIDES,
+  type PlanOverride,
+  VALID_FORCED_MODELS,
+  type ForcedModel,
+  type DevSessionOverrideState,
+  devOverridesStore,
+  isPlanOverride,
+  isForcedModel,
+  getDevSessionState,
+  getDevSessionStateAsync,
+  getDevPlanOverride,
+  setDevPlanOverride,
+  setDevPlanOverrideAsync,
+  getDevForcedModel,
+  setDevForcedModel,
+  setDevForcedModelAsync,
+  clearDevOverrides,
+  clearDevOverridesAsync,
+  hydrateDevOverridesFromRedis,
+} from './devOverridesStore';
+
+export {
+  VALID_PLAN_OVERRIDES,
+  type PlanOverride,
+  VALID_FORCED_MODELS,
+  type ForcedModel,
+  type DevSessionOverrideState,
+  isPlanOverride,
+  isForcedModel,
+  getDevSessionState,
+  getDevSessionStateAsync,
+  getDevPlanOverride,
+  setDevPlanOverride,
+  setDevPlanOverrideAsync,
+  getDevForcedModel,
+  setDevForcedModel,
+  setDevForcedModelAsync,
+  clearDevOverrides,
+  clearDevOverridesAsync,
+  hydrateDevOverridesFromRedis,
+};
 
 export const DEV_PLAN_OVERRIDE_COOKIE = 'ghostboard_dev_plan_override';
 export const DEV_FORCED_MODEL_COOKIE = 'ghostboard_dev_forced_model';
 
-export const VALID_PLAN_OVERRIDES = ['free', 'pro', 'lifetime'] as const;
-export type PlanOverride = (typeof VALID_PLAN_OVERRIDES)[number];
-
-export const VALID_FORCED_MODELS = [
-  'auto',
-  'gemini-3.8-flash',
-  'gemini-3.6-flash',
-  'groq',
-] as const;
-export type ForcedModel = (typeof VALID_FORCED_MODELS)[number];
-
-export interface DevSessionOverrideState {
-  planOverride: PlanOverride | null;
-  forcedModel: ForcedModel;
-  updatedAt: number;
-}
-
 export interface MinimalRoleUser {
   id?: string | null;
+  email?: string | null;
   role?: string | null;
   plan?: string | null;
   isBanned?: boolean | null;
-}
-
-const DEFAULT_DEV_STATE: DevSessionOverrideState = {
-  planOverride: null,
-  forcedModel: 'auto',
-  updatedAt: 0,
-};
-
-const devOverridesStore: Map<string, DevSessionOverrideState> = ((
-  globalThis as unknown as {
-    __ghostboardDevOverrides?: Map<string, DevSessionOverrideState>;
-  }
-).__ghostboardDevOverrides ??= new Map<string, DevSessionOverrideState>());
-
-export function isPlanOverride(value: unknown): value is PlanOverride {
-  return (
-    typeof value === 'string' &&
-    (VALID_PLAN_OVERRIDES as readonly string[]).includes(value)
-  );
-}
-
-export function isForcedModel(value: unknown): value is ForcedModel {
-  return (
-    typeof value === 'string' &&
-    (VALID_FORCED_MODELS as readonly string[]).includes(value)
-  );
-}
-
-export function getDevSessionState(userId?: string | null): DevSessionOverrideState {
-  if (!userId) return { ...DEFAULT_DEV_STATE };
-  const entry = devOverridesStore.get(userId);
-  return entry ? { ...entry } : { ...DEFAULT_DEV_STATE };
-}
-
-export function getDevPlanOverride(userId?: string | null): PlanOverride | null {
-  if (!userId) return null;
-  return devOverridesStore.get(userId)?.planOverride ?? null;
-}
-
-export function setDevPlanOverride(
-  userId: string,
-  planOverride: PlanOverride | null
-): DevSessionOverrideState {
-  const prev = devOverridesStore.get(userId) ?? { ...DEFAULT_DEV_STATE };
-  const next: DevSessionOverrideState = {
-    ...prev,
-    planOverride: planOverride && isPlanOverride(planOverride) ? planOverride : null,
-    updatedAt: Date.now(),
-  };
-  devOverridesStore.set(userId, next);
-  return { ...next };
-}
-
-export function getDevForcedModel(userId?: string | null): ForcedModel {
-  if (!userId) return 'auto';
-  return devOverridesStore.get(userId)?.forcedModel ?? 'auto';
-}
-
-export function setDevForcedModel(
-  userId: string,
-  model: ForcedModel
-): DevSessionOverrideState {
-  const prev = devOverridesStore.get(userId) ?? { ...DEFAULT_DEV_STATE };
-  const next: DevSessionOverrideState = {
-    ...prev,
-    forcedModel: isForcedModel(model) ? model : 'auto',
-    updatedAt: Date.now(),
-  };
-  devOverridesStore.set(userId, next);
-  return { ...next };
-}
-
-export function clearDevOverrides(userId?: string): void {
-  if (userId) {
-    devOverridesStore.delete(userId);
-  } else {
-    devOverridesStore.clear();
-  }
+  planExpiresAt?: string | Date | number | null;
+  candidateProfile?: unknown;
+  trialQuestionsUsed?: number | null;
 }
 
 export function signDevCookieValue(
@@ -167,18 +120,88 @@ export function hasDeveloperAccess(user: MinimalRoleUser | null | undefined): bo
   return user.role === 'developer' || user.role === 'admin';
 }
 
+function parseExpiryTimestampMs(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') return null;
+  if (value instanceof Date) {
+    const ms = value.getTime();
+    return Number.isFinite(ms) ? ms : null;
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null;
+  }
+  if (typeof value === 'string') {
+    const ms = Date.parse(value);
+    return Number.isFinite(ms) ? ms : null;
+  }
+  return null;
+}
+
+/**
+ * Checks whether a paid plan has expired based on `planExpiresAt` stored directly on
+ * the user record, inside `candidateProfile._billing`, in the L1 billing entitlement cache,
+ * or in the global billing meta store. Returns true if an expiry timestamp exists and is <= now.
+ */
+export function isUserPlanExpired(user: MinimalRoleUser | null | undefined): boolean {
+  if (!user) return false;
+
+  const profileObj =
+    user.candidateProfile &&
+    typeof user.candidateProfile === 'object' &&
+    !Array.isArray(user.candidateProfile)
+      ? (user.candidateProfile as Record<string, unknown>)
+      : null;
+
+  const billingObj =
+    profileObj?._billing &&
+    typeof profileObj._billing === 'object' &&
+    !Array.isArray(profileObj._billing)
+      ? (profileObj._billing as Record<string, unknown>)
+      : null;
+
+  const l1Expiry =
+    user.id || user.email
+      ? getL1BillingEntitlement(user.id ?? null, user.email ?? null)?.planExpiresAt
+      : null;
+
+  const metaExpiry = user.id
+    ? (
+        globalThis as unknown as {
+          __ghostboardBillingMetaStore?: {
+            userBillingMeta?: Map<string, { planExpiresAt?: string | null }>;
+          };
+        }
+      ).__ghostboardBillingMetaStore?.userBillingMeta?.get(user.id)?.planExpiresAt
+    : null;
+
+  const rawExpiry =
+    user.planExpiresAt ??
+    billingObj?.planExpiresAt ??
+    profileObj?.planExpiresAt ??
+    l1Expiry ??
+    metaExpiry ??
+    null;
+
+  const expiryMs = parseExpiryTimestampMs(rawExpiry);
+  return expiryMs !== null && expiryMs <= Date.now();
+}
+
 /**
  * Resolves the effective product tier for a user.
  * Developers and admins automatically receive unrestricted Pro / Lifetime capabilities ('lifetime')
  * across all AI streams, unlimited duration, OCR screenshots, and desktop sync, unless they
  * explicitly set a temporary Plan Preview Override ('free' | 'pro' | 'lifetime') in their dev session.
+ * Non-developer paid plans whose `planExpiresAt` is in the past automatically downgrade to `'free'`.
  */
 export function resolveEffectivePlan(
   user: MinimalRoleUser | null | undefined,
   overridePlan?: PlanOverride | 'reset_to_dev_unlimited' | null
 ): Plan {
   if (!hasDeveloperAccess(user)) {
-    return normalizePlan(user?.plan);
+    const basePlan = normalizePlan(user?.plan);
+    if (basePlan !== 'free' && isUserPlanExpired(user)) {
+      return 'free';
+    }
+    return basePlan;
   }
 
   if (overridePlan === 'reset_to_dev_unlimited') {
@@ -356,6 +379,10 @@ export async function requireDeveloper(
   }
 
   const devUser = user as DbUser;
+  await hydrateDevOverridesFromRedis(devUser.id);
+  if (req.nextUrl?.pathname?.startsWith('/api/dev/telemetry')) {
+    await hydrateDesktopFleetFromRedis();
+  }
   hydrateDevOverridesFromCookies(
     devUser.id,
     req.cookies.get(DEV_PLAN_OVERRIDE_COOKIE)?.value,
@@ -378,6 +405,7 @@ export async function getServerDeveloperUser(): Promise<DbUser | null> {
     const user = await getSessionUser(token);
     if (!hasDeveloperAccess(user) || !user) return null;
 
+    await hydrateDevOverridesFromRedis(user.id);
     hydrateDevOverridesFromCookies(
       user.id,
       cookieStore.get(DEV_PLAN_OVERRIDE_COOKIE)?.value,

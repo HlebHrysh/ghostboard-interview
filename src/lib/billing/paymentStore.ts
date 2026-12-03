@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import type { Plan } from '@/lib/plans';
 import { normalizePlan } from '@/lib/plans';
 import { isProduction } from '@/lib/envGuard';
+import { BoundedCache } from '@/lib/boundedCache';
 import {
   getAllPayments as getServerDbPayments,
   getAllUsers as getServerDbUsers,
@@ -171,6 +172,27 @@ interface BillingMetaStore {
   >;
 }
 
+const MAX_STORE_ENTRIES = 2500;
+const ONE_DAY_MS = 24 * 60 * 60 * 1000;
+const SEVEN_DAYS_MS = 7 * ONE_DAY_MS;
+
+function ensureBoundedMap<K, V>(
+  existing: Map<K, V> | undefined,
+  maxEntries: number,
+  ttlMs: number,
+): BoundedCache<K, V> {
+  if (existing instanceof BoundedCache) {
+    return existing;
+  }
+  const cache = new BoundedCache<K, V>({ maxEntries, ttlMs });
+  if (existing instanceof Map) {
+    for (const [k, v] of existing.entries()) {
+      cache.setSilent(k, v);
+    }
+  }
+  return cache;
+}
+
 const g = globalThis as typeof globalThis & {
   __ghostboardBillingMetaStore?: BillingMetaStore;
 };
@@ -178,15 +200,38 @@ const g = globalThis as typeof globalThis & {
 function getMetaStore(): BillingMetaStore {
   if (!g.__ghostboardBillingMetaStore) {
     g.__ghostboardBillingMetaStore = {
-      paymentsById: new Map(),
-      eventKeys: new Map(),
-      revokedEventIds: new Map(),
-      linkedServerDbIds: new Map(),
-      userBillingMeta: new Map(),
+      paymentsById: new BoundedCache({ maxEntries: MAX_STORE_ENTRIES, ttlMs: ONE_DAY_MS }),
+      eventKeys: new BoundedCache({ maxEntries: MAX_STORE_ENTRIES * 2, ttlMs: ONE_DAY_MS }),
+      revokedEventIds: new BoundedCache({ maxEntries: MAX_STORE_ENTRIES, ttlMs: ONE_DAY_MS }),
+      linkedServerDbIds: new BoundedCache({ maxEntries: MAX_STORE_ENTRIES * 2, ttlMs: SEVEN_DAYS_MS }),
+      userBillingMeta: new BoundedCache({ maxEntries: MAX_STORE_ENTRIES, ttlMs: SEVEN_DAYS_MS }),
     };
-  }
-  if (!g.__ghostboardBillingMetaStore.revokedEventIds) {
-    g.__ghostboardBillingMetaStore.revokedEventIds = new Map();
+  } else {
+    g.__ghostboardBillingMetaStore.paymentsById = ensureBoundedMap(
+      g.__ghostboardBillingMetaStore.paymentsById,
+      MAX_STORE_ENTRIES,
+      ONE_DAY_MS,
+    );
+    g.__ghostboardBillingMetaStore.eventKeys = ensureBoundedMap(
+      g.__ghostboardBillingMetaStore.eventKeys,
+      MAX_STORE_ENTRIES * 2,
+      ONE_DAY_MS,
+    );
+    g.__ghostboardBillingMetaStore.revokedEventIds = ensureBoundedMap(
+      g.__ghostboardBillingMetaStore.revokedEventIds,
+      MAX_STORE_ENTRIES,
+      ONE_DAY_MS,
+    );
+    g.__ghostboardBillingMetaStore.linkedServerDbIds = ensureBoundedMap(
+      g.__ghostboardBillingMetaStore.linkedServerDbIds,
+      MAX_STORE_ENTRIES * 2,
+      SEVEN_DAYS_MS,
+    );
+    g.__ghostboardBillingMetaStore.userBillingMeta = ensureBoundedMap(
+      g.__ghostboardBillingMetaStore.userBillingMeta,
+      MAX_STORE_ENTRIES,
+      SEVEN_DAYS_MS,
+    );
   }
   return g.__ghostboardBillingMetaStore;
 }
@@ -204,8 +249,6 @@ function assertDbWritableIfRequired(): void {
     );
   }
 }
-
-const MAX_STORE_ENTRIES = 2500;
 
 async function saveExtendedMeta(record: EnrichedPaymentRecord): Promise<void> {
   const store = getMetaStore();
@@ -746,6 +789,7 @@ export async function revokeOrRefundPaymentRecord(params: {
   let userId = targetMeta?.userId || '';
   let email = targetMeta?.email || '';
   let amountCents = targetMeta?.amountCents || 0;
+  let resolvedPostRefundPlan: Plan = 'free';
   const nowIso = new Date().toISOString();
 
   if (isPersistentBillingDbRequired()) {
@@ -766,6 +810,17 @@ export async function revokeOrRefundPaymentRecord(params: {
           data: { status: 'refunded' },
         });
 
+        const activeLifetime = await tx.payment.findFirst({
+          where: {
+            id: { not: dbPay.id },
+            userId: dbPay.userId,
+            plan: 'lifetime',
+            status: 'succeeded',
+          },
+          select: { id: true },
+        });
+        const nextUserPlan: Plan = activeLifetime ? 'lifetime' : 'free';
+
         const dbUser = await tx.user.findUnique({ where: { id: dbPay.userId } });
         const existingProfile =
           dbUser?.candidateProfile &&
@@ -777,7 +832,7 @@ export async function revokeOrRefundPaymentRecord(params: {
         await tx.user.update({
           where: { id: dbPay.userId },
           data: {
-            plan: 'free',
+            plan: nextUserPlan,
             candidateProfile: {
               ...existingProfile,
               _billing: {
@@ -793,11 +848,12 @@ export async function revokeOrRefundPaymentRecord(params: {
           },
         });
 
-        return paid;
+        return { paid, nextUserPlan };
       });
-      userId = updated.userId;
-      email = updated.email;
-      amountCents = updated.amountCents;
+      userId = updated.paid.userId;
+      email = updated.paid.email;
+      amountCents = updated.paid.amountCents;
+      resolvedPostRefundPlan = updated.nextUserPlan;
     } catch (err) {
       if (isTransientDbConnectionError(err)) {
         throw new BillingDatabaseUnavailableError(
@@ -827,7 +883,16 @@ export async function revokeOrRefundPaymentRecord(params: {
         p.status = 'refunded';
       }
     }
-    await updateServerDbUserPlan(userId, 'free');
+    const remainingPayments = await listEnrichedPayments();
+    const hasOtherLifetime = remainingPayments.some(
+      (p) =>
+        p.id !== params.paymentId &&
+        p.userId === userId &&
+        p.plan === 'lifetime' &&
+        p.status === 'succeeded',
+    );
+    resolvedPostRefundPlan = hasOtherLifetime ? 'lifetime' : 'free';
+    await updateServerDbUserPlan(userId, resolvedPostRefundPlan);
   }
 
   const refundedRecord: EnrichedPaymentRecord = {
@@ -854,7 +919,7 @@ export async function revokeOrRefundPaymentRecord(params: {
   };
 
   metaStore.userBillingMeta.set(userId, {
-    plan: 'free',
+    plan: resolvedPostRefundPlan,
     planExpiresAt: null,
     provider: refundedRecord.provider,
     billingCycle: refundedRecord.billingCycle,
@@ -866,7 +931,7 @@ export async function revokeOrRefundPaymentRecord(params: {
   await invalidateAndRefreshUserL1Caches({
     userId,
     email,
-    plan: 'free',
+    plan: resolvedPostRefundPlan,
     planExpiresAt: null,
     provider: refundedRecord.provider,
     billingCycle: refundedRecord.billingCycle,
@@ -1010,11 +1075,14 @@ export async function revokePaymentByInvoiceOrUser(params: {
 
   if (!targetPaymentId && cleanInvoice) {
     const all = await listEnrichedPayments();
+    // Strict exact payment/invoice/event/reference match ONLY — never match by email
+    // so an unrelated lifetime payment on the same email can never be refunded/revoked.
     const matched = all.find(
       (p) =>
         p.invoiceId === cleanInvoice ||
         p.id === cleanInvoice ||
-        (cleanEmail && p.email.toLowerCase() === cleanEmail && p.status !== 'refunded'),
+        p.providerEventId === cleanInvoice ||
+        (Boolean(p.reference) && p.reference === cleanInvoice),
     );
     if (matched) {
       targetPaymentId = matched.id;
@@ -1035,39 +1103,60 @@ export async function revokePaymentByInvoiceOrUser(params: {
     return outcome;
   }
 
-  // Fallback: downgrade user by userId, stripeCustomerId, or email when subscription is cancelled/deleted
+  // Single-payment refund/reversal webhooks MUST match an exact payment/invoice ID.
+  // Never fall back to downgrading a user by email when the refunded invoice was not matched.
+  const isSinglePaymentRefund =
+    Boolean(cleanInvoice) && /(refund|revers)/i.test(params.reason || '');
+  if (isSinglePaymentRefund) {
+    const outcome = { revoked: false };
+    await recordRevokeOutcome(outcome);
+    return outcome;
+  }
+
+  // Subscription cancellation/expiration fallback: match strictly by userId or
+  // stripeCustomerId (or email only for non-lifetime accounts), and NEVER downgrade
+  // an active lifetime plan/payment.
   if (cleanUserId || cleanStripeCustomerId || cleanEmail) {
     assertDbWritableIfRequired();
     let userId: string | null = null;
     let resolvedEmail: string = cleanEmail;
 
     if (isPersistentBillingDbRequired()) {
-      let dbUser: { id: string; email: string } | null = null;
+      let dbUser: { id: string; email: string; plan: string } | null = null;
       if (cleanUserId && !cleanUserId.startsWith('guest_')) {
         dbUser = await rawPrisma.user.findUnique({
           where: { id: cleanUserId },
-          select: { id: true, email: true },
+          select: { id: true, email: true, plan: true },
         });
       }
       if (!dbUser && cleanStripeCustomerId) {
         dbUser = await rawPrisma.user.findFirst({
           where: { stripeCustomerId: cleanStripeCustomerId },
-          select: { id: true, email: true },
+          select: { id: true, email: true, plan: true },
         });
       }
       if (!dbUser && cleanEmail) {
-        dbUser = await rawPrisma.user.findUnique({
+        const candidateByEmail = await rawPrisma.user.findUnique({
           where: { email: cleanEmail },
-          select: { id: true, email: true },
+          select: { id: true, email: true, plan: true },
         });
+        if (candidateByEmail && candidateByEmail.plan !== 'lifetime') {
+          dbUser = candidateByEmail;
+        }
       }
-      if (dbUser) {
-        await rawPrisma.user.update({
-          where: { id: dbUser.id },
-          data: { plan: 'free' },
+      if (dbUser && dbUser.plan !== 'lifetime') {
+        const activeLifetime = await rawPrisma.payment.findFirst({
+          where: { userId: dbUser.id, plan: 'lifetime', status: 'succeeded' },
+          select: { id: true },
         });
-        userId = dbUser.id;
-        resolvedEmail = dbUser.email;
+        if (!activeLifetime) {
+          await rawPrisma.user.update({
+            where: { id: dbUser.id },
+            data: { plan: 'free' },
+          });
+          userId = dbUser.id;
+          resolvedEmail = dbUser.email;
+        }
       }
     } else {
       let memUser =
@@ -1079,12 +1168,21 @@ export async function revokePaymentByInvoiceOrUser(params: {
         memUser = users.find((u) => u.stripeCustomerId === cleanStripeCustomerId) || null;
       }
       if (!memUser && cleanEmail) {
-        memUser = await getServerDbUserByEmail(cleanEmail);
+        const candidateByEmail = await getServerDbUserByEmail(cleanEmail);
+        if (candidateByEmail && candidateByEmail.plan !== 'lifetime') {
+          memUser = candidateByEmail;
+        }
       }
-      if (memUser) {
-        await updateServerDbUserPlan(memUser.id, 'free');
-        userId = memUser.id;
-        resolvedEmail = memUser.email;
+      if (memUser && memUser.plan !== 'lifetime') {
+        const allPayments = await listEnrichedPayments();
+        const hasActiveLifetime = allPayments.some(
+          (p) => p.userId === memUser!.id && p.plan === 'lifetime' && p.status === 'succeeded',
+        );
+        if (!hasActiveLifetime) {
+          await updateServerDbUserPlan(memUser.id, 'free');
+          userId = memUser.id;
+          resolvedEmail = memUser.email;
+        }
       }
     }
 

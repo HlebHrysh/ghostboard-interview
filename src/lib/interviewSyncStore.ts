@@ -56,6 +56,7 @@ export interface InterviewSyncState {
   sessionDuration: number;
   lastUpdated: number;
   updatedAt?: number;
+  clearedAt?: number;
 }
 
 export function getItemTimestamp(q: SyncQAItem): number {
@@ -69,6 +70,7 @@ import fs from 'fs';
 import { Redis } from '@upstash/redis';
 import { EnvConfigError, isProduction } from './envGuard';
 import { logger } from './logger';
+import { getOrCreateGlobalBoundedCache } from './boundedCache';
 
 const log = logger.child({ component: 'interviewSyncStore' });
 
@@ -129,6 +131,17 @@ function getInitialState(): InterviewSyncState {
     sessionDuration: 0,
     lastUpdated: 0,
     updatedAt: 0,
+    clearedAt: 0,
+  };
+}
+
+function cloneSyncState(state: InterviewSyncState): InterviewSyncState {
+  return {
+    ...state,
+    qas: Array.isArray(state.qas) ? state.qas.map((q) => ({ ...q })) : [],
+    connectedDevices: state.connectedDevices
+      ? { ...state.connectedDevices }
+      : { desktop: false, web: false, phone: false },
   };
 }
 
@@ -323,11 +336,13 @@ const mutations = {
       persist: true,
       apply(state) {
         state.qas = [];
+        state.activeId = undefined;
         state.liveTranscript = '';
         state.sttStatus = 'idle';
         state.isFrozen = false;
         state.isPanic = false;
         touch(state);
+        state.clearedAt = state.updatedAt;
       },
     };
   },
@@ -379,19 +394,23 @@ function savePersistedState(state: InterviewSyncState) {
 
 function resolveLocalState(userId?: string): InterviewSyncState {
   assertLocalFallbackAllowed();
-  if (!globalForSync.__userInterviewSyncStates) {
-    globalForSync.__userInterviewSyncStates = new Map<string, InterviewSyncState>();
-  }
+  const userStates = getOrCreateGlobalBoundedCache<string, InterviewSyncState>(
+    '__userInterviewSyncStates',
+    {
+      maxEntries: 500,
+      ttlMs: SYNC_SESSION_TTL_SECONDS * 1000,
+    }
+  );
   if (!globalForSync.__interviewSyncState) {
     globalForSync.__interviewSyncState = loadPersistedState() || getInitialState();
   }
   if (normalizeUserId(userId) === 'default') {
     return globalForSync.__interviewSyncState;
   }
-  let userState = globalForSync.__userInterviewSyncStates.get(userId!);
+  let userState = userStates.get(userId!);
   if (!userState) {
     userState = getInitialState();
-    globalForSync.__userInterviewSyncStates.set(userId!, userState);
+    userStates.set(userId!, userState);
   }
   return userState;
 }
@@ -405,8 +424,60 @@ function applyLocal(m: Mutation, userId?: string): InterviewSyncState {
 
 // ───────────────────────── Redis backend (Upstash) ─────────────────────────
 
+const SYNC_LOCK_TTL_SECONDS = 5;
+const SYNC_LOCK_MAX_ATTEMPTS = 5;
+const SYNC_LOCK_BACKOFF_MS = 15;
+const RELEASE_LOCK_LUA =
+  'if redis.call("get", KEYS[1]) == ARGV[1] then return redis.call("del", KEYS[1]) else return 0 end';
+
 function sleep(ms: number) {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+async function acquireSyncLock(userId?: string): Promise<{
+  acquired: boolean;
+  release: () => Promise<void>;
+}> {
+  const lockKey = REDIS_LOCK_PREFIX + normalizeUserId(userId);
+  const lockToken = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  const redis = getRedis();
+
+  for (let attempt = 0; attempt < SYNC_LOCK_MAX_ATTEMPTS; attempt++) {
+    try {
+      const res = await redis.set(lockKey, lockToken, {
+        nx: true,
+        ex: SYNC_LOCK_TTL_SECONDS,
+      });
+      if (res === 'OK') {
+        return {
+          acquired: true,
+          release: async () => {
+            try {
+              if (typeof (redis as unknown as { eval?: unknown }).eval === 'function') {
+                await redis.eval(RELEASE_LOCK_LUA, [lockKey], [lockToken]);
+              } else {
+                const current = await redis.get<string>(lockKey);
+                if (current === lockToken) {
+                  await redis.del(lockKey);
+                }
+              }
+            } catch {
+              // Best-effort lock release
+            }
+          },
+        };
+      }
+    } catch {
+      // Fail fast out of retry loop when Redis itself errors so outage handling runs immediately
+      break;
+    }
+    await sleep(SYNC_LOCK_BACKOFF_MS * (attempt + 1));
+  }
+
+  return {
+    acquired: false,
+    release: async () => {},
+  };
 }
 
 async function loadRedisState(userId?: string): Promise<InterviewSyncState> {
@@ -422,34 +493,103 @@ async function saveRedisState(state: InterviewSyncState, userId?: string) {
   });
 }
 
+function mergeRemoteIntoLocal(local: InterviewSyncState, remote: InterviewSyncState): boolean {
+  const localTs = Math.max(local.updatedAt || 0, local.lastUpdated || 0);
+  const remoteTs = Math.max(remote.updatedAt || 0, remote.lastUpdated || 0);
+
+  if (remoteTs < localTs) {
+    return false;
+  }
+
+  const localClearedAt = local.clearedAt || 0;
+  const remoteClearedAt = remote.clearedAt || 0;
+  const effectiveClearedAt = Math.max(localClearedAt, remoteClearedAt);
+  const baseLocalQas =
+    remoteClearedAt > localClearedAt
+      ? local.qas.filter((q) => getItemTimestamp(q) > remoteClearedAt)
+      : local.qas;
+
+  if (remoteTs > localTs && remote.qas.length === 0) {
+    // Respect a newer remote clear() rather than resurrecting old local cards
+    remote.qas = [];
+  } else if (remoteTs > 0 || baseLocalQas.length > 0) {
+    remote.qas = mergeQAsMonotonic(baseLocalQas, remote.qas);
+  }
+
+  remote.clearedAt = effectiveClearedAt;
+  remote.connectedDevices = remote.connectedDevices
+    ? { ...remote.connectedDevices }
+    : { desktop: false, web: false, phone: false };
+  Object.assign(local, remote);
+  return true;
+}
+
 async function applyRedis(m: Mutation, userId?: string): Promise<InterviewSyncState> {
   const local = resolveLocalState(userId);
+  const working = cloneSyncState(local);
+  const lock = await acquireSyncLock(userId);
+
   try {
-    const remote = await loadRedisState(userId);
-    const localTs = Math.max(local.updatedAt || 0, local.lastUpdated || 0);
-    const remoteTs = Math.max(remote.updatedAt || 0, remote.lastUpdated || 0);
-    // Multi-instance consistency: if Redis has newer state from another instance, merge before mutating
-    if (remoteTs > localTs) {
-      remote.qas = mergeQAsMonotonic(local.qas, remote.qas);
-      Object.assign(local, remote);
+    try {
+      const remote = await loadRedisState(userId);
+      const remoteTs = Math.max(remote.updatedAt || 0, remote.lastUpdated || 0);
+      if (remoteTs > 0) {
+        mergeRemoteIntoLocal(working, remote);
+      }
+    } catch {
+      // Proceed with local working copy if pre-read fails
     }
-  } catch {
-    // Proceed with local state if pre-read fails
-  }
-  const state = applyLocal(m, userId);
-  try {
-    await saveRedisState(state, userId);
-  } catch (err: unknown) {
-    log.error('Failed to apply Redis mutation', { userId }, err);
-    if (isProduction()) {
-      const msg = err instanceof Error ? err.message : String(err);
-      throw new EnvConfigError(
-        `[interviewSyncStore] Failed to persist state to Redis in production: ${msg}`,
-        { cause: err }
-      );
+
+    const preMutationTs = Math.max(working.updatedAt || 0, working.lastUpdated || 0);
+    m.apply(working);
+
+    // CAS fallback if lock acquisition timed out under contention
+    if (!lock.acquired) {
+      try {
+        const latestRemote = await loadRedisState(userId);
+        const latestRemoteTs = Math.max(latestRemote.updatedAt || 0, latestRemote.lastUpdated || 0);
+        if (latestRemoteTs > preMutationTs) {
+          const remoteClearedAt = latestRemote.clearedAt || 0;
+          const workingClearedAt = working.clearedAt || 0;
+          const baseQas =
+            remoteClearedAt > workingClearedAt
+              ? working.qas.filter((q) => getItemTimestamp(q) > remoteClearedAt)
+              : working.qas;
+          latestRemote.qas =
+            latestRemote.qas.length === 0 && latestRemoteTs > (working.updatedAt || 0)
+              ? []
+              : mergeQAsMonotonic(baseQas, latestRemote.qas);
+          latestRemote.clearedAt = Math.max(workingClearedAt, remoteClearedAt);
+          latestRemote.connectedDevices = latestRemote.connectedDevices
+            ? { ...latestRemote.connectedDevices }
+            : { desktop: false, web: false, phone: false };
+          Object.assign(working, latestRemote);
+          m.apply(working);
+        }
+      } catch {
+        // Proceed to saveRedisState so production throws EnvConfigError if Redis is unavailable
+      }
     }
+
+    try {
+      await saveRedisState(working, userId);
+    } catch (err: unknown) {
+      log.error('Failed to apply Redis mutation', { userId }, err);
+      if (isProduction()) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new EnvConfigError(
+          `[interviewSyncStore] Failed to persist state to Redis in production: ${msg}`,
+          { cause: err }
+        );
+      }
+    }
+
+    Object.assign(local, working);
+    if (m.persist && normalizeUserId(userId) === 'default') savePersistedState(local);
+    return local;
+  } finally {
+    await lock.release();
   }
-  return state;
 }
 
 async function runMutation(m: Mutation, userId?: string): Promise<InterviewSyncState> {
@@ -460,8 +600,8 @@ async function runMutation(m: Mutation, userId?: string): Promise<InterviewSyncS
 // ───────────────────────── Public API ─────────────────────────
 
 /**
- * Async, production-grade facade. Uses instant in-memory state with debounced background
- * Redis persistence.
+ * Async, production-grade facade. Reads fresh state from Upstash Redis with monotonic
+ * timestamp protection and guards read-modify-write mutations via distributed lock + CAS.
  */
 export const syncStore = {
   async getState(userId?: string): Promise<InterviewSyncState> {
@@ -470,25 +610,13 @@ export const syncStore = {
         const remote = await loadRedisState(userId);
         const local = resolveLocalState(userId);
 
-        // Monotonic timestamp guard: don't let slower out-of-order Redis overwrite fresh in-memory tokens
-        const localTs = local.updatedAt || local.lastUpdated || 0;
-        const remoteTs = remote.updatedAt || remote.lastUpdated || 0;
-
-        if (remote && remoteTs >= localTs) {
-          // Merge QAs preserving any locally streaming text length
-          remote.qas = mergeQAsMonotonic(local.qas, remote.qas);
-          // Update local memory cache with merged result
-          Object.assign(local, remote);
-          expireZombieCapture(local);
-          return local;
-        } else if (local) {
+        // Monotonic timestamp guard: fetch fresh Redis state while protecting against stale out-of-order reads
+        if (remote && mergeRemoteIntoLocal(local, remote)) {
           expireZombieCapture(local);
           return local;
         }
-        if (remote) {
-          expireZombieCapture(remote);
-          return remote;
-        }
+        expireZombieCapture(local);
+        return local;
       } catch (err: unknown) {
         log.error('Failed to read Redis sync state', { userId }, err);
         if (isProduction()) {

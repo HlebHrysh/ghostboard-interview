@@ -2,6 +2,28 @@ import { DeepgramLiveClient, DeepgramTranscriptResult } from './deepgramLive';
 
 export type SpeakerType = 'interviewer' | 'candidate';
 
+export interface MicRoutingPlan {
+  routeMicToInterviewer: boolean;
+  startInterviewerStt: boolean;
+  startCandidateStt: boolean;
+}
+
+export function resolveMicRoutingPlan(
+  requestedSource: 'mic' | 'tab',
+  hasTabAudio: boolean,
+  isMicActive: boolean
+): MicRoutingPlan {
+  // Only route mic to interviewer when the user EXPLICITLY selected acoustic room-mic mode ('mic').
+  // When 'tab' was requested and tab audio is unavailable/declined (fallback mic), keep candidate mic
+  // strictly isolated on the 'candidate' channel so it is NEVER mislabeled as speaker: 'interviewer'.
+  const routeMicToInterviewer = isMicActive && requestedSource === 'mic';
+  return {
+    routeMicToInterviewer,
+    startInterviewerStt: hasTabAudio || routeMicToInterviewer,
+    startCandidateStt: isMicActive && !routeMicToInterviewer,
+  };
+}
+
 export interface TabCaptureOptions {
   source?: 'mic' | 'tab';
   onVolumeChange?: (volume: number, candidateVolume?: number) => void;
@@ -85,6 +107,7 @@ export class TabAudioCapture {
 
   private captureEpoch = 0;
   private isCapturing = false;
+  private hasTabAudio = false;
   private isMicActive = false;
   private micConnectedToInterviewer = false;
   private isDeepgramConfigured = false;
@@ -190,7 +213,11 @@ export class TabAudioCapture {
             if (this.captureEpoch === myEpoch && typeof window !== 'undefined') {
               window.dispatchEvent(
                 new CustomEvent('ghostboard:audio_toast', {
-                  detail: { type: 'info', message: 'Вкладку не вибрано. Автоматично підключаємо ваш мікрофон.' },
+                  detail: {
+                    type: 'info',
+                    message:
+                      'Вкладку не вибрано. Підключено лише ваш мікрофон (канал кандидата); щоб чути інтервʼюера — натисніть «Share tab audio».',
+                  },
                 })
               );
             }
@@ -202,11 +229,15 @@ export class TabAudioCapture {
                 audio: true,
               });
             } catch (retryErr: unknown) {
-              console.warn('[TabCapture] Fallback getDisplayMedia cancelled or failed. Using mic instead.', retryErr);
+              console.warn('[TabCapture] Fallback getDisplayMedia cancelled or failed. Using mic on candidate channel only.', retryErr);
               if (this.captureEpoch === myEpoch && typeof window !== 'undefined') {
                 window.dispatchEvent(
                   new CustomEvent('ghostboard:audio_toast', {
-                    detail: { type: 'info', message: 'Перемкнулися на системний мікрофон.' },
+                    detail: {
+                      type: 'info',
+                      message:
+                        'Не вдалося захопити вкладку. Підключено лише мікрофон кандидата; оберіть вкладку з аудіо для інтервʼюера.',
+                    },
                   })
                 );
               }
@@ -223,6 +254,7 @@ export class TabAudioCapture {
 
       const audioTracks = this.stream ? this.stream.getAudioTracks() : [];
       const hasTabAudio = audioTracks.length > 0;
+      this.hasTabAudio = hasTabAudio;
 
       if (requestedSource === 'tab') {
         if (!hasTabAudio) {
@@ -345,6 +377,12 @@ export class TabAudioCapture {
         masterMixNode.gain.value = 1.0;
         this.masterMixNode = masterMixNode;
 
+        const routing = resolveMicRoutingPlan(
+          requestedSource,
+          hasTabAudio,
+          Boolean(this.micStream && this.isMicActive)
+        );
+
         // Route tab audio (Interviewer) strictly to interviewerGainNode
         if (hasTabAudio && this.stream && this.stream !== this.micStream) {
           this.tabSourceNode = this.audioContext.createMediaStreamSource(this.stream);
@@ -358,9 +396,9 @@ export class TabAudioCapture {
           this.micSourceNode = this.audioContext.createMediaStreamSource(this.micStream);
           this.micSourceNode.connect(this.candidateGainNode);
 
-          // In Acoustic / Room Mic Mode (when user chose mic or tab lacked audio track):
-          // Connect mic to interviewerGainNode so the AI captures speech from laptop speakers!
-          if (requestedSource === 'mic' || !hasTabAudio) {
+          // In Acoustic / Room Mic Mode (only when user explicitly chose 'mic'):
+          // Connect mic to interviewerGainNode so the AI captures speech from laptop speakers.
+          if (routing.routeMicToInterviewer) {
             this.micSourceNode.connect(this.interviewerGainNode);
             this.micConnectedToInterviewer = true;
           }
@@ -380,7 +418,7 @@ export class TabAudioCapture {
           if (!this.isCapturing || this.captureEpoch !== myEpoch) return;
 
           let interviewerVol = 0;
-          if (this.interviewerAnalyser && (hasTabAudio || requestedSource === 'mic' || !this.stream)) {
+          if (this.interviewerAnalyser && (this.hasTabAudio || this.micConnectedToInterviewer)) {
             this.interviewerAnalyser.getFloatTimeDomainData(tabDataArray);
             let sumSquares = 0;
             for (let i = 0; i < tabDataArray.length; i++) {
@@ -428,68 +466,21 @@ export class TabAudioCapture {
         this.volumeInterval = setInterval(checkVolume, 50);
 
         // ⚡ Deepgram Live Streaming: Ultra-low latency (~150-200ms) for INTERVIEWER SPEECH
-        // STRICT RULE: Attaches ONLY to interviewerGainNode (Tab audio).
-        // NEVER falls back to masterMixNode or microphone, guaranteeing the AI never hears candidate mic as interviewer!
+        // STRICT RULE: Attaches ONLY to interviewerGainNode (Tab audio, or explicit acoustic mic mode).
+        // NEVER falls back to candidate mic when tab audio was declined/unavailable!
         const hasKey = Boolean(options?.getDeepgramApiKey || options?.deepgramApiKey);
-        if (hasKey && options?.onLiveTranscript && this.interviewerGainNode) {
+        if (routing.startInterviewerStt && hasKey && options?.onLiveTranscript && this.interviewerGainNode) {
           this.isDeepgramConfigured = true;
-          try {
-            const client = new DeepgramLiveClient();
-            this.deepgramClient = client;
-            const getApiKeyProvider = options.getDeepgramApiKey || (async () => options.deepgramApiKey || '');
-            await client.startWithNode(this.audioContext, this.interviewerGainNode, {
-              getApiKey: getApiKeyProvider,
-              language: options.speechLanguage || 'uk',
-              customStackOrCv: options.customStackOrCv,
-              onTranscript: (res: DeepgramTranscriptResult) => {
-                options.onLiveTranscript?.(res.text, res.isFinal, res.speechFinal, 'interviewer');
-              },
-              onStateChange: (state) => {
-                options.onConnectionStateChange?.(state);
-                if (typeof window !== 'undefined') {
-                  window.dispatchEvent(new CustomEvent('ghostboard:stt_state', { detail: state }));
-                }
-              },
-              onError: (err) => {
-                console.warn('[TabAudioCapture] Deepgram interviewer stream warning:', err);
-              },
-            });
-            if (this.captureEpoch !== myEpoch) {
-              client.stop();
-              if (this.deepgramClient === client) this.deepgramClient = null;
-              return emptyAbortResult();
-            }
-          } catch (dgErr: unknown) {
-            if (this.captureEpoch !== myEpoch) {
-              return emptyAbortResult();
-            }
-            const errObj = dgErr as { message?: string };
-            const errMsg = errObj?.message || 'Помилка підключення до Deepgram';
-            console.error('[TabAudioCapture] Could not start Deepgram interviewer client:', dgErr);
-            options.onConnectionStateChange?.('disconnected');
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(new CustomEvent('ghostboard:stt_state', { detail: 'disconnected' }));
-              window.dispatchEvent(
-                new CustomEvent('ghostboard:audio_toast', {
-                  detail: {
-                    type: 'warning',
-                    message: `STT відключено: ${errMsg}`,
-                  },
-                })
-              );
-            }
-            throw new Error(`STT відключено: ${errMsg}`);
+          await this.startInterviewerDeepgram(options, myEpoch);
+          if (this.captureEpoch !== myEpoch) {
+            return emptyAbortResult();
           }
         }
 
         // 🎙️ Candidate Microphone Speech Transcription (Dedicated Isolated Stream)
-        // Only run separate candidate STT when tab audio is also present (2 distinct physical channels).
-        // When in mic-only mode, the microphone is already routed to interviewerGainNode above.
+        // Runs whenever mic is active and NOT routed to interviewer (i.e. dual tab+mic OR tab-declined fallback mic).
         if (
-          hasTabAudio &&
-          requestedSource === 'tab' &&
-          this.micStream &&
-          this.isMicActive &&
+          routing.startCandidateStt &&
           options?.onLiveTranscript &&
           this.candidateGainNode
         ) {
@@ -716,6 +707,7 @@ export class TabAudioCapture {
   public stopCapture(): void {
     this.captureEpoch++;
     this.isCapturing = false;
+    this.hasTabAudio = false;
     this.isLoopActive = false;
     this.isMicActive = false;
     this.micConnectedToInterviewer = false;
@@ -910,11 +902,16 @@ export class TabAudioCapture {
       }
 
       this.tabSourceNode = this.audioContext.createMediaStreamSource(newDisplayStream);
+      this.hasTabAudio = true;
       if (this.interviewerGainNode) {
         this.tabSourceNode.connect(this.interviewerGainNode);
       }
       if (this.masterMixNode) {
         this.tabSourceNode.connect(this.masterMixNode);
+      }
+
+      if (!this.deepgramClient && this.currentOptions?.onLiveTranscript) {
+        await this.startInterviewerDeepgram(this.currentOptions, startEpoch);
       }
 
       if (newDisplayStream.getVideoTracks()[0]) {
@@ -945,6 +942,61 @@ export class TabAudioCapture {
     }
   }
 
+  private async startInterviewerDeepgram(options: TabCaptureOptions, myEpoch: number): Promise<void> {
+    if (!this.audioContext || !this.interviewerGainNode || !options.onLiveTranscript || this.deepgramClient) {
+      return;
+    }
+    const hasKey = Boolean(options.getDeepgramApiKey || options.deepgramApiKey);
+    if (!hasKey) return;
+
+    try {
+      const client = new DeepgramLiveClient();
+      this.deepgramClient = client;
+      const getApiKeyProvider = options.getDeepgramApiKey || (async () => options.deepgramApiKey || '');
+      await client.startWithNode(this.audioContext, this.interviewerGainNode, {
+        getApiKey: getApiKeyProvider,
+        language: options.speechLanguage || 'uk',
+        customStackOrCv: options.customStackOrCv,
+        onTranscript: (res: DeepgramTranscriptResult) => {
+          options.onLiveTranscript?.(res.text, res.isFinal, res.speechFinal, 'interviewer');
+        },
+        onStateChange: (state) => {
+          options.onConnectionStateChange?.(state);
+          if (typeof window !== 'undefined') {
+            window.dispatchEvent(new CustomEvent('ghostboard:stt_state', { detail: state }));
+          }
+        },
+        onError: (err) => {
+          console.warn('[TabAudioCapture] Deepgram interviewer stream warning:', err);
+        },
+      });
+      if (this.captureEpoch !== myEpoch) {
+        client.stop();
+        if (this.deepgramClient === client) this.deepgramClient = null;
+      }
+    } catch (dgErr: unknown) {
+      if (this.captureEpoch !== myEpoch) {
+        return;
+      }
+      const errObj = dgErr as { message?: string };
+      const errMsg = errObj?.message || 'Помилка підключення до Deepgram';
+      console.error('[TabAudioCapture] Could not start Deepgram interviewer client:', dgErr);
+      options.onConnectionStateChange?.('disconnected');
+      if (typeof window !== 'undefined') {
+        window.dispatchEvent(new CustomEvent('ghostboard:stt_state', { detail: 'disconnected' }));
+        window.dispatchEvent(
+          new CustomEvent('ghostboard:audio_toast', {
+            detail: {
+              type: 'warning',
+              message: `STT відключено: ${errMsg}`,
+            },
+          })
+        );
+      }
+      throw new Error(`STT відключено: ${errMsg}`);
+    }
+  }
+
   private async startCandidateSpeechRecognition(options?: TabCaptureOptions) {
     if (typeof window === 'undefined' || this.candidateDeepgramClient || this.candidateSpeechRecognition) return;
     const myEpoch = this.captureEpoch;
@@ -966,6 +1018,12 @@ export class TabAudioCapture {
           },
           onStateChange: (state) => {
             if (this.captureEpoch !== myEpoch || !this.isCapturing) return;
+            if (!this.deepgramClient) {
+              options?.onConnectionStateChange?.(state);
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(new CustomEvent('ghostboard:stt_state', { detail: state }));
+              }
+            }
             if (state === 'connected' && this.candidateSpeechRecognition) {
               const rec = this.candidateSpeechRecognition;
               this.candidateSpeechRecognition = null;

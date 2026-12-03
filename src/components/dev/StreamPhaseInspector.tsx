@@ -4,6 +4,7 @@ import React, { useMemo, useState } from 'react';
 import { Loader2, Play } from 'lucide-react';
 import { toast } from 'sonner';
 import {
+  buildDualStreamDevPayload,
   DEV_SCENARIO_PRESETS,
   dispatchCopilotInjectEvent,
   parseDualStreamPhases,
@@ -44,11 +45,13 @@ export const StreamPhaseInspector = React.memo(function StreamPhaseInspector() {
       const res = await fetch('/api/ai/dual-stream', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question: promptInput,
-          mode: streamMode,
-          language: streamLang,
-        }),
+        body: JSON.stringify(
+          buildDualStreamDevPayload({
+            question: promptInput,
+            mode: streamMode,
+            language: streamLang,
+          })
+        ),
       });
 
       if (!res.ok || !res.body) {

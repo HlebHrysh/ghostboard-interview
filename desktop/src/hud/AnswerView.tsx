@@ -16,9 +16,9 @@ import {
   splitBilingualSegments,
   type Block,
   type InlineToken,
-} from '../lib/answerParser';
-import { highlightCode, TOKEN_CLASS } from '../lib/highlight';
-import type { AnswerEntry } from '../lib/session';
+} from '@shared/answerParser';
+import { highlightCode, TOKEN_CLASS } from '@shared/highlight';
+import type { AnswerEntry, LineExplanationEntry } from '../lib/session';
 import { Button } from '../ui/primitives';
 
 // ---------------------------------------------------------------------------------- clipboard
@@ -128,35 +128,40 @@ const Caret = ({ on }: { on: boolean }) => (on ? <span className="gb-caret" aria
 // ------------------------------------------------------------------------------------- Xcode / Raycast code card
 
 const CodeBlock = memo(function CodeBlock({
+  blockKey,
   lang,
   code,
   open,
   onExplainLine,
   lineExplanations,
 }: {
+  blockKey: string;
   lang: string;
   code: string;
   open: boolean;
-  onExplainLine?: (lineIndex: number, lineText: string) => void;
-  lineExplanations?: Record<number, string>;
+  onExplainLine?: (lineKey: string, lineText: string, codeContext: string, codeLang: string) => void;
+  lineExplanations?: Record<string, LineExplanationEntry>;
 }) {
   const lines = useMemo(() => code.split('\n'), [code]);
-  const [localExplanations, setLocalExplanations] = useState<Record<number, string>>({});
-  const explanations = { ...localExplanations, ...(lineExplanations || {}) };
+  const [hiddenKeys, setHiddenKeys] = useState<Record<string, boolean>>({});
   const { copied, copy } = useCopy(() => code);
 
   const handleLineClick = (idx: number, lineText: string) => {
-    if (explanations[idx]) {
-      setLocalExplanations((prev) => {
-        const next = { ...prev };
-        delete next[idx];
-        return next;
-      });
+    if (!lineText.trim()) return;
+    const key = `${blockKey}:${idx}`;
+    const existing = lineExplanations?.[key];
+    if (existing?.status === 'loading') return;
+    if (existing?.status === 'done') {
+      setHiddenKeys((prev) => ({ ...prev, [key]: !prev[key] }));
       return;
     }
-    const explanation = `Рядок ${idx + 1}: операція «${lineText.trim().slice(0, 36)}» оптимізована за пам’яттю та часом виконання без блокування головного потоку.`;
-    setLocalExplanations((prev) => ({ ...prev, [idx]: explanation }));
-    onExplainLine?.(idx, lineText);
+    setHiddenKeys((prev) => {
+      if (!prev[key]) return prev;
+      const next = { ...prev };
+      delete next[key];
+      return next;
+    });
+    onExplainLine?.(key, lineText, code, lang);
   };
 
   return (
@@ -170,7 +175,7 @@ const CodeBlock = memo(function CodeBlock({
             <span className="h-2 w-2 rounded-full bg-white/15" />
           </span>
           <span className="font-mono text-[10.5px] uppercase tracking-wider text-zinc-400">
-            {lang || 'code'} · клік на рядок = пояснення
+            {lang || 'code'} · клік на рядок = пояснення ШІ
           </span>
         </div>
 
@@ -189,12 +194,17 @@ const CodeBlock = memo(function CodeBlock({
           {lines.map((line, i) => {
             const lineTokens = highlightCode(line);
             const isLastLine = i === lines.length - 1;
+            const key = `${blockKey}:${i}`;
+            const entry = lineExplanations?.[key];
+            const isVisible = Boolean(entry && !hiddenKeys[key]);
             return (
               <React.Fragment key={i}>
                 <div
                   onClick={() => handleLineClick(i, line)}
-                  className="group -mx-1.5 flex cursor-pointer items-start gap-3 rounded px-1.5 py-0.5 transition-colors hover:bg-white/[0.06]"
-                  title="Клікніть для миттєвого пояснення рядка"
+                  className={`group -mx-1.5 flex items-start gap-3 rounded px-1.5 py-0.5 transition-colors ${
+                    line.trim() ? 'cursor-pointer hover:bg-white/[0.06]' : ''
+                  }`}
+                  title={line.trim() ? 'Клікніть для пояснення цього рядка через ШІ' : undefined}
                 >
                   <span className="w-6 shrink-0 select-none pt-0.5 text-right font-mono text-[11px] tabular-nums text-zinc-600 group-hover:text-emerald-300">
                     {i + 1}
@@ -208,12 +218,44 @@ const CodeBlock = memo(function CodeBlock({
                     {isLastLine && <Caret on={open} />}
                   </div>
                 </div>
-                {explanations[i] && (
-                  <div className="my-1.5 ml-8 rounded-lg border border-emerald-500/25 bg-[#141418] p-2.5 font-sans text-xs leading-relaxed text-zinc-100 select-text">
-                    <span className="mr-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-emerald-300">
-                      Пояснення:
-                    </span>
-                    {explanations[i]}
+                {isVisible && entry && (
+                  <div
+                    className={`my-1.5 ml-8 rounded-lg border p-2.5 font-sans text-xs leading-relaxed whitespace-normal select-text ${
+                      entry.status === 'error'
+                        ? 'border-rose-500/35 bg-[#181214] text-rose-200'
+                        : 'border-emerald-500/25 bg-[#141418] text-zinc-100'
+                    }`}
+                  >
+                    {entry.status === 'loading' && (
+                      <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                        <Loader2 size={11} className="animate-spin" />
+                        Пояснюю рядок через ШІ...
+                      </span>
+                    )}
+                    {entry.status === 'done' && (
+                      <>
+                        <span className="mr-1.5 font-mono text-[10.5px] font-semibold uppercase tracking-wider text-emerald-300">
+                          Пояснення:
+                        </span>
+                        {entry.text}
+                      </>
+                    )}
+                    {entry.status === 'error' && (
+                      <div className="flex items-center justify-between gap-2">
+                        <span>{entry.error || 'Не вдалося пояснити рядок'}</span>
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            onExplainLine?.(key, line, code, lang);
+                          }}
+                          className="shrink-0 inline-flex items-center gap-1 rounded border border-rose-400/35 bg-black/40 px-2 py-0.5 text-[10.5px] font-medium text-white hover:bg-rose-500/20 cursor-pointer"
+                        >
+                          <RefreshCw size={10} />
+                          Ще раз
+                        </button>
+                      </div>
+                    )}
                   </div>
                 )}
               </React.Fragment>
@@ -226,17 +268,19 @@ const CodeBlock = memo(function CodeBlock({
 });
 
 const Blocks = memo(function Blocks({
+  blockPrefix,
   blocks,
   streaming,
   bilingual,
   onExplainLine,
   lineExplanations,
 }: {
+  blockPrefix: string;
   blocks: Block[];
   streaming: boolean;
   bilingual?: boolean;
-  onExplainLine?: (lineIndex: number, lineText: string) => void;
-  lineExplanations?: Record<number, string>;
+  onExplainLine?: (lineKey: string, lineText: string, codeContext: string, codeLang: string) => void;
+  lineExplanations?: Record<string, LineExplanationEntry>;
 }) {
   return (
     <div className="space-y-2.5">
@@ -246,6 +290,7 @@ const Blocks = memo(function Blocks({
           return (
             <CodeBlock
               key={i}
+              blockKey={`${blockPrefix}-${i}`}
               lang={b.lang}
               code={b.code}
               open={b.open && streaming}
@@ -320,7 +365,13 @@ interface AnswerViewProps {
   outputLanguage?: string;
   onRetry?: (answer: AnswerEntry) => void;
   onTogglePillar?: (answerId: string, index: number) => void;
-  onExplainLine?: (answerId: string, lineIndex: number, lineText: string) => void;
+  onExplainLine?: (
+    answerId: string,
+    lineKey: string,
+    lineText: string,
+    codeContext: string,
+    codeLang: string
+  ) => void;
 }
 
 /**
@@ -413,10 +464,13 @@ export const AnswerView = memo(function AnswerView({
                     b.type === 'code' ? (
                       <CodeBlock
                         key={i}
+                        blockKey={`hook-${i}`}
                         lang={b.lang}
                         code={b.code}
                         open={b.open && streaming}
-                        onExplainLine={(lineIdx, lineText) => onExplainLine?.(answer.id, lineIdx, lineText)}
+                        onExplainLine={(lineKey, lineText, codeContext, codeLang) =>
+                          onExplainLine?.(answer.id, lineKey, lineText, codeContext, codeLang)
+                        }
                         lineExplanations={answer.lineExplanations}
                       />
                     ) : (
@@ -498,10 +552,13 @@ export const AnswerView = memo(function AnswerView({
                           b.type === 'code' ? (
                             <CodeBlock
                               key={j}
+                              blockKey={`pillar-${i}-${j}`}
                               lang={b.lang}
                               code={b.code}
                               open={b.open && streaming}
-                              onExplainLine={(lineIdx, lineText) => onExplainLine?.(answer.id, lineIdx, lineText)}
+                              onExplainLine={(lineKey, lineText, codeContext, codeLang) =>
+                                onExplainLine?.(answer.id, lineKey, lineText, codeContext, codeLang)
+                              }
                               lineExplanations={answer.lineExplanations}
                             />
                           ) : (
@@ -538,10 +595,13 @@ export const AnswerView = memo(function AnswerView({
               {deepBlocks.length > 0 ? (
                 <div className="rounded-xl border border-white/[0.08] bg-[#111114] p-3.5 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]">
                   <Blocks
+                    blockPrefix="deep"
                     blocks={deepBlocks}
                     streaming={streaming && parsed.phase === 3}
                     bilingual={isBilingual}
-                    onExplainLine={(lineIdx, lineText) => onExplainLine?.(answer.id, lineIdx, lineText)}
+                    onExplainLine={(lineKey, lineText, codeContext, codeLang) =>
+                      onExplainLine?.(answer.id, lineKey, lineText, codeContext, codeLang)
+                    }
                     lineExplanations={answer.lineExplanations}
                   />
                 </div>
@@ -599,10 +659,13 @@ export const AnswerView = memo(function AnswerView({
         <section className="rounded-xl border border-white/[0.08] bg-[#111114] p-4 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)]">
           {plainBlocks.length > 0 ? (
             <Blocks
+              blockPrefix="plain"
               blocks={plainBlocks}
               streaming={streaming}
               bilingual={isBilingual}
-              onExplainLine={(lineIdx, lineText) => onExplainLine?.(answer.id, lineIdx, lineText)}
+              onExplainLine={(lineKey, lineText, codeContext, codeLang) =>
+                onExplainLine?.(answer.id, lineKey, lineText, codeContext, codeLang)
+              }
               lineExplanations={answer.lineExplanations}
             />
           ) : (

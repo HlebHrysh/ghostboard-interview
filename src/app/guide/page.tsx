@@ -32,6 +32,7 @@ import { SpotlightCard } from '@/components/ui/SpotlightCard';
 import { SubpageStripesContainer } from '@/components/ui/SubpageStripesContainer';
 import { useLocale } from '@/contexts/LocaleContext';
 import { getGuideTranslations } from '@/lib/guideI18n';
+import { getSystemPagesI18n } from '@/lib/systemPagesI18n';
 import { ReadingSpine } from '@/components/singularity/ReadingSpine';
 import { PreFlightDiagnosticWidget } from './PreFlightDiagnosticWidget';
 
@@ -41,6 +42,7 @@ type AudioOsTab = 'browser' | 'windows' | 'macos' | 'linux';
 export default function GuidePage() {
   const { locale } = useLocale();
   const g = getGuideTranslations(locale);
+  const gs = getSystemPagesI18n(locale).guideSections;
 
   const [mainSection, setMainSection] = useState<MainSection>('audio');
   const [audioOs, setAudioOs] = useState<AudioOsTab>('browser');
@@ -67,23 +69,19 @@ export default function GuidePage() {
             {/* Sleek 3D Book Squircle Emblem */}
             <SpatialSquircleBadge
               src="/videos/book.mp4"
-              accent="violet"
+              accent="crimson"
               size="hero"
               centered
               className="mb-6"
             />
 
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-white/10 border border-white/20 text-zinc-300 font-mono text-xs font-bold tracking-[0.18em] uppercase mb-3">
-              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-red-500/[0.08] border border-red-500/25 text-rose-200 font-mono text-xs font-bold tracking-[0.18em] uppercase mb-3">
+              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
               <span>{g.heroBadge}</span>
             </div>
 
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-black text-white font-sans tracking-tight leading-tight">
-              {g.heroTitlePrefix}
-              <span className="text-transparent bg-clip-text bg-gradient-to-r from-zinc-200 via-white to-zinc-400">
-                {g.heroTitleHighlight}
-              </span>
-              {g.heroTitleSuffix}
+            <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold font-display gb-crimson-display tracking-[-0.03em] leading-tight">
+              {g.heroTitlePrefix} {g.heroTitleHighlight} {g.heroTitleSuffix}
             </h1>
 
             <p className="text-xs sm:text-sm text-zinc-400 mt-3 leading-relaxed font-sans max-w-xl mx-auto">
@@ -99,26 +97,26 @@ export default function GuidePage() {
           {/* ═══════════════════════════════════════════════════════════════════════
               TASK 3.1: PRE-FLIGHT CHECKLIST AT THE VERY TOP
           ═══════════════════════════════════════════════════════════════════════ */}
-          <section className="bento-card p-6 sm:p-8 space-y-5 rounded-3xl border border-white/10 bg-gradient-to-br from-zinc-950 via-[#0c0d12] to-black">
+          <section className="surface-specular p-6 sm:p-8 space-y-5 rounded-3xl">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/[0.08]">
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-2 text-xs font-mono text-zinc-400 font-bold uppercase tracking-wider">
-                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
-                  <span>Передпольотний чек-лист (5 хвилин до старту)</span>
+                  <CheckCircle2 className="w-4 h-4 text-red-400" />
+                  <span>{gs.preFlightBadge}</span>
                 </div>
-                <h2 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                  Готовність до інтервʼю
+                <h2 className="text-xl sm:text-2xl font-bold gb-crimson-display tracking-tight">
+                  {gs.readinessTitle}
                 </h2>
               </div>
               <div className="flex items-center gap-2">
                 <span
                   className={`px-3 py-1 rounded-full text-xs font-mono font-bold border transition-colors ${
                     checklistCount === totalItems
-                      ? 'bg-emerald-500/15 border-emerald-500/30 text-emerald-400 shadow-[0_0_15px_rgba(16,185,129,0.2)]'
+                      ? 'bg-red-500/15 border-red-500/35 text-rose-200 shadow-[0_0_15px_rgba(220,38,38,0.22)]'
                       : 'bg-white/10 border-white/20 text-zinc-300'
                   }`}
                 >
-                  {checklistCount} / {totalItems} Готово до старту
+                  {gs.readyCounter(checklistCount, totalItems)}
                 </span>
               </div>
             </div>
@@ -131,20 +129,20 @@ export default function GuidePage() {
                   <div
                     key={item.id}
                     onClick={() => toggleCheck(item.id)}
-                    className={`p-3.5 rounded-2xl border transition-all cursor-pointer flex items-start gap-3 select-none ${
+                    className={`p-3.5 rounded-2xl border transition-colors cursor-pointer flex items-start gap-3 select-none ${
                       isChecked
-                        ? 'bg-emerald-950/25 border-emerald-500/30 text-white shadow-sm'
-                        : 'bg-white/[0.02] border-white/5 text-zinc-300 hover:border-white/15'
+                        ? 'bg-red-950/25 border-red-500/35 text-white shadow-sm'
+                        : 'bg-white/[0.02] border-white/5 text-zinc-300 hover:border-red-500/25'
                     }`}
                   >
                     <div
                       className={`w-5 h-5 rounded-lg border mt-0.5 flex items-center justify-center shrink-0 transition-colors ${
                         isChecked
-                          ? 'bg-emerald-400 border-emerald-400 text-black font-black'
+                          ? 'bg-red-500 border-red-400 text-white font-black'
                           : 'border-white/20 bg-white/5'
                       }`}
                     >
-                      {isChecked && <CheckCircle2 className="w-3.5 h-3.5 fill-black text-black" />}
+                      {isChecked && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
                     </div>
                     <div>
                       <div className={`font-bold text-xs ${isChecked ? 'text-white' : 'text-zinc-200'}`}>
@@ -197,24 +195,24 @@ export default function GuidePage() {
 
             {/* TAB 1: AUDIO & LOOPBACK */}
             {mainSection === 'audio' && (
-              <div className="bento-card p-6 sm:p-8 space-y-6 rounded-3xl border border-white/[0.12] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)] bg-gradient-to-br from-[#0c0d12]/80 to-black/70">
+              <div className="surface-specular p-6 sm:p-8 space-y-6 rounded-3xl">
                 <div className="flex flex-col sm:flex-row sm:items-center gap-5">
                   <SpatialSquircleBadge
                     src="/videos/headphones.mp4"
-                    accent="cyan"
+                    accent="crimson"
                     size="md"
                     className="shrink-0"
                   />
                   <div className="space-y-1">
-                    <div className="inline-flex items-center gap-2 text-xs font-mono text-amber-400 font-bold uppercase tracking-wider">
-                      <Volume2 className="w-3.5 h-3.5" />
-                      <span>Аудіопотік & Захоплення співрозмовника</span>
+                    <div className="inline-flex items-center gap-2 text-xs font-mono text-rose-200 font-bold uppercase tracking-wider">
+                      <Volume2 className="w-3.5 h-3.5 text-red-400" />
+                      <span>{gs.audioStreamBadge}</span>
                     </div>
-                    <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                      1-клік налаштування перехоплення голосу
+                    <h3 className="text-xl sm:text-2xl font-bold gb-crimson-display tracking-tight">
+                      {gs.audioSetupTitle}
                     </h3>
                     <p className="text-xs sm:text-sm text-zinc-400">
-                      Оберіть вашу робочу конфігурацію для миттєвої передачі мови в Deepgram Nova-3:
+                      {gs.audioSetupDesc}
                     </p>
                   </div>
                 </div>
@@ -222,10 +220,10 @@ export default function GuidePage() {
                 {/* Audio OS Switcher Tabs with Spring Pill */}
                 <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-white/[0.03] border border-white/10 font-mono text-xs">
                   {[
-                    { id: 'browser' as const, label: 'Браузер (Meet / Zoom)', Icon: Radio },
-                    { id: 'windows' as const, label: 'Windows (WASAPI)', Icon: Laptop },
-                    { id: 'macos' as const, label: 'macOS (Loopback)', Icon: Monitor },
-                    { id: 'linux' as const, label: 'Linux (PipeWire)', Icon: Terminal },
+                    { id: 'browser' as const, label: gs.osTabs.browser, Icon: Radio },
+                    { id: 'windows' as const, label: gs.osTabs.windows, Icon: Laptop },
+                    { id: 'macos' as const, label: gs.osTabs.macos, Icon: Monitor },
+                    { id: 'linux' as const, label: gs.osTabs.linux, Icon: Terminal },
                   ].map(({ id, label, Icon }) => {
                     const active = audioOs === id;
                     return (
@@ -256,13 +254,13 @@ export default function GuidePage() {
                   {audioOs === 'browser' && (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 font-mono font-bold text-white text-xs">
-                        <Radio className="w-4 h-4 text-cyan-400" />
-                        <span>Google Meet, Zoom Web, Microsoft Teams у браузері Chrome / Brave:</span>
+                        <Radio className="w-4 h-4 text-red-400" />
+                        <span>{gs.browserTitle}</span>
                       </div>
                       <ol className="list-decimal pl-5 space-y-1.5 text-zinc-300 leading-relaxed">
-                        <li>Натисніть <strong>«Запустити в браузері»</strong> у кабінеті Ghostboard та надайте доступ до мікрофона.</li>
-                        <li>Під час початку дзвінка запустіть шеринг: оберіть <strong>«Вкладка Chrome»</strong> із дзвінком та поставте прапорець <strong>«Ділитися аудіо вкладки»</strong>.</li>
-                        <li>Ghostboard миттєво розділить ваш голос та репліки інтервʼюера з точністю 98%+.</li>
+                        <li>{gs.browserStep1BeforeBold}<strong>{gs.browserStep1Bold}</strong>{gs.browserStep1AfterBold}</li>
+                        <li>{gs.browserStep2BeforeBold1}<strong>{gs.browserStep2Bold1}</strong>{gs.browserStep2BetweenBold}<strong>{gs.browserStep2Bold2}</strong>{gs.browserStep2AfterBold2}</li>
+                        <li>{gs.browserStep3}</li>
                       </ol>
                     </div>
                   )}
@@ -270,13 +268,13 @@ export default function GuidePage() {
                   {audioOs === 'windows' && (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 font-mono font-bold text-white text-xs">
-                        <Laptop className="w-4 h-4 text-blue-400" />
-                        <span>Ghostboard Desktop на Windows 10 / 11:</span>
+                        <Laptop className="w-4 h-4 text-red-400" />
+                        <span>{gs.winTitle}</span>
                       </div>
                       <ol className="list-decimal pl-5 space-y-1.5 text-zinc-300 leading-relaxed">
-                        <li>Запустіть <code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">Ghostboard.exe</code>.</li>
-                        <li>Системний WASAPI Loopback автоматично слухає звук співрозмовника з навушників чи колонок.</li>
-                        <li>Жодних віртуальних кабелів (VB-Audio) не потрібно — затримка становить менше 14мс.</li>
+                        <li>{gs.winStep1BeforeCode}<code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">Ghostboard.exe</code>{gs.winStep1AfterCode}</li>
+                        <li>{gs.winStep2}</li>
+                        <li>{gs.winStep3}</li>
                       </ol>
                     </div>
                   )}
@@ -284,13 +282,13 @@ export default function GuidePage() {
                   {audioOs === 'macos' && (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 font-mono font-bold text-white text-xs">
-                        <Monitor className="w-4 h-4 text-emerald-400" />
-                        <span>Ghostboard Desktop на macOS (Apple Silicon M1-M4 / Intel):</span>
+                        <Monitor className="w-4 h-4 text-red-400" />
+                        <span>{gs.macTitle}</span>
                       </div>
                       <ol className="list-decimal pl-5 space-y-1.5 text-zinc-300 leading-relaxed">
-                        <li>Запустіть <code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">Ghostboard.dmg</code>.</li>
-                        <li>Додаток автоматично інтегрується з CoreAudio для прямого перехоплення вихідного сигналу дзвінка.</li>
-                        <li>BlackHole не потрібен — захист від виявлення працює автоматично на системному рівні.</li>
+                        <li>{gs.macStep1BeforeCode}<code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">Ghostboard.dmg</code>{gs.macStep1AfterCode}</li>
+                        <li>{gs.macStep2}</li>
+                        <li>{gs.macStep3}</li>
                       </ol>
                     </div>
                   )}
@@ -298,12 +296,12 @@ export default function GuidePage() {
                   {audioOs === 'linux' && (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 font-mono font-bold text-white text-xs">
-                        <Terminal className="w-4 h-4 text-purple-400" />
-                        <span>Ghostboard AppImage на Linux (Ubuntu, Arch, Fedora):</span>
+                        <Terminal className="w-4 h-4 text-red-400" />
+                        <span>{gs.linuxTitle}</span>
                       </div>
                       <ol className="list-decimal pl-5 space-y-1.5 text-zinc-300 leading-relaxed">
-                        <li>Запустіть <code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">./Ghostboard.AppImage</code>.</li>
-                        <li>PipeWire monitor sink вловлює звук із будь-якого вікна без навантаження на CPU (&lt;0.5%).</li>
+                        <li>{gs.linuxStep1BeforeCode}<code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">./Ghostboard.AppImage</code>{gs.linuxStep1AfterCode}</li>
+                        <li>{gs.linuxStep2}</li>
                       </ol>
                     </div>
                   )}
@@ -313,15 +311,15 @@ export default function GuidePage() {
                 <details className="group/trouble bento-card p-4 sm:p-5 rounded-2xl border border-white/10 bg-black/50">
                   <summary className="cursor-pointer list-none flex items-center justify-between text-xs font-mono text-zinc-300 hover:text-white transition-colors">
                     <span className="flex items-center gap-2 font-bold">
-                      <HelpCircle className="w-4 h-4 text-amber-400" />
-                      <span>Що робити, якщо не чути співрозмовника (Troubleshooting)</span>
+                      <HelpCircle className="w-4 h-4 text-red-400" />
+                      <span>{gs.troubleTitle}</span>
                     </span>
                     <ChevronDown className="w-4 h-4 text-zinc-500 transition-transform group-open/trouble:rotate-180" />
                   </summary>
                   <div className="mt-4 pt-3 border-t border-white/[0.08] space-y-2 text-xs text-zinc-400 font-sans leading-relaxed">
-                    <p>• <strong>У браузері:</strong> переконайтеся, що під час вибору вкладки встановлено галочку «Поділитися аудіо вкладки» (Share tab audio).</p>
-                    <p>• <strong>Пристрій за замовчуванням:</strong> звук конференції має виводитися на той самий аудіопристрій, який встановлено основним у системі.</p>
-                    <p>• <strong>Sound Check:</strong> запустіть перевірку звуку, щоб переконатися, що Deepgram отримує стабільний PCM-потік.</p>
+                    {gs.troubleItems.map((item, idx) => (
+                      <p key={idx}>• <strong>{item.label}</strong> {item.text}</p>
+                    ))}
                   </div>
                 </details>
               </div>
@@ -329,55 +327,55 @@ export default function GuidePage() {
 
             {/* TAB 2: STEALTH SETUP */}
             {mainSection === 'stealth' && (
-              <div className="bento-card p-6 sm:p-8 space-y-6 rounded-3xl border border-white/10 bg-gradient-to-br from-[#0c0d12] to-black">
+              <div className="surface-specular p-6 sm:p-8 space-y-6 rounded-3xl">
                 <div className="space-y-1">
-                  <div className="inline-flex items-center gap-2 text-xs font-mono text-emerald-400 font-bold uppercase tracking-wider">
-                    <ShieldCheck className="w-3.5 h-3.5" />
-                    <span>Стелс-архітектура & 100% невидимість</span>
+                  <div className="inline-flex items-center gap-2 text-xs font-mono text-rose-200 font-bold uppercase tracking-wider">
+                    <ShieldCheck className="w-3.5 h-3.5 text-red-400" />
+                    <span>{gs.stealthBadge}</span>
                   </div>
-                  <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                    3 головні правила непомітного використання
+                  <h3 className="text-xl sm:text-2xl font-bold gb-crimson-display tracking-tight">
+                    {gs.stealthTitle}
                   </h3>
                   <p className="text-xs sm:text-sm text-zinc-400">
-                    Як зчитувати підказки під час демонстрації всього екрана без найменших підозр:
+                    {gs.stealthDesc}
                   </p>
                 </div>
 
                 {/* 3 Core Rules Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
                       01
                     </div>
-                    <h4 className="text-sm font-bold text-white font-mono">Eyeline-позиція</h4>
+                    <h4 className="text-sm font-bold text-white font-mono">{gs.rule1Title}</h4>
                     <p className="text-xs text-zinc-300 leading-relaxed font-sans">
-                      Розмістіть вікно суфлера або телефон впритул під вічком вебкамери. Погляд спрямований прямо на інтервʼюера, без бігаючих очей.
+                      {gs.rule1Desc}
                     </p>
                   </div>
 
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-sky-500/10 border border-sky-500/20 flex items-center justify-center text-sky-400 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
                       02
                     </div>
                     <h4 className="text-sm font-bold text-white font-mono flex items-center justify-between">
-                      <span>Freeze Mode</span>
-                      <kbd className="kbd-obsidian text-sky-300 text-xs">Space</kbd>
+                      <span>{gs.rule2Title}</span>
+                      <kbd className="kbd-obsidian text-rose-200 text-xs">Space</kbd>
                     </h4>
                     <p className="text-xs text-zinc-300 leading-relaxed font-sans">
-                      Натискання <code className="font-mono text-white">Space</code> фіксує поточну відповідь на екрані, поки фоновий аудіопотік продовжує збирати нові запитання в чергу.
+                      {gs.rule2BeforeCode}<code className="font-mono text-white">Space</code>{gs.rule2AfterCode}
                     </p>
                   </div>
 
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
                       03
                     </div>
                     <h4 className="text-sm font-bold text-white font-mono flex items-center justify-between">
-                      <span>Click-through</span>
-                      <kbd className="kbd-obsidian text-cyan-300 text-xs">Ctrl+Alt+T</kbd>
+                      <span>{gs.rule3Title}</span>
+                      <kbd className="kbd-obsidian text-rose-200 text-xs">Ctrl+Alt+T</kbd>
                     </h4>
                     <p className="text-xs text-zinc-300 leading-relaxed font-sans">
-                      Напівпрозоре скло дозволяє взаємодіяти з кодом у VS Code прямо під суфлером. Кліки миші проходять крізь інтерфейс підказок.
+                      {gs.rule3Desc}
                     </p>
                   </div>
                 </div>
@@ -387,13 +385,13 @@ export default function GuidePage() {
                   <summary className="cursor-pointer list-none flex items-center justify-between text-xs font-mono text-zinc-400 hover:text-white transition-colors">
                     <span className="flex items-center gap-2 font-bold">
                       <Lock className="w-4 h-4 text-zinc-400" />
-                      <span>Під капотом: системні прапорці виключення з показу екрана</span>
+                      <span>{gs.underHoodTitle}</span>
                     </span>
                     <ChevronDown className="w-4 h-4 text-zinc-500 transition-transform group-open/stealth-tech:rotate-180" />
                   </summary>
                   <div className="mt-4 pt-3 border-t border-white/[0.08] space-y-2 text-xs text-zinc-400 font-mono leading-relaxed">
-                    <p>• <strong>Windows:</strong> Використовує апаратний прапорець <code className="text-zinc-200">SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code> — вікно стає чорною або прозорою діркою для будь-якого софту запису екрана.</p>
-                    <p>• <strong>macOS:</strong> <code className="text-zinc-200">NSWindow.sharingType = .none</code> блокує зчитування пікселів через ScreenCaptureKit та Quartz Display Services.</p>
+                    <p>• <strong>Windows:</strong> {gs.underHoodWinBeforeCode}<code className="text-zinc-200">SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code>{gs.underHoodWinAfterCode}</p>
+                    <p>• <strong>macOS:</strong> {gs.underHoodMacBeforeCode}<code className="text-zinc-200">NSWindow.sharingType = .none</code>{gs.underHoodMacAfterCode}</p>
                   </div>
                 </details>
               </div>
@@ -401,60 +399,60 @@ export default function GuidePage() {
 
             {/* TAB 3: PSYCHOLOGY & SENIOR DELIVERY */}
             {mainSection === 'psychology' && (
-              <div className="bento-card p-6 sm:p-8 space-y-6 rounded-3xl border border-white/10 bg-gradient-to-br from-[#0c0d12] to-black">
+              <div className="surface-specular p-6 sm:p-8 space-y-6 rounded-3xl">
                 <div className="space-y-1">
-                  <div className="inline-flex items-center gap-2 text-xs font-mono text-cyan-400 font-bold uppercase tracking-wider">
-                    <Sparkles className="w-3.5 h-3.5" />
+                  <div className="inline-flex items-center gap-2 text-xs font-mono text-rose-200 font-bold uppercase tracking-wider">
+                    <Sparkles className="w-3.5 h-3.5 text-red-400" />
                     <span>{g.psychologyBadge}</span>
                   </div>
-                  <h3 className="text-xl sm:text-2xl font-bold text-white tracking-tight">
-                    3 правила природної подачі відповіді
+                  <h3 className="text-xl sm:text-2xl font-bold gb-crimson-display tracking-tight">
+                    {gs.psychTitle}
                   </h3>
                   <p className="text-xs sm:text-sm text-zinc-400">
-                    Як звучати як впевнений Staff-інженер, використовуючи AI як опорні тези, а не сценарій для начитки:
+                    {gs.psychDesc}
                   </p>
                 </div>
 
                 {/* 3 Advice Cards */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-amber-500/10 border border-amber-500/20 flex items-center justify-center text-amber-400 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
                       01
                     </div>
-                    <h4 className="text-sm font-bold text-white font-mono">Пауза 2 секунди</h4>
+                    <h4 className="text-sm font-bold text-white font-mono">{gs.advice1Title}</h4>
                     <p className="text-xs text-zinc-300 leading-relaxed font-sans">
-                      Не починайте говорити в ту ж мілісекунду. Зробіть плавний вдих, кивніть і почніть: «Гарне запитання, якщо глянути на системні компроміси...».
+                      {gs.advice1Desc}
                     </p>
                   </div>
 
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-cyan-500/10 border border-cyan-500/20 flex items-center justify-center text-cyan-400 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
                       02
                     </div>
-                    <h4 className="text-sm font-bold text-white font-mono">Своїми словами</h4>
+                    <h4 className="text-sm font-bold text-white font-mono">{gs.advice2Title}</h4>
                     <p className="text-xs text-zinc-300 leading-relaxed font-sans">
-                      Не зачитуйте текст дослівно монотонним тоном. Вихоплюйте поглядом ключові концепції та формулюйте відповідь живою розмовною мовою.
+                      {gs.advice2Desc}
                     </p>
                   </div>
 
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-emerald-500/10 border border-emerald-500/20 flex items-center justify-center text-emerald-400 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
                       03
                     </div>
-                    <h4 className="text-sm font-bold text-white font-mono">Погляд у камеру</h4>
+                    <h4 className="text-sm font-bold text-white font-mono">{gs.advice3Title}</h4>
                     <p className="text-xs text-zinc-300 leading-relaxed font-sans">
-                      Під час озвучення висновків дивіться прямо в обʼєктив вебкамери. Це створює відчуття глибокої особистої експертизи та впевненості.
+                      {gs.advice3Desc}
                     </p>
                   </div>
                 </div>
 
                 {/* Bridge Key Helper Card */}
                 {g.bridgeFeatureTitle && (
-                  <div className="p-5 rounded-2xl bg-purple-950/20 border border-purple-500/30 space-y-2">
-                    <div className="flex items-center gap-2 font-mono text-xs font-bold text-purple-300 uppercase">
-                      <Sparkles className="w-4 h-4 text-purple-400" />
+                  <div className="p-5 rounded-2xl bg-red-950/20 border border-red-500/30 space-y-2">
+                    <div className="flex items-center gap-2 font-mono text-xs font-bold text-rose-200 uppercase">
+                      <Sparkles className="w-4 h-4 text-red-400" />
                       <span>{g.bridgeFeatureTitle}</span>
-                      <span className="px-2 py-0.5 rounded bg-purple-500/20 text-purple-300 text-xs font-mono border border-purple-500/30 ml-auto">
+                      <span className="px-2 py-0.5 rounded bg-red-500/20 text-rose-200 text-xs font-mono border border-red-500/30 ml-auto">
                         [B] KEY
                       </span>
                     </div>
@@ -472,15 +470,15 @@ export default function GuidePage() {
           ═══════════════════════════════════════════════════════════════════════ */}
           <SpotlightCard
             enableTilt={true}
-            glowColor="rgba(255,255,255, 0.15)"
-            className="p-6 sm:p-8 rounded-3xl bg-gradient-to-r from-zinc-950 to-[#0e1017] border border-white/10 flex flex-col sm:flex-row items-center justify-between gap-6"
+            glowColor="rgba(220, 38, 38, 0.24)"
+            className="surface-specular p-6 sm:p-8 rounded-3xl flex flex-col sm:flex-row items-center justify-between gap-6"
           >
             <div className="space-y-1.5 text-center sm:text-left">
-              <div className="flex items-center justify-center sm:justify-start gap-2 text-xs font-mono text-zinc-300 font-bold">
-                <Volume2 className="w-4 h-4" />
+              <div className="flex items-center justify-center sm:justify-start gap-2 text-xs font-mono text-rose-200 font-bold">
+                <Volume2 className="w-4 h-4 text-red-400" />
                 <span>{g.ctaBadge}</span>
               </div>
-              <h3 className="text-lg sm:text-xl font-bold text-white">
+              <h3 className="text-lg sm:text-xl font-bold gb-crimson-display">
                 {g.ctaTitle}
               </h3>
               <p className="text-xs text-zinc-400 font-sans max-w-md">

@@ -33,7 +33,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
   const renderHighlightedLine = (line: string, lineIdx: number) => {
     if (line.trim().startsWith('#') || line.trim().startsWith('//')) {
       return (
-        <span key={lineIdx} className="text-zinc-500 italic">
+        <span key={lineIdx} className="text-zinc-400 italic">
           {line}
         </span>
       );
@@ -58,21 +58,21 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
           }
           if (/^--?[a-zA-Z0-9-]+$/.test(token)) {
             return (
-              <span key={tokIdx} className="text-zinc-300">
+              <span key={tokIdx} className="text-sky-300">
                 {token}
               </span>
             );
           }
           if (/^["'].*["']$/.test(token)) {
             return (
-              <span key={tokIdx} className="text-emerald-300/90">
+              <span key={tokIdx} className="text-emerald-300">
                 {token}
               </span>
             );
           }
           if (/^(https?:\/\/|\/api\/|localhost|127\.0\.0\.1)/.test(token)) {
             return (
-              <span key={tokIdx} className="text-sky-300 underline decoration-sky-300/30">
+              <span key={tokIdx} className="text-zinc-200 underline decoration-sky-400/50">
                 {token}
               </span>
             );
@@ -93,14 +93,14 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
   const lines = code.trim().split('\n');
 
   return (
-    <div className="my-4 rounded-xl border border-white/[0.08] bg-[#050507] overflow-hidden shadow-[0_10px_30px_rgba(0,0,0,0.5)]">
-      <div className="flex items-center justify-between px-4 py-2 bg-white/[0.02] border-b border-white/[0.06] text-xs font-mono">
+    <div className="gb-iridescent-card my-4 rounded-xl border border-[var(--gb-border-subtle)] bg-[#050507] overflow-hidden shadow-[0_10px_30px_rgba(0,0,0,0.55)]">
+      <div className="flex items-center justify-between px-4 py-2 bg-white/[0.02] border-b border-[var(--gb-border-subtle)] text-xs font-mono">
         <div className="flex items-center gap-2">
-          <span className="w-2 h-2 rounded-full bg-white/20" />
+          <span className="w-2 h-2 rounded-full bg-[#00d294]/80" aria-hidden="true" />
           {filename ? (
             <span className="text-zinc-300">{filename}</span>
           ) : (
-            <span className="uppercase tracking-wider text-[10px] text-zinc-500 font-bold">
+            <span className="uppercase tracking-wider text-[10px] text-zinc-400 font-bold">
               {language}
             </span>
           )}
@@ -108,17 +108,17 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
         <button
           type="button"
           onClick={handleCopy}
-          className="flex items-center gap-1.5 px-2.5 py-1 rounded-md text-[11px] text-zinc-400 hover:text-white bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] transition-all active:scale-95 cursor-pointer"
+          className="gb-apple-pill flex items-center gap-1.5 min-h-[32px] px-3 py-1 rounded-md text-[11px] text-zinc-300 hover:text-white cursor-pointer"
           title="Copy code"
         >
           {copied ? (
             <>
-              <Check className="w-3 h-3 text-emerald-400" />
-              <span className="text-emerald-400 font-medium">Copied</span>
+              <Check className="w-3 h-3 text-emerald-400" aria-hidden="true" />
+              <span className="text-emerald-300 font-medium">Copied</span>
             </>
           ) : (
             <>
-              <Copy className="w-3 h-3" />
+              <Copy className="w-3 h-3" aria-hidden="true" />
               <span>Copy</span>
             </>
           )}
@@ -130,7 +130,7 @@ export const CodeBlock: React.FC<CodeBlockProps> = ({
           <code>
             {lines.map((line, idx) => (
               <div key={idx} className="table-row">
-                <span className="table-cell pr-4 select-none text-zinc-600 text-right text-[11px] w-6">
+                <span className="table-cell pr-4 select-none text-zinc-400 text-right text-[11px] w-6">
                   {idx + 1}
                 </span>
                 <span className="table-cell whitespace-pre">

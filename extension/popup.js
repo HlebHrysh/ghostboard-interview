@@ -17,10 +17,21 @@ document.addEventListener('DOMContentLoaded', async () => {
   const previewTrap = document.getElementById('previewTrap');
 
   // Load saved preferences
-  const stored = await chrome.storage.sync.get({
-    apiUrl: 'https://ghostboard.ai',
-    outputLanguage: 'bilingual',
+  const settingsToggle = document.getElementById('settingsToggle');
+  const settingsDrawer = document.getElementById('settingsDrawer');
+  const authTokenInput = document.getElementById('authToken');
+  const btnSaveSettings = document.getElementById('btnSaveSettings');
+  const btnClearToken = document.getElementById('btnClearToken');
+
+  // Settings live in chrome.storage.local (session token is never synced); migrate legacy sync values.
+  const legacy = await chrome.storage.sync.get(['apiUrl', 'outputLanguage', 'authToken']).catch(() => ({}));
+  const stored = await chrome.storage.local.get({
+    apiUrl: legacy.apiUrl || 'https://ghostboard.ai',
+    outputLanguage: legacy.outputLanguage || 'bilingual',
+    authToken: legacy.authToken || '',
   });
+
+  if (authTokenInput) authTokenInput.value = stored.authToken;
 
   apiUrlInput.value = stored.apiUrl;
   outputLangSelect.value = stored.outputLanguage;
@@ -30,7 +41,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     statusDot.className = 'status-dot checking';
     statusLabel.textContent = 'Checking connection...';
 
-    const candidates = [stored.apiUrl, 'http://localhost:3000', 'http://localhost:3001', 'https://ghostboard.ai'].filter(Boolean);
+    const candidates = [stored.apiUrl, 'https://ghostboard.ai', 'http://localhost:3001', 'http://localhost:3000'].filter(Boolean);
     let connected = false;
     let foundHost = '';
 
@@ -68,14 +79,58 @@ document.addEventListener('DOMContentLoaded', async () => {
   checkConnectivity();
 
   // Auto-save on change
-  apiUrlInput.addEventListener('change', () => {
-    chrome.storage.sync.set({ apiUrl: apiUrlInput.value.trim() });
-    showStatus('✓ URL saved', '#c8f135');
+  if (settingsToggle && settingsDrawer) {
+    settingsToggle.addEventListener('click', () => {
+      const open = settingsDrawer.hidden;
+      settingsDrawer.hidden = !open;
+      settingsToggle.setAttribute('aria-expanded', String(open));
+    });
+  }
+
+  async function saveSettings() {
+    const url = apiUrlInput.value.trim().replace(/\/$/, '');
+    let parsed;
+    try {
+      parsed = new URL(url);
+    } catch {
+      showStatus('Invalid backend URL', '#f43f5e');
+      return;
+    }
+    if (parsed.protocol !== 'https:' && !['localhost', '127.0.0.1'].includes(parsed.hostname)) {
+      showStatus('Backend must use https:// (or localhost for dev)', '#f43f5e');
+      return;
+    }
+    // Local dev hosts are optional host permissions — ask the user explicitly.
+    if (parsed.protocol === 'http:' && chrome.permissions?.request) {
+      const granted = await chrome.permissions
+        .request({ origins: [`${parsed.origin}/*`] })
+        .catch(() => false);
+      if (!granted) {
+        showStatus('Permission to reach the local backend was denied', '#f43f5e');
+        return;
+      }
+    }
+    await chrome.storage.local.set({
+      apiUrl: url,
+      authToken: authTokenInput ? authTokenInput.value.trim() : '',
+    });
+    stored.apiUrl = url;
+    showStatus('✓ Settings saved', '#c8f135');
     checkConnectivity();
-  });
+  }
+
+  if (btnSaveSettings) btnSaveSettings.addEventListener('click', saveSettings);
+  apiUrlInput.addEventListener('change', saveSettings);
+  if (btnClearToken) {
+    btnClearToken.addEventListener('click', async () => {
+      if (authTokenInput) authTokenInput.value = '';
+      await chrome.storage.local.remove('authToken');
+      showStatus('✓ Session token cleared', '#c8f135');
+    });
+  }
 
   outputLangSelect.addEventListener('change', () => {
-    chrome.storage.sync.set({ outputLanguage: outputLangSelect.value });
+    chrome.storage.local.set({ outputLanguage: outputLangSelect.value });
     showStatus('✓ Language saved', '#c8f135');
   });
 
@@ -159,6 +214,7 @@ document.addEventListener('DOMContentLoaded', async () => {
               language: problem.language,
               starterCode: problem.starterCode,
               url: problem.url,
+              outputLanguage: outputLangSelect.value,
             },
           },
           (pushRes) => {

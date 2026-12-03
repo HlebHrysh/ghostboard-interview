@@ -312,11 +312,13 @@ export function HudWindow({ onReturnToOffice }: HudWindowProps = {}) {
   }, [settings.stealth]);
 
   // Auto-start capture for configured isolation mode on HUD mount if not yet active
+  const initialSettingsRef = useRef(settings);
+  const runDemoRef = useRef(session.runDemo);
   useEffect(() => {
-    void startListening(settings);
+    void startListening(initialSettingsRef.current);
     // Check if demo simulation was requested from Office
     if (consumeDemoPending()) {
-      session.runDemo();
+      runDemoRef.current();
     }
   }, []);
 
@@ -333,7 +335,7 @@ export function HudWindow({ onReturnToOffice }: HudWindowProps = {}) {
 
   const handleRestartAudio = useCallback(async () => {
     await stopListening().catch(() => {});
-    await startListening(settings);
+    await startListening(settings, undefined, { force: true });
     setIsAudioActive(true);
   }, [settings]);
 
@@ -357,7 +359,7 @@ export function HudWindow({ onReturnToOffice }: HudWindowProps = {}) {
       await stopListening();
       setIsAudioActive(false);
     } else {
-      await startListening(settings);
+      await startListening(settings, undefined, { force: true });
       setIsAudioActive(true);
     }
   }, [isAudioActive, settings]);
@@ -580,7 +582,7 @@ export function HudWindow({ onReturnToOffice }: HudWindowProps = {}) {
           onActivateMessage={session.activateMessage}
           onAsk={session.ask}
           onTogglePillar={session.togglePillar}
-          onExplainLine={session.setLineExplanation}
+          onExplainLine={session.explainLine}
           fontSizePx={settings.hudFontSize}
           outputLanguage={settings.hintLanguage}
           focusMode={focusMode}

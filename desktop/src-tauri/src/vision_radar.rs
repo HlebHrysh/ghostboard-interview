@@ -199,21 +199,11 @@ pub fn capture_primary_frame() -> Option<DynamicImage> {
         }
     }
 
-    std::panic::catch_unwind(|| {
-        let monitors = xcap::Monitor::all().ok()?;
-        let primary = monitors
-            .iter()
-            .find(|m| m.is_primary().unwrap_or(false))
-            .or_else(|| monitors.first())?;
-        let img = primary.capture_image().ok()?;
-        let width = img.width();
-        let height = img.height();
-        let raw_bytes = img.into_raw();
-        let rgba = image::RgbaImage::from_raw(width, height, raw_bytes)?;
-        Some(DynamicImage::ImageRgba8(rgba))
-    })
-    .ok()
-    .flatten()
+    let (raw_bytes, width, height) =
+        crate::window::screenshot::capture_primary_rgba_with_timeout(Duration::from_millis(2000))
+            .ok()?;
+    let rgba = image::RgbaImage::from_raw(width, height, raw_bytes)?;
+    Some(DynamicImage::ImageRgba8(rgba))
 }
 
 #[cfg(test)]

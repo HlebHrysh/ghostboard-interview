@@ -3,6 +3,13 @@ import { PrismaClient, Prisma } from '@prisma/client';
 import { assertMemoryDbAllowed, failDbInProduction, isMemoryDbAllowed, EnvConfigError } from './envGuard';
 import { logger } from './logger';
 import {
+  BoundedCache,
+  getOperationalRedis,
+  getOrCreateGlobalBoundedCache,
+  isOperationalRedisConfigured,
+} from './boundedCache';
+import { hydrateDevOverridesFromRedis } from './devOverridesStore';
+import {
   hashPassword,
   verifyPassword,
   MIN_PASSWORD_LENGTH,
@@ -21,7 +28,16 @@ export { hashPassword, verifyPassword, MIN_PASSWORD_LENGTH };
 
 const log = logger.child({ component: 'serverDb' });
 
-export const DB_QUERY_TIMEOUT_MS = 250;
+const parsedQueryTimeoutMs = Number(process.env.DB_QUERY_TIMEOUT_MS);
+export const DB_QUERY_TIMEOUT_MS =
+  Number.isFinite(parsedQueryTimeoutMs) && parsedQueryTimeoutMs > 0
+    ? parsedQueryTimeoutMs
+    : 2500;
+
+export function getDbQueryTimeoutMs(): number {
+  const envVal = Number(process.env.DB_QUERY_TIMEOUT_MS);
+  return Number.isFinite(envVal) && envVal > 0 ? envVal : DB_QUERY_TIMEOUT_MS;
+}
 export const DB_CIRCUIT_BREAKER_DEV_TTL_MS = 1800_000; // 30 minutes in dev
 export const DB_CIRCUIT_BREAKER_PROD_TTL_MS = 60_000; // 60 seconds in prod
 export const DB_CIRCUIT_BREAKER_TTL_MS =
@@ -140,6 +156,7 @@ function createPrismaCircuitBreakerProxy(rawClient: PrismaClient): PrismaClient 
               (err as { code?: string }).code = 'CIRCUIT_BREAKER_ACTIVE';
               return Promise.reject(err);
             }
+            const timeoutMs = getDbQueryTimeoutMs();
             let timer: NodeJS.Timeout | null = null;
             return Promise.race([
               fn.apply(mTarget, args),
@@ -147,19 +164,19 @@ function createPrismaCircuitBreakerProxy(rawClient: PrismaClient): PrismaClient 
                 timer = setTimeout(() => {
                   tripDbCircuitBreaker();
                   log.warn(
-                    `Prisma query timed out after ${DB_QUERY_TIMEOUT_MS}ms. Tripping circuit breaker for ${getDbCircuitBreakerTtl()}ms.`,
+                    `Prisma query timed out after ${timeoutMs}ms. Tripping circuit breaker for ${getDbCircuitBreakerTtl()}ms.`,
                     { model: String(prop), action: String(action) }
                   );
                   const timeoutErr = new Error(
-                    `DB_TIMEOUT: Prisma query exceeded ${DB_QUERY_TIMEOUT_MS}ms limit`
+                    `DB_TIMEOUT: Prisma query exceeded ${timeoutMs}ms limit`
                   );
                   (timeoutErr as { code?: string }).code = 'DB_TIMEOUT';
                   reject(timeoutErr);
-                }, DB_QUERY_TIMEOUT_MS);
+                }, timeoutMs);
               }),
             ])
               .catch((err: unknown) => {
-                if (isDatabaseConnectivityError(err)) {
+                if (isDatabaseConnectivityError(err) && (err as { code?: string }).code !== 'DB_TIMEOUT') {
                   tripDbCircuitBreaker();
                   log.warn(
                     `Prisma connectivity failure. Tripping circuit breaker for ${getDbCircuitBreakerTtl()}ms.`,
@@ -235,6 +252,7 @@ export interface HistoryRecord {
   publicSlug?: string | null;
 }
 export type DbSavedSession = HistoryRecord;
+type PublicScorecardEntry = DbSavedSession & { scorecardData?: unknown };
 
 export interface PaymentRecord {
   id: string;
@@ -289,12 +307,80 @@ function assertProdDbReady(context: string): void {
   }
 }
 
+const PUBLIC_SCORECARD_TTL_SEC = 30 * 86_400; // 30 days
+const PUBLIC_SCORECARD_TTL_MS = PUBLIC_SCORECARD_TTL_SEC * 1000;
+const REDIS_PUBLIC_SCORECARD_PREFIX = 'ghostboard:scorecard:public:';
+
+async function persistPublicScorecardToRedis(
+  slug: string,
+  session: DbSavedSession
+): Promise<void> {
+  const redis = getOperationalRedis();
+  if (!redis) return;
+  try {
+    await redis.set(
+      `${REDIS_PUBLIC_SCORECARD_PREFIX}${slug}`,
+      JSON.stringify(session),
+      { ex: PUBLIC_SCORECARD_TTL_SEC }
+    );
+  } catch {
+    // Best-effort cross-instance mirror
+  }
+}
+
+async function deletePublicScorecardFromRedis(slug: string): Promise<void> {
+  const redis = getOperationalRedis();
+  if (!redis) return;
+  try {
+    await redis.del(`${REDIS_PUBLIC_SCORECARD_PREFIX}${slug}`);
+  } catch {
+    // Best-effort cross-instance cleanup
+  }
+}
+
+async function readPublicScorecardFromRedis(
+  slug: string
+): Promise<DbSavedSession | null> {
+  const redis = getOperationalRedis();
+  if (!redis) return null;
+  try {
+    const raw = await redis.get<DbSavedSession | string>(
+      `${REDIS_PUBLIC_SCORECARD_PREFIX}${slug}`
+    );
+    if (!raw) return null;
+    const parsed =
+      typeof raw === 'string' ? (JSON.parse(raw) as DbSavedSession) : raw;
+    if (!parsed || typeof parsed !== 'object') return null;
+    const normalized: DbSavedSession = {
+      ...parsed,
+      timestamp: Number(parsed.timestamp),
+    };
+    publicScorecardsCache.setSilent(slug, normalized);
+    return normalized;
+  } catch {
+    return null;
+  }
+}
+
 const memUsersByEmail = guardMemoryMap('memUsersByEmail', g.memUsersByEmail || (g.memUsersByEmail = new Map<string, DbUser>()));
 const memUsersById = guardMemoryMap('memUsersById', g.memUsersById || (g.memUsersById = new Map<string, DbUser>()));
 const memSessions = guardMemoryMap('memSessions', g.memSessions || (g.memSessions = new Map<string, DbSession>()));
 const memHistory = guardMemoryMap('memHistory', g.memHistory || (g.memHistory = new Map<string, DbSavedSession[]>()));
 const memHistoryById = guardMemoryMap('memHistoryById', g.memHistoryById || (g.memHistoryById = new Map<string, DbSavedSession>()));
-const memPublicScorecards = guardMemoryMap('memPublicScorecards', g.memPublicScorecards || (g.memPublicScorecards = new Map<string, DbSavedSession>()));
+const publicScorecardsCache = getOrCreateGlobalBoundedCache<string, DbSavedSession>(
+  'memPublicScorecards',
+  {
+    maxEntries: 1_000,
+    ttlMs: PUBLIC_SCORECARD_TTL_MS,
+    onSet: (slug, val) => {
+      void persistPublicScorecardToRedis(slug, val);
+    },
+    onDelete: (slug) => {
+      void deletePublicScorecardFromRedis(slug);
+    },
+  }
+);
+const memPublicScorecards = guardMemoryMap('memPublicScorecards', publicScorecardsCache);
 
 export function generateToken(): string {
   return crypto.randomBytes(32).toString('hex');
@@ -302,6 +388,9 @@ export function generateToken(): string {
 
 export async function setUserPassword(userId: string, password: string): Promise<void> {
   if (isMemoryDbAllowed()) await loadUsersFromDisk();
+  if (!process.env.DATABASE_URL || isDbCircuitBroken()) {
+    assertProdDbReady('setUserPassword');
+  }
   const passwordHash = await hashPassword(password);
   invalidateSessionUserCache(undefined, userId);
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
@@ -385,6 +474,9 @@ export async function createUser(
 ): Promise<DbUser> {
   const normalized = email.trim().toLowerCase();
   if (isMemoryDbAllowed()) await loadUsersFromDisk();
+  if (!process.env.DATABASE_URL || isDbCircuitBroken()) {
+    assertProdDbReady('createUser');
+  }
   // Security: public registration / OAuth callers can never self-assign elevated RBAC roles.
   // Elevated roles ('developer' | 'admin') must be assigned via updateUserRole() from admin endpoints.
   const initialRole: AppRole = 'user';
@@ -455,9 +547,12 @@ interface CachedSessionUser {
   user: DbUser | null;
   expiresAt: number;
 }
-const sessionUserCache = new Map<string, CachedSessionUser>();
 const SESSION_CACHE_TTL_MS = 60 * 1000; // 60s L1 in-memory TTL cache for sub-1ms session resolution
 const MAX_SESSION_CACHE_ENTRIES = 5000;
+const sessionUserCache = new BoundedCache<string, CachedSessionUser>({
+  maxEntries: MAX_SESSION_CACHE_ENTRIES,
+  ttlMs: SESSION_CACHE_TTL_MS,
+});
 let sessionCacheHits = 0;
 let sessionCacheMisses = 0;
 
@@ -498,6 +593,9 @@ export function flushAllServerCaches(): {
 }
 
 export async function updateUserPlan(userId: string, plan: string): Promise<void> {
+  if (!process.env.DATABASE_URL || isDbCircuitBroken()) {
+    assertProdDbReady('updateUserPlan');
+  }
   invalidateSessionUserCache(undefined, userId);
   removeCachedUser(userId);
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
@@ -528,6 +626,9 @@ export async function updateUserRole(userId: string, role: AppRole): Promise<DbU
   if (!isValidAppRole(role)) {
     throw new Error(`Invalid RBAC role: ${String(role)}`);
   }
+  if (!process.env.DATABASE_URL || isDbCircuitBroken()) {
+    assertProdDbReady('updateUserRole');
+  }
   invalidateSessionUserCache(undefined, userId);
   removeCachedUser(userId);
 
@@ -537,8 +638,10 @@ export async function updateUserRole(userId: string, role: AppRole): Promise<DbU
         where: { id: userId },
         data: { role },
       });
-      const memUser = memUsersById.get(userId);
-      if (memUser) memUser.role = updated.role;
+      if (isMemoryDbAllowed()) {
+        const memUser = memUsersById.get(userId);
+        if (memUser) memUser.role = updated.role;
+      }
       setCachedUser(updated as CachedUser);
       return updated;
     } catch (dbErr) {
@@ -570,6 +673,9 @@ export async function updateUser(
     trialQuestionsUsed?: number;
   }
 ): Promise<DbUser | null> {
+  if (!process.env.DATABASE_URL || isDbCircuitBroken()) {
+    assertProdDbReady('updateUser');
+  }
   invalidateSessionUserCache(undefined, userId);
   removeCachedUser(userId);
 
@@ -595,14 +701,16 @@ export async function updateUser(
         where: { id: userId },
         data: sanitizedData,
       });
-      const memUser = memUsersById.get(userId);
-      if (memUser) {
-        if (sanitizedData.plan !== undefined) memUser.plan = updated.plan;
-        if (sanitizedData.name !== undefined) memUser.name = updated.name;
-        if (sanitizedData.role !== undefined) memUser.role = updated.role;
-        if (sanitizedData.isBanned !== undefined) memUser.isBanned = updated.isBanned;
-        if (sanitizedData.lastActiveAt !== undefined) memUser.lastActiveAt = updated.lastActiveAt;
-        if (sanitizedData.trialQuestionsUsed !== undefined) memUser.trialQuestionsUsed = updated.trialQuestionsUsed;
+      if (isMemoryDbAllowed()) {
+        const memUser = memUsersById.get(userId);
+        if (memUser) {
+          if (sanitizedData.plan !== undefined) memUser.plan = updated.plan;
+          if (sanitizedData.name !== undefined) memUser.name = updated.name;
+          if (sanitizedData.role !== undefined) memUser.role = updated.role;
+          if (sanitizedData.isBanned !== undefined) memUser.isBanned = updated.isBanned;
+          if (sanitizedData.lastActiveAt !== undefined) memUser.lastActiveAt = updated.lastActiveAt;
+          if (sanitizedData.trialQuestionsUsed !== undefined) memUser.trialQuestionsUsed = updated.trialQuestionsUsed;
+        }
       }
       setCachedUser(updated as CachedUser);
       return updated;
@@ -629,9 +737,12 @@ export async function updateUser(
   return null;
 }
 
-// In-memory throttle map to prevent write storms on PostgreSQL
-const userActivityThrottle = new Map<string, number>();
+// Bounded throttle map to prevent write storms on PostgreSQL
 const ACTIVITY_THROTTLE_MS = 15 * 60 * 1000; // 15 minutes
+const userActivityThrottle = new BoundedCache<string, number>({
+  maxEntries: 10_000,
+  ttlMs: ACTIVITY_THROTTLE_MS,
+});
 
 export async function recordUserActivity(userId: string): Promise<void> {
   if (!userId) return;
@@ -704,12 +815,31 @@ export async function deleteUser(userId: string): Promise<boolean> {
   removeCachedUser(userId);
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
+      const publicEntries = await prisma.history
+        .findMany({
+          where: { userId, publicSlug: { not: null } },
+          select: { publicSlug: true },
+        })
+        .catch(() => [] as Array<{ publicSlug: string | null }>);
+
       await rawPrisma.$transaction(async (tx) => {
         await tx.payment.deleteMany({ where: { userId } });
         await tx.history.deleteMany({ where: { userId } });
         await tx.session.deleteMany({ where: { userId } });
         await tx.user.delete({ where: { id: userId } });
       });
+
+      const slugsToPurge = new Set<string>();
+      for (const row of publicEntries) {
+        if (row.publicSlug) slugsToPurge.add(row.publicSlug);
+      }
+      for (const [slug, cached] of publicScorecardsCache.entries()) {
+        if (cached.userId === userId) slugsToPurge.add(slug);
+      }
+      for (const slug of slugsToPurge) {
+        publicScorecardsCache.deleteSilent(slug);
+        await deletePublicScorecardFromRedis(slug);
+      }
       return true;
     } catch (dbErr) {
       if (isDatabaseConnectivityError(dbErr)) {
@@ -752,6 +882,9 @@ export async function createSession(
   deviceType: DeviceType = 'web',
   ttlMs: number = 30 * 24 * 60 * 60 * 1000
 ): Promise<DbSession> {
+  if (!process.env.DATABASE_URL || isDbCircuitBroken()) {
+    assertProdDbReady('createSession');
+  }
   const token = generateToken();
   const now = new Date();
   const expiresAt = new Date(now.getTime() + ttlMs);
@@ -908,6 +1041,13 @@ export async function getSessionUser(token: string): Promise<DbUser | null> {
   if (cached) {
     if (cached.expiresAt > nowMs) {
       sessionCacheHits++;
+      if (
+        cached.user &&
+        (cached.user.role === 'developer' || cached.user.role === 'admin') &&
+        isOperationalRedisConfigured()
+      ) {
+        await hydrateDevOverridesFromRedis(cached.user.id);
+      }
       return cached.user;
     }
     sessionUserCache.delete(token);
@@ -947,17 +1087,13 @@ export async function getSessionUser(token: string): Promise<DbUser | null> {
   }
 
   if (user) {
-    if (sessionUserCache.size >= MAX_SESSION_CACHE_ENTRIES) {
-      const cutoff = Date.now();
-      for (const [k, v] of sessionUserCache.entries()) {
-        if (v.expiresAt <= cutoff) sessionUserCache.delete(k);
-      }
-      if (sessionUserCache.size >= MAX_SESSION_CACHE_ENTRIES) {
-        const oldestKey = sessionUserCache.keys().next().value;
-        if (oldestKey) sessionUserCache.delete(oldestKey);
-      }
-    }
     sessionUserCache.set(token, { user, expiresAt: Date.now() + SESSION_CACHE_TTL_MS });
+    if (
+      (user.role === 'developer' || user.role === 'admin') &&
+      isOperationalRedisConfigured()
+    ) {
+      await hydrateDevOverridesFromRedis(user.id);
+    }
   }
 
   return user;
@@ -988,6 +1124,9 @@ export async function saveInterviewSession(
   userId: string,
   sessionData: { title?: string; durationSec: number; items: unknown[] }
 ): Promise<DbSavedSession> {
+  if (!process.env.DATABASE_URL || isDbCircuitBroken()) {
+    assertProdDbReady('saveInterviewSession');
+  }
   const now = Date.now();
   const title = sessionData.title || `Співбесіда від ${new Date().toLocaleDateString('uk-UA')}`;
   const durationSec = sessionData.durationSec || 0;
@@ -1046,12 +1185,35 @@ export async function makeSessionPublic(
           where: { id: historyId, userId: ownerUserId },
           data: { isPublic: true, publicSlug: slug },
         });
+        if (res.count > 0) {
+          const row = await prisma.history
+            .findUnique({ where: { id: historyId } })
+            .catch(() => null);
+          if (row) {
+            const pubSession: DbSavedSession = {
+              ...row,
+              isPublic: true,
+              publicSlug: slug,
+              timestamp: Number(row.timestamp),
+            };
+            publicScorecardsCache.setSilent(slug, pubSession);
+            await persistPublicScorecardToRedis(slug, pubSession);
+          }
+        }
         return res.count > 0;
       }
-      await prisma.history.update({
+      const row = await prisma.history.update({
         where: { id: historyId },
         data: { isPublic: true, publicSlug: slug },
       });
+      const pubSession: DbSavedSession = {
+        ...row,
+        isPublic: true,
+        publicSlug: slug,
+        timestamp: Number(row.timestamp),
+      };
+      publicScorecardsCache.setSilent(slug, pubSession);
+      await persistPublicScorecardToRedis(slug, pubSession);
       return true;
     } catch (dbErr) {
       failDbInProduction(dbErr);
@@ -1066,30 +1228,55 @@ export async function makeSessionPublic(
   if (mem && (!ownerUserId || mem.userId === ownerUserId)) {
     mem.isPublic = true;
     mem.publicSlug = slug;
-    memPublicScorecards.set(slug, mem);
+    if (!isMemoryDbAllowed()) assertMemoryDbAllowed('memPublicScorecards');
+    publicScorecardsCache.setSilent(slug, mem);
+    await persistPublicScorecardToRedis(slug, mem);
     return true;
   }
   return false;
 }
 
 export async function getPublicScorecard(slug: string): Promise<DbSavedSession | null> {
+  const redisCached = await readPublicScorecardFromRedis(slug);
+
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
       const history = await prisma.history.findUnique({
         where: { publicSlug: slug },
       });
       if (history && history.isPublic) {
-        return {
+        const extra = (redisCached || publicScorecardsCache.peek(slug)) as
+          | PublicScorecardEntry
+          | undefined;
+        const merged: PublicScorecardEntry = {
           ...history,
           timestamp: Number(history.timestamp),
+          ...(extra?.scorecardData !== undefined
+            ? { scorecardData: extra.scorecardData }
+            : {}),
         };
+        publicScorecardsCache.setSilent(slug, merged as DbSavedSession);
+        if (!redisCached && getOperationalRedis()) {
+          void persistPublicScorecardToRedis(slug, merged as DbSavedSession);
+        }
+        return merged as DbSavedSession;
+      }
+      if (redisCached && redisCached.isPublic !== false) {
+        return redisCached;
       }
       if (!isMemoryDbAllowed()) return null;
     } catch (dbErr) {
       failDbInProduction(dbErr);
+      if (redisCached && redisCached.isPublic !== false) {
+        return redisCached;
+      }
       if (!isMemoryDbAllowed()) return null;
       // Fallback
     }
+  }
+
+  if (redisCached && redisCached.isPublic !== false) {
+    return redisCached;
   }
 
   assertProdDbReady('getPublicScorecard');
@@ -1126,13 +1313,28 @@ export async function deleteSavedSession(
 ): Promise<boolean> {
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
+      const existing = await prisma.history
+        .findUnique({
+          where: { id: sessionId },
+          select: { publicSlug: true, userId: true },
+        })
+        .catch(() => null);
+
       if (ownerUserId) {
         const res = await prisma.history.deleteMany({
           where: { id: sessionId, userId: ownerUserId },
         });
+        if (res.count > 0 && existing?.publicSlug && existing.userId === ownerUserId) {
+          publicScorecardsCache.deleteSilent(existing.publicSlug);
+          await deletePublicScorecardFromRedis(existing.publicSlug);
+        }
         return res.count > 0;
       }
       await prisma.history.delete({ where: { id: sessionId } });
+      if (existing?.publicSlug) {
+        publicScorecardsCache.deleteSilent(existing.publicSlug);
+        await deletePublicScorecardFromRedis(existing.publicSlug);
+      }
       return true;
     } catch (dbErr) {
       failDbInProduction(dbErr);
@@ -1187,6 +1389,9 @@ export async function getAllSessions(): Promise<DbSavedSession[]> {
 }
 
 export async function logPayment(payment: Omit<DbPayment, 'id' | 'timestamp'>): Promise<DbPayment> {
+  if (!process.env.DATABASE_URL || isDbCircuitBroken()) {
+    assertProdDbReady('logPayment');
+  }
   const now = Date.now();
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
@@ -1284,6 +1489,9 @@ export async function updateUserCandidateProfile(
   userId: string,
   candidateProfile: Prisma.InputJsonValue | Record<string, unknown>
 ): Promise<void> {
+  if (!process.env.DATABASE_URL || isDbCircuitBroken()) {
+    assertProdDbReady('updateUserCandidateProfile');
+  }
   invalidateSessionUserCache(undefined, userId);
   const sanitized = sanitizeCandidateProfileInput(candidateProfile);
 
@@ -1359,11 +1567,8 @@ export async function getUserCandidateProfile(userId: string): Promise<Prisma.Js
 }
 
 export async function incrementUserTrialQuestions(userId: string): Promise<number> {
-  // Immediately sync in-memory cached session
-  for (const entry of sessionUserCache.values()) {
-    if (entry.user && entry.user.id === userId) {
-      entry.user.trialQuestionsUsed = (entry.user.trialQuestionsUsed || 0) + 1;
-    }
+  if (!process.env.DATABASE_URL || isDbCircuitBroken()) {
+    assertProdDbReady('incrementUserTrialQuestions');
   }
 
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
@@ -1372,6 +1577,18 @@ export async function incrementUserTrialQuestions(userId: string): Promise<numbe
         where: { id: userId },
         data: { trialQuestionsUsed: { increment: 1 } },
       });
+      const syncedObjects = new Set<object>();
+      for (const entry of sessionUserCache.values()) {
+        if (entry.user && entry.user.id === userId && !syncedObjects.has(entry.user)) {
+          entry.user.trialQuestionsUsed = user.trialQuestionsUsed;
+          syncedObjects.add(entry.user);
+        }
+      }
+      const cached = getCachedUserById(userId);
+      if (cached && !syncedObjects.has(cached)) {
+        cached.trialQuestionsUsed = user.trialQuestionsUsed;
+        setCachedUser(cached);
+      }
       return user.trialQuestionsUsed;
     } catch (dbErr) {
       failDbInProduction(dbErr);
@@ -1381,15 +1598,47 @@ export async function incrementUserTrialQuestions(userId: string): Promise<numbe
 
   assertProdDbReady('incrementUserTrialQuestions');
 
+  const mutatedObjects = new Set<object>();
+  for (const entry of sessionUserCache.values()) {
+    if (entry.user && entry.user.id === userId && !mutatedObjects.has(entry.user)) {
+      entry.user.trialQuestionsUsed = (entry.user.trialQuestionsUsed || 0) + 1;
+      mutatedObjects.add(entry.user);
+    }
+  }
+
   const memUser = memUsersById.get(userId);
+  const cached = getCachedUserById(userId);
+  let nextCount: number | undefined;
   if (memUser) {
-    memUser.trialQuestionsUsed = (memUser.trialQuestionsUsed || 0) + 1;
-    return memUser.trialQuestionsUsed;
+    if (!mutatedObjects.has(memUser)) {
+      memUser.trialQuestionsUsed = (memUser.trialQuestionsUsed || 0) + 1;
+      mutatedObjects.add(memUser);
+    }
+    nextCount = memUser.trialQuestionsUsed ?? 1;
+  }
+  if (cached) {
+    if (!mutatedObjects.has(cached)) {
+      cached.trialQuestionsUsed = (cached.trialQuestionsUsed || 0) + 1;
+      mutatedObjects.add(cached);
+    }
+    setCachedUser(cached);
+    nextCount ??= cached.trialQuestionsUsed ?? 1;
+  }
+  if (nextCount !== undefined) {
+    return nextCount;
+  }
+  for (const entry of sessionUserCache.values()) {
+    if (entry.user && entry.user.id === userId) {
+      return entry.user.trialQuestionsUsed ?? 1;
+    }
   }
   return 1;
 }
 
 export async function updateUserResumeContext(userId: string, context: string): Promise<void> {
+  if (!process.env.DATABASE_URL || isDbCircuitBroken()) {
+    assertProdDbReady('updateUserResumeContext');
+  }
   invalidateSessionUserCache(undefined, userId);
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {

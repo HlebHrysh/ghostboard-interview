@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser, createSession } from '@/lib/serverDb';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { issueOneTimeCode } from '@/lib/oneTimeCodeStore';
 
 export async function POST(req: NextRequest) {
   try {
@@ -32,8 +33,15 @@ export async function POST(req: NextRequest) {
 
     // Create a new session specifically for the desktop device
     const desktopSession = await createSession(user.id, 'desktop');
-    
-    return NextResponse.json({ 
+
+    // `?mode=code` → return a single-use exchange code instead of the raw token, so the
+    // browser can hand it to the desktop app via a URL without leaking the session token.
+    if (req.nextUrl.searchParams.get('mode') === 'code') {
+      const { code, expiresAt } = await issueOneTimeCode('desktop_auth', { token: desktopSession.token });
+      return NextResponse.json({ code, expiresAt }, { headers: { 'Cache-Control': 'no-store' } });
+    }
+
+    return NextResponse.json({
       token: desktopSession.token,
       user: {
         id: user.id,

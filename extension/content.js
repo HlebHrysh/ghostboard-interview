@@ -1,9 +1,18 @@
 // Ghostboard Universal Coding Copilot — Content Script v2.0.0
 // Extracts coding problems from LeetCode, HackerRank, Codeforces, CodeSignal,
-// or any highlighted text on the web via Alt+Shift+G / Alt+G and sends to Ghostboard HUD.
+// or any highlighted text on the web via Alt+Shift+G (scoped to supported platforms) or the toolbar/command and sends to Ghostboard HUD.
 
 (function () {
+  const MAX_COPILOT_QUESTION_LENGTH = 3000;
   let isProcessing = false;
+
+  function clampCopilotQuestion(text, maxLen = MAX_COPILOT_QUESTION_LENGTH) {
+    const clean = String(text ?? '').trim();
+    if (!clean || clean.length <= maxLen) return clean;
+    const suffix = '\n...[truncated]';
+    if (maxLen <= suffix.length) return clean.slice(0, maxLen);
+    return `${clean.slice(0, maxLen - suffix.length).trimEnd()}${suffix}`.slice(0, maxLen);
+  }
 
   function showToast(text, isError = false, durationMs = 4500) {
     if (typeof document === 'undefined') return;
@@ -28,9 +37,22 @@
       ? '0 20px 40px rgba(0, 0, 0, 0.85), 0 0 25px rgba(244, 63, 94, 0.25)'
       : '0 20px 40px rgba(0, 0, 0, 0.85), 0 0 25px rgba(200, 241, 53, 0.25)';
 
-    toast.innerHTML = isError
-      ? `<span style="color:#f43f5e; font-size:14px; font-weight:bold;">✕</span> <span style="line-height:1.4;">${text}</span>`
-      : `<span style="color:#c8f135; font-size:14px;">⚡</span> <span style="line-height:1.4;">${text}</span>`;
+    // Clear previous toast children and render safely via textContent (prevents DOM XSS)
+    while (toast.firstChild) {
+      toast.removeChild(toast.firstChild);
+    }
+    const iconSpan = document.createElement('span');
+    iconSpan.style.color = isError ? '#f43f5e' : '#c8f135';
+    iconSpan.style.fontSize = '14px';
+    if (isError) iconSpan.style.fontWeight = 'bold';
+    iconSpan.textContent = isError ? '✕' : '⚡';
+
+    const msgSpan = document.createElement('span');
+    msgSpan.style.lineHeight = '1.4';
+    msgSpan.textContent = String(text ?? '');
+
+    toast.appendChild(iconSpan);
+    toast.appendChild(msgSpan);
 
     toast.style.opacity = '1';
     toast.style.transform = 'translateY(0) scale(1)';
@@ -397,7 +419,8 @@
             payload: {
               platform: problem.platform,
               title: problem.title,
-              question: problem.fullPrompt,
+              question: clampCopilotQuestion(problem.fullPrompt || problem.title),
+              sessionMode: 'interview',
               difficulty: problem.difficulty,
               language: problem.language,
               tag: problem.tag,
@@ -426,11 +449,26 @@
   }
 
   // ───────────────────────── Hotkey Listeners ─────────────────────────
-  // Supports Alt+Shift+G and Alt+G
-  if (typeof window !== 'undefined') {
+  // Scoped: the in-page hotkey (Alt+Shift+G) only fires on supported coding platforms.
+  // On every other site we never touch keyboard events (no preventDefault, no listener
+  // side effects) — users invoke the extension via the toolbar popup or the browser-level
+  // `send_to_ghostboard` command, which injects this script on demand through activeTab.
+  const SUPPORTED_HOST_RE =
+    /(^|\.)(leetcode\.com|leetcode\.cn|hackerrank\.com|codeforces\.com|codesignal\.com|codility\.com)$/i;
+
+  function isSupportedProblemPage() {
+    if (typeof window === 'undefined' || !window.location) return false;
+    return SUPPORTED_HOST_RE.test(window.location.hostname || '');
+  }
+
+  if (typeof window !== 'undefined' && !window.__ghostboardContentLoaded) {
+    window.__ghostboardContentLoaded = true;
     window.addEventListener('keydown', (e) => {
-      const isAltG = e.altKey && (e.key === 'g' || e.key === 'G' || e.code === 'KeyG');
-      if (isAltG) {
+      if (!isSupportedProblemPage()) return;
+      const isAltShiftG =
+        e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey &&
+        (e.code === 'KeyG' || e.key === 'g' || e.key === 'G');
+      if (isAltShiftG) {
         e.preventDefault();
         triggerExtractAndSolve();
       }
@@ -450,12 +488,14 @@
       });
     }
 
-    console.log('⚡ Ghostboard Universal Coding Copilot v2.0.0 active. Press Alt+Shift+G or Alt+G.');
+    console.log('⚡ Ghostboard Universal Coding Copilot v2.0.0 active. Press Alt+Shift+G.');
   }
 
   // Export for unit tests in Node / Vitest
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = {
+      MAX_COPILOT_QUESTION_LENGTH,
+      clampCopilotQuestion,
       detectAndExtract,
       extractLeetCodeProblem,
       extractHackerRankProblem,
@@ -465,6 +505,7 @@
       extractSelectedText,
       extractEditorCode,
       showToast,
+      isSupportedProblemPage,
     };
   }
 })();

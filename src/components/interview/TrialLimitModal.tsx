@@ -6,6 +6,7 @@ import { Clock, X } from "lucide-react";
 import { toast } from "sonner";
 import { useLocale } from "@/contexts/LocaleContext";
 import { getModalsTranslations } from "@/lib/modalsI18n";
+import { BILLING_PLANS, FREE_TIER_QUOTAS, formatMoney } from "@/lib/billing/plans";
 
 interface TrialLimitModalProps {
   isOpen: boolean;
@@ -26,10 +27,14 @@ export const TrialLimitModal: React.FC<TrialLimitModalProps> = ({
   onActivateDemoPro,
 }) => {
   const { locale } = useLocale();
+  const isUa = locale === "ua";
   const tr = getModalsTranslations(locale).trial;
   const [isProcessing, setIsProcessing] = useState(false);
 
-  const checkout = async (planId: "pro_monthly" | "emergency_pass") => {
+  const proPrice = formatMoney(BILLING_PLANS.pro_monthly.amountsMinor.USD, "USD");
+  const lifetimePrice = formatMoney(BILLING_PLANS.lifetime.amountsMinor.USD, "USD");
+
+  const checkout = async (planId: "pro_monthly" | "lifetime") => {
     setIsProcessing(true);
     try {
       const res = await fetch("/api/stripe/checkout", {
@@ -41,11 +46,20 @@ export const TrialLimitModal: React.FC<TrialLimitModalProps> = ({
       if (data.url) {
         window.location.href = data.url;
       } else {
-        toast.error(data?.error || "Не удалось открыть оплату. Попробуйте выбрать тариф на странице Pricing.");
+        toast.error(
+          data?.error ||
+            (isUa
+              ? "Не вдалося відкрити оплату. Оберіть тариф на сторінці Pricing."
+              : "Unable to launch checkout. Choose a plan on the Pricing page.")
+        );
         onUpgradeToPro();
       }
     } catch {
-      toast.error("Ошибка соединения с платёжным шлюзом. Перенаправляем на страницу тарифов.");
+      toast.error(
+        isUa
+          ? "Помилка з'єднання з платіжним шлюзом. Перенаправляємо на сторінку тарифів."
+          : "Payment gateway connection error. Redirecting to Pricing."
+      );
       onUpgradeToPro();
     } finally {
       setIsProcessing(false);
@@ -63,11 +77,13 @@ export const TrialLimitModal: React.FC<TrialLimitModalProps> = ({
             animate={{ opacity: 1, y: 0 }}
             exit={{ opacity: 0, y: -8 }}
             transition={{ type: "spring", stiffness: 350, damping: 28, mass: 0.6 }}
-            className="pointer-events-auto flex w-full max-w-[760px] flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border border-white/[0.08] bg-[#111113] px-3.5 py-2.5 shadow-[0_12px_32px_rgba(0,0,0,0.6)]"
+            className="pointer-events-auto gb-apple-dock gb-iridescent-beam flex w-full max-w-[760px] flex-wrap items-center gap-x-3 gap-y-2 rounded-2xl px-3.5 py-2.5"
           >
-            <Clock className="h-4 w-4 shrink-0 text-zinc-300" aria-hidden />
+            <Clock className="h-4 w-4 shrink-0 text-sky-400" aria-hidden />
             <div className="min-w-0 flex-1 basis-[200px]">
-              <div className="text-sm font-semibold leading-tight text-white">{tr.title}</div>
+              <div className="text-sm font-semibold leading-tight text-white">
+                {tr.title} ({FREE_TIER_QUOTAS.aiAnswers}/{FREE_TIER_QUOTAS.aiAnswers})
+              </div>
               <div className="line-clamp-2 text-xs text-zinc-400 sm:line-clamp-1">{tr.desc}</div>
             </div>
 
@@ -76,24 +92,24 @@ export const TrialLimitModal: React.FC<TrialLimitModalProps> = ({
                 type="button"
                 onClick={() => checkout("pro_monthly")}
                 disabled={isProcessing}
-                className="h-9 min-w-0 flex-1 cursor-pointer rounded-lg bg-white px-3 sm:h-8 sm:flex-none text-xs font-bold text-black transition-colors hover:bg-zinc-200 focus-visible:outline-2 focus-visible:outline-white/60 disabled:opacity-50"
+                className="gb-apple-primary h-9 min-w-0 flex-1 rounded-xl px-3 sm:h-8 sm:flex-none text-xs"
               >
-                {isProcessing ? "…" : tr.upgradeBtn}
+                {isProcessing ? "…" : `Pro · ${proPrice}/${isUa ? "міс" : "mo"}`}
               </button>
               <button
                 type="button"
-                onClick={() => checkout("emergency_pass")}
+                onClick={() => checkout("lifetime")}
                 disabled={isProcessing}
-                className="h-9 min-w-0 flex-1 cursor-pointer truncate rounded-lg border border-white/[0.08] bg-white/[0.04] px-3 sm:h-8 sm:flex-none text-xs font-semibold text-zinc-200 transition-colors hover:bg-white/[0.08] focus-visible:outline-2 focus-visible:outline-white/60 disabled:opacity-50"
+                className="gb-apple-pill h-9 min-w-0 flex-1 truncate rounded-xl px-3 sm:h-8 sm:flex-none text-xs font-semibold"
               >
-                Emergency Pass <span className="hidden min-[420px]:inline">· $14.99</span>
+                Lifetime <span className="hidden min-[420px]:inline">· {lifetimePrice}</span>
               </button>
               <button
                 type="button"
                 onClick={onUpgradeToPro}
                 className="hidden h-8 cursor-pointer px-2 text-xs text-zinc-400 underline-offset-2 hover:text-white hover:underline sm:inline-block"
               >
-                {locale === "ua" ? "Тарифи" : "Plans"}
+                {isUa ? "Тарифи" : "Plans"}
               </button>
               {process.env.NODE_ENV === "development" && (
                 <button

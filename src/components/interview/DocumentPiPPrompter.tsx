@@ -125,10 +125,10 @@ export const DocumentPiPPrompter: React.FC<DocumentPiPPrompterProps> = ({
           <button
             type="button"
             onClick={onTriggerBridge}
-            className="px-2 py-1 rounded bg-white/[0.08] hover:bg-white/[0.08] border border-white/[0.12] text-zinc-200 font-bold flex items-center gap-1 cursor-pointer transition-all"
+            className="gb-apple-pill px-2.5 py-1 rounded-lg font-bold gap-1"
             title="Emergency stall phrase"
           >
-            <Zap className="w-3 h-3 text-zinc-200" />
+            <Zap className="w-3 h-3 text-amber-300" />
             <span>Bridge [B]</span>
           </button>
         )}
@@ -139,7 +139,7 @@ export const DocumentPiPPrompter: React.FC<DocumentPiPPrompterProps> = ({
               <button
                 type="button"
                 onClick={handlePrev}
-                className="p-1 rounded bg-white/5 hover:bg-white/10 text-zinc-300 transition-colors cursor-pointer"
+                className="gb-apple-pill p-1.5 rounded-lg"
                 title="Previous"
               >
                 <ChevronLeft className="w-3 h-3" />
@@ -147,7 +147,7 @@ export const DocumentPiPPrompter: React.FC<DocumentPiPPrompterProps> = ({
               <button
                 type="button"
                 onClick={handleNext}
-                className="p-1 rounded bg-white/5 hover:bg-white/10 text-white transition-colors cursor-pointer"
+                className="gb-apple-pill p-1.5 rounded-lg"
                 title="Next"
               >
                 <ChevronRight className="w-3 h-3" />

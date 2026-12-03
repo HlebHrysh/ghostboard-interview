@@ -1,0 +1,42 @@
+{
+  "summary": {
+    "total": 1,
+    "passed": 1,
+    "failed": 0,
+    "byTier": {
+      "smoke": {
+        "total": 1,
+        "passed": 1,
+        "failed": 0
+      }
+    },
+    "baseUrl": "http://localhost:3001",
+    "mode": "report-only"
+  },
+  "startedAt": "2026-11-30T09:57:11.438Z",
+  "finishedAt": "2026-11-30T09:57:21.674Z",
+  "durationMs": 10236,
+  "results": [
+    {
+      "id": "SMOKE-01",
+      "tier": "smoke",
+      "feature": "Infrastructure",
+      "name": "GET /api/health and GET /api/demo-videos return valid 200 JSON contracts",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "api",
+        "health",
+        "demo-videos"
+      ],
+      "status": "PASS",
+      "durationMs": 2777,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": []
+      }
+    }
+  ]
+}

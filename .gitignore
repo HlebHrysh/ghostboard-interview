@@ -71,3 +71,10 @@ tests/empirical_window_stress
 *.pdf
 resume*
 *.log
+
+# temporary & scratch artifacts (Sprint 1 security hardening)
+*.tmp
+ORIGINAL_REQUEST.md
+GHOST_DETECTIVE_PROMPT.md
+TEST_INFRA.md
+TEST_READY.md

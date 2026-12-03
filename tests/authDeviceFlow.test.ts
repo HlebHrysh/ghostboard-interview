@@ -77,7 +77,7 @@ describe('Auth & Device Session Flow', () => {
     expect(data.code).toBe('EMAIL_TAKEN');
   });
 
-  it('returns USER_NOT_FOUND (404) for unknown email so frontend prompts registration', async () => {
+  it('returns uniform INVALID_CREDENTIALS (401) for unknown email to prevent user enumeration', async () => {
     const req = new NextRequest('http://localhost:3000/api/auth/login', {
       method: 'POST',
       headers: headers(),
@@ -88,12 +88,13 @@ describe('Auth & Device Session Flow', () => {
     });
 
     const res = await loginPost(req);
-    expect(res.status).toBe(404);
+    expect(res.status).toBe(401);
     const data = await res.json();
-    expect(data.code).toBe('USER_NOT_FOUND');
+    expect(data.code).toBe('INVALID_CREDENTIALS');
+    expect(data.error).toBe('Invalid email or password');
   });
 
-  it('rejects wrong password with WRONG_PASSWORD (401)', async () => {
+  it('rejects wrong password with uniform INVALID_CREDENTIALS (401)', async () => {
     const req = new NextRequest('http://localhost:3000/api/auth/login', {
       method: 'POST',
       headers: headers(),
@@ -106,7 +107,8 @@ describe('Auth & Device Session Flow', () => {
     const res = await loginPost(req);
     expect(res.status).toBe(401);
     const data = await res.json();
-    expect(data.code).toBe('WRONG_PASSWORD');
+    expect(data.code).toBe('INVALID_CREDENTIALS');
+    expect(data.error).toBe('Invalid email or password');
   });
 
   it('logs in successfully and returns session token for desktop client', async () => {

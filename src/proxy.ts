@@ -14,23 +14,24 @@ function hasValidSessionTokenFormat(token?: string | null): boolean {
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
-  // P1-6: Enforce body size limits and HTTP smuggling / chunked transfer-encoding protection on mutating /api/* routes
+  // P1-6: Enforce body size limits and HTTP smuggling protection on mutating /api/* routes
+  // Allows Transfer-Encoding: chunked (e.g. Stripe/Monobank/LemonSqueezy webhooks behind proxies)
+  // while still rejecting conflicting TE+CL headers (400) and oversized chunked bodies (413).
   if (pathname.startsWith('/api/')) {
     const method = req.method.toUpperCase();
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
       const transferEncoding = req.headers.get('transfer-encoding');
       const contentLength = req.headers.get('content-length');
+      const isLargeUploadRoute =
+        pathname.startsWith('/api/resume') ||
+        pathname.startsWith('/api/ai/parse-resume') ||
+        pathname.startsWith('/api/ai/screenshot');
+      const maxLimit = isLargeUploadRoute ? MAX_UPLOAD_PAYLOAD_BYTES : MAX_API_PAYLOAD_BYTES;
 
-      if (transferEncoding && transferEncoding.toLowerCase().includes('chunked')) {
-        if (contentLength !== null) {
-          return NextResponse.json(
-            { error: 'Bad Request: conflicting Transfer-Encoding and Content-Length headers' },
-            { status: 400 }
-          );
-        }
+      if (transferEncoding && transferEncoding.toLowerCase().includes('chunked') && contentLength !== null) {
         return NextResponse.json(
-          { error: 'Length Required: chunked transfer encoding without Content-Length is rejected' },
-          { status: 411 }
+          { error: 'Bad Request: conflicting Transfer-Encoding and Content-Length headers' },
+          { status: 400 }
         );
       }
 
@@ -43,16 +44,32 @@ export async function proxy(req: NextRequest) {
           );
         }
         const parsedLength = Number(trimmedLength);
-        const isLargeUploadRoute =
-          pathname.startsWith('/api/resume') ||
-          pathname.startsWith('/api/ai/parse-resume') ||
-          pathname.startsWith('/api/ai/screenshot');
-        const maxLimit = isLargeUploadRoute ? MAX_UPLOAD_PAYLOAD_BYTES : MAX_API_PAYLOAD_BYTES;
         if (!Number.isSafeInteger(parsedLength) || parsedLength > maxLimit) {
           return NextResponse.json(
             { error: 'Payload Too Large: request body exceeds allowed limit' },
             { status: 413 }
           );
+        }
+      } else if (req.body) {
+        try {
+          const reader = req.clone().body?.getReader();
+          if (reader) {
+            let totalBytes = 0;
+            while (true) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              totalBytes += value?.byteLength ?? 0;
+              if (totalBytes > maxLimit) {
+                await reader.cancel().catch(() => {});
+                return NextResponse.json(
+                  { error: 'Payload Too Large: request body exceeds allowed limit' },
+                  { status: 413 }
+                );
+              }
+            }
+          }
+        } catch {
+          // If stream cloning is unsupported in a synthetic request, defer body parsing to route handler
         }
       }
     }

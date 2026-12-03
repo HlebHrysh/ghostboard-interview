@@ -152,6 +152,17 @@ describe('Desktop Auth Handshake & Pairing Pipeline', () => {
     expect(pollData.user).toBeDefined();
     expect(pollData.user.email).toBe(email);
     expect(pollData.user.name).toBe('Desktop Pilot');
+
+    // 5. One-time atomic consumption: second poll with the same handshakeId must NOT return the token
+    const secondPollReq = new NextRequest(`http://localhost:3000/api/auth/desktop-poll?handshake=${handshakeId}`, {
+      method: 'GET',
+      headers: getHeaders(),
+    });
+    const secondPollRes = await desktopPollGet(secondPollReq);
+    expect(secondPollRes.status).toBe(404);
+    const secondPollData = await secondPollRes.json();
+    expect(secondPollData.ready).toBe(false);
+    expect(secondPollData.token).toBeUndefined();
   });
 
   it('allows logging into an existing password account with client=desktop and sets session cookie + token', async () => {

@@ -3,49 +3,93 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
-import { Check, ShieldCheck, ArrowRight, Sparkles, Zap } from 'lucide-react';
+import { Check, ShieldCheck, ArrowRight, Zap } from 'lucide-react';
 import type { HomeTranslations } from '@/lib/homeI18n';
 import { trackFunnelEvent } from '@/lib/croTelemetry';
 import { useLocale } from '@/contexts/LocaleContext';
-import { SpatialSquircleBadge } from '@/components/ui/SpatialSquircleBadge';
+import { BILLING_PLANS, FREE_TIER_QUOTAS, formatMoney } from '@/lib/billing/plans';
 
 interface Props {
   t: HomeTranslations;
 }
 
-const SPRING_PHYSICS = { type: 'spring' as const, stiffness: 300, damping: 26 };
+const SPRING_PHYSICS = { type: 'spring' as const, stiffness: 350, damping: 28, mass: 0.6 };
 
 export function TransparentPricingSection({ t }: Props) {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
-  const [focusView, setFocusView] = useState<'plans' | 'roi'>('plans');
+  const [billingInterval, setBillingInterval] = useState<'monthly' | 'annual'>('monthly');
 
   const handlePlanClick = (planName: string, targetUrl: string) => {
     trackFunnelEvent('pricing_plan_selected', {
       locale,
       plan: planName,
+      interval: billingInterval,
       target: targetUrl,
     });
   };
 
+  const freePrice = formatMoney(0, 'USD');
+  const proPrice =
+    billingInterval === 'annual'
+      ? formatMoney(BILLING_PLANS.pro_annual.monthlyEquivalentMinor.USD, 'USD')
+      : formatMoney(BILLING_PLANS.pro_monthly.amountsMinor.USD, 'USD');
+  const proAnnualTotal = formatMoney(BILLING_PLANS.pro_annual.amountsMinor.USD, 'USD');
+  const proDiscount = BILLING_PLANS.pro_annual.discountPercent;
+  const lifetimePrice = formatMoney(BILLING_PLANS.lifetime.amountsMinor.USD, 'USD');
+
+  const proCta = isUa
+    ? `Оформити Pro (${proPrice}/міс)`
+    : billingInterval === 'annual'
+      ? `Upgrade to Pro (${proPrice}/mo)`
+      : t.pricing.offerPack.cta.replace(/\s*→\s*$/, '');
+
   const plans = [
     {
       id: 'sandbox',
-      data: t.pricing.sandbox,
+      data: {
+        ...t.pricing.sandbox,
+        price: freePrice,
+        features: [
+          isUa
+            ? `${FREE_TIER_QUOTAS.aiAnswers} безкоштовних AI-відповідей у live-сесії`
+            : `${FREE_TIER_QUOTAS.aiAnswers} free trial AI answers in live copilot`,
+          ...t.pricing.sandbox.features.slice(1, 4),
+        ],
+      },
+      ctaText: t.pricing.sandbox.cta.replace(/\s*→\s*$/, ''),
       popular: false,
       url: '/interview',
+      subNote: null as string | null,
     },
     {
       id: 'offerPack',
-      data: t.pricing.offerPack,
+      data: {
+        ...t.pricing.offerPack,
+        price: proPrice,
+      },
+      ctaText: proCta,
       popular: true,
-      url: '/pricing',
+      url: billingInterval === 'annual' ? '/pricing?plan=pro_annual' : '/pricing?plan=pro_monthly',
+      subNote:
+        billingInterval === 'annual'
+          ? isUa
+            ? `Оплата ${proAnnualTotal}/рік (-${proDiscount}%)`
+            : `Billed ${proAnnualTotal}/yr (-${proDiscount}%)`
+          : isUa
+            ? `${formatMoney(BILLING_PLANS.pro_annual.monthlyEquivalentMinor.USD, 'USD')}/міс при річній оплаті (-${proDiscount}%)`
+            : `${formatMoney(BILLING_PLANS.pro_annual.monthlyEquivalentMinor.USD, 'USD')}/mo billed annually (-${proDiscount}%)`,
     },
     {
       id: 'unlimited',
-      data: t.pricing.unlimited,
+      data: {
+        ...t.pricing.unlimited,
+        price: lifetimePrice,
+      },
+      ctaText: t.pricing.unlimited.cta.replace(/\s*→\s*$/, ''),
       popular: false,
-      url: '/pricing',
+      url: '/pricing?plan=lifetime',
+      subNote: isUa ? 'Одноразовий платіж · назавжди' : 'Single payment · lifetime Pro access',
     },
   ];
 
@@ -55,150 +99,110 @@ export function TransparentPricingSection({ t }: Props) {
       className="relative py-16 sm:py-24 px-4 sm:px-6 border-t border-white/[0.06] scroll-mt-24"
     >
       <div className="max-w-6xl mx-auto">
-        {/* Centered Header + Compact 3D Money Squircle Emblem */}
         <div className="text-center max-w-2xl mx-auto mb-14">
-          <SpatialSquircleBadge
-            src="/videos/money.mp4"
-            accent="emerald"
-            size="md"
-            centered
-            className="mb-6"
-          />
-
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/25 text-xs font-mono text-emerald-300 mb-4">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+          <div className="gb-apple-pill px-3.5 py-1 rounded-full text-[11px] font-mono text-zinc-200 mb-4 gap-2">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
             <span>{t.pricing.badge.replace(/^[●•]\s*/, '')}</span>
           </div>
-          <h2 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white">
+          <h2 className="font-display text-3xl sm:text-5xl font-extrabold tracking-[-0.035em] leading-[1.05] gb-display-heading">
             {t.pricing.title}
           </h2>
           <p className="mt-4 text-sm sm:text-base text-zinc-300 leading-relaxed">
             {t.pricing.subtitle}
           </p>
 
-          {/* Spring Pill View Toggle */}
-          <div className="mt-6 inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.04] border border-white/[0.1] backdrop-blur-xl">
+          <div className="mt-6 gb-apple-dock inline-flex items-center gap-1 p-1 rounded-full">
             <button
               type="button"
-              onClick={() => setFocusView('plans')}
+              onClick={() => setBillingInterval('monthly')}
               className={`relative px-4 py-1.5 rounded-full text-xs font-mono transition-colors cursor-pointer z-10 ${
-                focusView === 'plans' ? 'text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
+                billingInterval === 'monthly' ? 'text-[#050507] font-bold' : 'text-zinc-300 hover:text-white'
               }`}
             >
-              {focusView === 'plans' && (
+              {billingInterval === 'monthly' && (
                 <motion.span
-                  layoutId="pricing-view-pill"
+                  layoutId="pricing-interval-pill"
                   transition={SPRING_PHYSICS}
-                  className="absolute inset-0 rounded-full bg-white -z-10 shadow-sm"
+                  className="absolute inset-0 rounded-full bg-white -z-10"
                 />
               )}
-              {isUa ? 'Тарифи та ліміти' : 'Plans & Quotas'}
+              {t.pricing.billingMonthly}
             </button>
             <button
               type="button"
-              onClick={() => setFocusView('roi')}
-              className={`relative px-4 py-1.5 rounded-full text-xs font-mono transition-colors cursor-pointer z-10 ${
-                focusView === 'roi' ? 'text-zinc-950 font-bold' : 'text-zinc-400 hover:text-white'
+              onClick={() => setBillingInterval('annual')}
+              className={`relative px-4 py-1.5 rounded-full text-xs font-mono transition-colors cursor-pointer z-10 inline-flex items-center gap-1.5 ${
+                billingInterval === 'annual' ? 'text-[#050507] font-bold' : 'text-zinc-300 hover:text-white'
               }`}
             >
-              {focusView === 'roi' && (
+              {billingInterval === 'annual' && (
                 <motion.span
-                  layoutId="pricing-view-pill"
+                  layoutId="pricing-interval-pill"
                   transition={SPRING_PHYSICS}
-                  className="absolute inset-0 rounded-full bg-white -z-10 shadow-sm"
+                  className="absolute inset-0 rounded-full bg-white -z-10"
                 />
               )}
-              {isUa ? 'Чому разовий пасс вигідніший' : 'Why One-Time Pass Wins'}
+              <span>{t.pricing.billingAnnual}</span>
             </button>
           </div>
         </div>
 
-        {/* Optional ROI summary banner when switched */}
-        {focusView === 'roi' && (
-          <motion.div
-            initial={{ opacity: 0, y: -8 }}
-            animate={{ opacity: 1, y: 0 }}
-            transition={SPRING_PHYSICS}
-            className="mb-8 p-5 rounded-3xl bg-emerald-500/[0.07] border border-emerald-400/25 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.1)] flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4"
-          >
-            <div className="flex items-start gap-3">
-              <Sparkles className="w-5 h-5 text-emerald-400 shrink-0 mt-0.5" />
-              <div className="text-xs sm:text-sm text-zinc-200 leading-relaxed">
-                {isUa
-                  ? 'Середнє зростання оффера після підготовки в Ghostboard становить +$800–$1 500/міс. Offer Pack за $29 окуповується за перші 2 дні роботи — без автоматичних списань.'
-                  : 'Average compensation bump with Ghostboard prep is +$800–$1,500/mo. The $29 Offer Pack pays for itself in the first 2 days with zero auto-renew traps.'}
-              </div>
-            </div>
-            <Link
-              href="/pricing"
-              className="shrink-0 px-4 py-2 rounded-xl bg-emerald-400 text-zinc-950 font-bold text-xs whitespace-nowrap hover:bg-emerald-300 transition-colors"
-            >
-              {isUa ? 'Порівняти детально →' : 'Compare tiers →'}
-            </Link>
-          </motion.div>
-        )}
-
-        {/* 3 Spatial Glass Pricing Cards */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-6 items-stretch">
-          {plans.map((p, idx) => {
-            const cleanCta = p.data.cta.replace(/\s*→\s*$/, '');
+          {plans.map((p) => {
             const cardFeatures = p.data.features.slice(0, 4);
 
             return (
-              <motion.div
+              <div
                 key={p.id}
-                initial={{ opacity: 0, y: 20 }}
-                whileInView={{ opacity: 1, y: 0 }}
-                viewport={{ once: true }}
-                transition={{ ...SPRING_PHYSICS, delay: idx * 0.08 }}
-                whileHover={{ y: -4 }}
-                className={`bento-card rounded-3xl p-7 sm:p-8 flex flex-col justify-between transition-all relative shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)] ${
-                  p.popular
-                    ? 'bg-gradient-to-b from-white/[0.08] to-white/[0.025] border-2 border-emerald-400/50 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.22),0_0_55px_rgba(16,185,129,0.16)] ring-1 ring-emerald-400/20'
-                    : 'bg-white/[0.03] border border-white/[0.1] hover:border-white/[0.2]'
+                data-active={p.popular ? 'true' : 'false'}
+                className={`gb-iridescent-card rounded-3xl p-7 sm:p-8 flex flex-col justify-between relative ${
+                  p.popular ? 'gb-iridescent-beam' : ''
                 }`}
               >
                 <div>
-                  {/* Header Badge Row (unclipped inside card padding) */}
                   <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                    <span className="text-xs font-mono uppercase tracking-wider text-zinc-200 font-semibold px-3 py-1 rounded-full bg-white/[0.06] border border-white/[0.1]">
+                    <span className="gb-apple-pill text-[11px] font-mono uppercase tracking-wider text-zinc-200 font-semibold px-3 py-1 rounded-full">
                       {p.data.badge}
                     </span>
                     {p.popular && p.data.popularTag ? (
-                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-emerald-400 text-zinc-950 font-mono text-[11px] font-bold uppercase tracking-wider shadow-sm whitespace-nowrap">
+                      <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-200 font-mono text-[11px] font-bold uppercase tracking-wider whitespace-nowrap">
                         <Zap className="w-3 h-3 fill-current" />
                         <span>{p.data.popularTag}</span>
                       </span>
                     ) : null}
                   </div>
 
-                  <h3 className="font-display text-xl sm:text-2xl font-bold text-white tracking-tight mb-1">
+                  <h3 className="font-display text-xl sm:text-2xl font-bold gb-display-heading tracking-tight mb-1">
                     {p.data.name}
                   </h3>
 
-                  {/* Price Display */}
-                  <div className="flex items-baseline gap-2 my-4 pb-4 border-b border-white/[0.08]">
-                    <span className="font-display tabular-nums text-4xl font-extrabold text-white tracking-tight">
-                      {p.data.price}
-                    </span>
-                    <span className="text-xs font-mono text-zinc-300">{p.data.period}</span>
+                  <div className="my-4 pb-4 border-b border-white/[0.08]">
+                    <div className="flex items-baseline gap-2">
+                      <span className="font-display tabular-nums text-4xl font-extrabold gb-display-heading tracking-tight">
+                        {p.data.price}
+                      </span>
+                      <span className="text-xs font-mono text-zinc-400">{p.data.period}</span>
+                    </div>
+                    {p.subNote && (
+                      <div className="mt-1.5 text-[11px] font-mono text-sky-300">
+                        {p.subNote}
+                      </div>
+                    )}
                   </div>
 
-                  {/* Accurate Tier Description */}
-                  <p className="text-xs sm:text-sm text-zinc-300 font-medium leading-relaxed mb-5">
+                  <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed mb-5">
                     {p.data.desc}
                   </p>
 
-                  {/* Accurate Tier Feature Pills */}
                   <div className="space-y-2 mb-6">
                     {cardFeatures.map((item) => (
                       <div
                         key={item}
-                        className="flex items-start gap-2.5 text-xs text-zinc-200 font-mono bg-white/[0.03] border border-white/[0.07] rounded-xl px-3 py-2"
+                        className="flex items-start gap-2.5 text-xs text-zinc-200 font-mono bg-[#050507] border border-white/[0.08] rounded-xl px-3 py-2"
                       >
                         <Check
                           className={`w-3.5 h-3.5 shrink-0 mt-0.5 ${
-                            p.popular ? 'text-emerald-400' : 'text-zinc-300'
+                            p.popular ? 'text-emerald-400' : 'text-zinc-400'
                           }`}
                         />
                         <span className="leading-snug">{item}</span>
@@ -209,39 +213,33 @@ export function TransparentPricingSection({ t }: Props) {
 
                 <Link
                   href={p.url}
-                  data-magnetic
                   onClick={() => handlePlanClick(p.id, p.url)}
-                  className={`w-full py-3.5 px-4 rounded-2xl text-center text-xs sm:text-sm font-semibold transition-all flex items-center justify-center gap-2 cursor-pointer active:scale-[0.98] ${
-                    p.popular
-                      ? 'bg-emerald-400 hover:bg-emerald-300 text-zinc-950 font-bold shadow-[0_0_30px_rgba(16,185,129,0.3)]'
-                      : 'bg-white/[0.07] hover:bg-white/[0.13] text-white border border-white/15 shadow-[inset_0_1px_0_rgba(255,255,255,0.12)]'
+                  className={`w-full py-3.5 px-4 rounded-2xl text-center text-xs sm:text-sm gap-2 ${
+                    p.popular ? 'gb-apple-primary' : 'gb-apple-pill font-semibold'
                   }`}
                 >
-                  <span>{cleanCta}</span>
+                  <span>{p.ctaText}</span>
                   <ArrowRight className="w-4 h-4" />
                 </Link>
-              </motion.div>
+              </div>
             );
           })}
         </div>
 
-        {/* Link to full /pricing matrix */}
         <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
           <Link
             href="/pricing"
-            data-magnetic
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)] text-xs sm:text-sm font-semibold text-zinc-200 hover:text-white transition-all cursor-pointer"
+            className="gb-apple-pill px-6 py-3 rounded-2xl text-xs sm:text-sm font-semibold gap-2"
           >
             <span>
               {isUa
                 ? 'Переглянути детальне порівняння всіх тарифів та матрицю фіч'
                 : 'View full plan comparison & feature matrix'}
             </span>
-            <ArrowRight className="w-4 h-4 text-emerald-400" />
+            <ArrowRight className="w-4 h-4 text-sky-400" />
           </Link>
         </div>
 
-        {/* Guarantee Banner */}
         <div className="mt-8 text-center text-xs text-zinc-400 flex items-center justify-center gap-2 font-mono">
           <ShieldCheck className="w-4 h-4 text-emerald-400" />
           <span>{t.pricing.guarantee}</span>
@@ -250,3 +248,4 @@ export function TransparentPricingSection({ t }: Props) {
     </section>
   );
 }
+export default TransparentPricingSection;

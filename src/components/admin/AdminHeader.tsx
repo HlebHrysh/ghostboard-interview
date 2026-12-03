@@ -78,7 +78,7 @@ export function AdminHeader({ onRefresh, isRefreshing, onMobileMenuToggle }: Adm
       <div className="flex items-center gap-2 sm:gap-3">
         {/* Live Clock */}
         <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.03] border border-white/[0.08] text-xs font-mono text-zinc-400">
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+          <span className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)] animate-pulse" />
           <span>{time || "--:--:--"}</span>
         </div>
 

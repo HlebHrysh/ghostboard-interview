@@ -275,11 +275,17 @@ export default function PricingPage() {
   const proSecondary =
     currency === "UAH"
       ? billingCycle === "annual"
-        ? "$12/mo · ₴5,748/рік"
+        ? isUa
+          ? "$12/mo · ₴5,748/рік"
+          : "$12/mo · ₴5,748/yr"
         : "$15/mo"
       : billingCycle === "annual"
-      ? "₴479/міс · $144/yr"
-      : "₴599/міс";
+      ? isUa
+        ? "₴479/міс · $144/yr"
+        : "₴479/mo · $144/yr"
+      : isUa
+      ? "₴599/міс"
+      : "₴599/mo";
 
   const lifePrimary = currency === "UAH" ? "₴3,190" : "$79";
   const lifeSecondary =
@@ -288,13 +294,13 @@ export default function PricingPage() {
       : "₴3,190 UAH";
 
   return (
-    <div className="min-h-screen bg-black text-zinc-100 selection:bg-white selection:text-black">
+    <div className="gb-page-canvas min-h-screen bg-[#050507] text-[#F7EFF1] selection:bg-red-500/30 selection:text-white">
       <UnifiedNavbar />
 
       <MonochromeStripesCanvas
         direction="diagonal"
         density="tight"
-        glowIntensity={0.06}
+        glowIntensity={0.07}
         className="py-16"
       >
         <main className="max-w-6xl mx-auto px-4 sm:px-6">
@@ -303,17 +309,18 @@ export default function PricingPage() {
             {/* Sleek 3D Money Squircle Emblem */}
             <SpatialSquircleBadge
               src="/videos/money.mp4"
-              accent="emerald"
+              accent="crimson"
               size="hero"
               centered
+              monochrome
               className="mb-6"
             />
 
-            <span className="text-[11px] font-mono text-zinc-200 uppercase tracking-widest bg-white/[0.04] px-3.5 py-1 rounded-full border border-white/10 inline-flex items-center gap-1.5">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="text-[11px] font-mono text-rose-200 uppercase tracking-widest bg-red-500/[0.08] px-3.5 py-1 rounded-full border border-red-500/25 inline-flex items-center gap-1.5">
+              <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
               {t.pricing.label}
             </span>
-            <h1 className="text-4xl sm:text-6xl font-medium tracking-tight mt-6 text-chrome">
+            <h1 className="font-display text-4xl sm:text-6xl font-extrabold tracking-[-0.035em] mt-6 gb-crimson-display leading-[1.05]">
               {t.pricing.title}
             </h1>
             <p className="text-sm sm:text-base text-zinc-400 mt-4 leading-relaxed font-normal">
@@ -321,7 +328,7 @@ export default function PricingPage() {
             </p>
 
             {/* ROI Value Proposition Banner */}
-            <div className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-2xl bg-white/[0.03] border border-white/15 text-xs text-zinc-300 backdrop-blur-md shadow-[0_0_20px_rgba(255,255,255,0.06)]">
+            <div className="mt-5 inline-flex items-center gap-2 px-4 py-2 rounded-2xl surface-specular border border-red-500/20 text-xs text-zinc-200">
               <span>{PRICING_ROI[locale] || PRICING_ROI.en}</span>
             </div>
 
@@ -330,15 +337,15 @@ export default function PricingPage() {
               <div
                 role="group"
                 aria-label={isUa ? "Цикл оплати" : "Billing cycle"}
-                className="relative inline-flex items-center p-1 rounded-full bg-white/[0.04] border border-white/[0.1] backdrop-blur-md font-mono text-xs"
+                className="relative inline-flex items-center p-1 rounded-full bg-[#0A0A0D] border border-white/[0.11] font-mono text-xs"
               >
                 <button
                   type="button"
                   onClick={() => setBillingCycle("monthly")}
                   aria-pressed={billingCycle === "monthly"}
-                  className={`relative z-10 px-5 py-2 rounded-full transition-colors cursor-pointer font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+                  className={`relative z-10 px-5 py-2 rounded-full transition-colors cursor-pointer font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 ${
                     billingCycle === "monthly"
-                      ? "text-black"
+                      ? "text-[#050507] font-bold"
                       : "text-zinc-400 hover:text-white"
                   }`}
                 >
@@ -351,7 +358,7 @@ export default function PricingPage() {
                         damping: 28,
                         mass: 0.6,
                       }}
-                      className="absolute inset-0 bg-white rounded-full -z-10 shadow-[0_2px_10px_rgba(255,255,255,0.2)]"
+                      className="absolute inset-0 bg-[#F8FAFC] rounded-full -z-10 shadow-[0_2px_12px_rgba(255,255,255,0.2)]"
                     />
                   )}
                   {t.pricing.monthly}
@@ -360,9 +367,9 @@ export default function PricingPage() {
                   type="button"
                   onClick={() => setBillingCycle("annual")}
                   aria-pressed={billingCycle === "annual"}
-                  className={`relative z-10 px-5 py-2 rounded-full transition-colors cursor-pointer font-medium flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+                  className={`relative z-10 px-5 py-2 rounded-full transition-colors cursor-pointer font-medium flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 ${
                     billingCycle === "annual"
-                      ? "text-black"
+                      ? "text-[#050507] font-bold"
                       : "text-zinc-400 hover:text-white"
                   }`}
                 >
@@ -375,15 +382,15 @@ export default function PricingPage() {
                         damping: 28,
                         mass: 0.6,
                       }}
-                      className="absolute inset-0 bg-white rounded-full -z-10 shadow-[0_2px_10px_rgba(255,255,255,0.2)]"
+                      className="absolute inset-0 bg-[#F8FAFC] rounded-full -z-10 shadow-[0_2px_12px_rgba(255,255,255,0.2)]"
                     />
                   )}
                   <span>{t.pricing.annual}</span>
                   <span
                     className={`text-xs px-2 py-0.5 rounded-full font-bold uppercase ${
                       billingCycle === "annual"
-                        ? "bg-emerald-600 text-white"
-                        : "bg-emerald-500/20 text-emerald-300 border border-emerald-400/30"
+                        ? "bg-emerald-500/20 text-emerald-700 border border-emerald-500/30"
+                        : "bg-sky-500/15 text-sky-200 border border-sky-400/35"
                     }`}
                   >
                     -20%
@@ -395,16 +402,14 @@ export default function PricingPage() {
               <div
                 role="group"
                 aria-label={isUa ? "Валюта оплати" : "Checkout currency"}
-                className="inline-flex items-center gap-1 p-1 rounded-full bg-white/[0.04] border border-white/[0.1] font-mono text-xs"
+                className="gb-apple-dock inline-flex items-center gap-1 p-1 rounded-full font-mono text-xs"
               >
                 <button
                   type="button"
                   onClick={() => setCurrency("UAH")}
                   aria-pressed={currency === "UAH"}
-                  className={`px-3.5 py-1.5 rounded-full transition-all cursor-pointer flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
-                    currency === "UAH"
-                      ? "bg-white/15 text-white font-semibold border border-white/20"
-                      : "text-zinc-400 hover:text-zinc-200"
+                  className={`px-3.5 py-1.5 rounded-full flex items-center gap-1.5 ${
+                    currency === "UAH" ? "gb-apple-primary" : "text-zinc-400 hover:text-zinc-200 cursor-pointer"
                   }`}
                 >
                   <span>🇺🇦 UAH (₴)</span>
@@ -413,10 +418,10 @@ export default function PricingPage() {
                   type="button"
                   onClick={() => setCurrency("USD")}
                   aria-pressed={currency === "USD"}
-                  className={`px-3.5 py-1.5 rounded-full transition-all cursor-pointer flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white ${
+                  className={`px-3.5 py-1.5 rounded-full flex items-center gap-1.5 ${
                     currency === "USD"
-                      ? "bg-white/15 text-white font-semibold border border-white/20"
-                      : "text-zinc-400 hover:text-zinc-200"
+                      ? "gb-apple-primary"
+                      : "text-zinc-400 hover:text-zinc-200 cursor-pointer"
                   }`}
                 >
                   <span>🌐 USD ($)</span>
@@ -426,7 +431,7 @@ export default function PricingPage() {
 
             {/* Active Gateway Security Pill */}
             <div className="mt-4 flex items-center justify-center gap-2 text-xs font-mono text-zinc-400">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+              <ShieldCheck className="w-3.5 h-3.5 text-red-400" />
               <span>
                 {PROVIDER_DISPLAY[activeGateway] || PROVIDER_DISPLAY.monobank}
               </span>
@@ -434,7 +439,7 @@ export default function PricingPage() {
           </div>
 
           {/* 3 Tier Cards */}
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-6 mb-24 items-stretch">
+          <div className="grid grid-cols-1 md:grid-cols-3 gap-8 md:gap-6 mb-24 items-stretch">
             {/* Card 1: Free Trial */}
             <GravitationalCard
               className="p-6 sm:p-8"
@@ -449,11 +454,11 @@ export default function PricingPage() {
                     {p.plans.free.badge}
                   </span>
                 </div>
-                <h3 className="text-2xl font-bold text-white font-mono mt-1">
+                <h3 className="text-2xl font-bold gb-crimson-display font-mono mt-1">
                   {p.plans.free.name}
                 </h3>
                 <div className="flex items-baseline gap-2 my-5">
-                  <span className="text-4xl font-bold text-white font-mono">
+                  <span className="text-4xl font-extrabold gb-crimson-display font-mono tabular-nums">
                     {currency === "UAH" ? "₴0" : "$0"}
                   </span>
                   <span className="text-xs text-zinc-400 font-mono">
@@ -462,10 +467,10 @@ export default function PricingPage() {
                   </span>
                 </div>
 
-                {/* Exact Free Tier Quotas Box */}
-                <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/25 mb-5 font-mono text-[11px] space-y-1.5 text-amber-200">
-                  <div className="font-bold flex items-center gap-1.5 uppercase tracking-wide text-amber-300">
-                    <Zap className="w-3.5 h-3.5" />
+                {/* Exact Free Tier Quotas Box (Obsidian + Prism Accent) */}
+                <div className="p-3.5 rounded-2xl bg-sky-500/[0.06] border border-sky-400/25 mb-5 font-mono text-[11px] space-y-1.5 text-sky-100">
+                  <div className="font-bold flex items-center gap-1.5 uppercase tracking-wide text-sky-200">
+                    <Zap className="w-3.5 h-3.5 text-sky-400" />
                     <span>
                       {isUa
                         ? "Точні ліміти Free-тарифу:"
@@ -534,7 +539,7 @@ export default function PricingPage() {
               </Link>
             </GravitationalCard>
 
-            {/* Card 2: Pro Pass with Luminous Border Card */}
+            {/* Card 2: Pro Pass with Crimson Luminous Border Card */}
             <LuminousBorderCard
               animated={true}
               badge={
@@ -549,7 +554,7 @@ export default function PricingPage() {
                   <span className="text-xs font-mono text-zinc-400 uppercase tracking-wider font-semibold">
                     PRO
                   </span>
-                  <span className="text-xs font-mono px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-400/30">
+                  <span className="text-xs font-mono px-2.5 py-0.5 rounded-full bg-red-500/15 text-rose-200 border border-red-400/35">
                     {billingCycle === "annual"
                       ? isUa
                         ? "Річний (-20%)"
@@ -557,12 +562,12 @@ export default function PricingPage() {
                       : p.plans.pro.badge}
                   </span>
                 </div>
-                <h3 className="text-2xl font-bold text-white font-mono mt-1">
+                <h3 className="text-2xl font-bold gb-crimson-display font-mono mt-1">
                   {p.plans.pro.name}
                 </h3>
                 <div className="my-5 space-y-1">
                   <div className="flex items-baseline gap-2">
-                    <span className="text-4xl font-bold text-chrome font-mono">
+                    <span className="text-4xl font-extrabold gb-crimson-display font-mono tabular-nums">
                       {proPrimary}
                     </span>
                     <span className="text-xs text-zinc-400 font-mono">
@@ -572,7 +577,7 @@ export default function PricingPage() {
                   <div className="text-xs font-mono text-zinc-400 flex items-center gap-2">
                     <span>{proSecondary}</span>
                     {billingCycle === "annual" && (
-                      <span className="text-emerald-300 font-semibold">
+                      <span className="text-rose-200 font-semibold">
                         · {isUa ? "Економія 20%" : "Save 20%"}
                       </span>
                     )}
@@ -582,8 +587,8 @@ export default function PricingPage() {
                 <ul className="space-y-3 text-xs text-zinc-200 font-sans mb-8">
                   {p.plans.pro.features.map((feat, i) => (
                     <li key={i} className="flex items-center gap-2.5 text-white">
-                      <span className="chrome-check">
-                        <Check className="w-3 h-3 text-white" />
+                      <span className="chrome-check border-red-500/30">
+                        <Check className="w-3 h-3 text-red-400" />
                       </span>
                       <span>
                         {feat.replace(/^([✓✕]|\u2713|\u2715)\s*/, "")}
@@ -602,7 +607,7 @@ export default function PricingPage() {
                     )
                   }
                   disabled={loadingPlan?.startsWith("pro")}
-                  className="btn-resend-primary text-xs font-mono py-3.5 w-full justify-center shadow-[0_0_30px_rgba(255,255,255,0.2)] cursor-pointer disabled:opacity-60"
+                  className="btn-resend-primary text-xs font-mono py-3.5 w-full justify-center shadow-[0_0_30px_rgba(220,38,38,0.28)] cursor-pointer disabled:opacity-60"
                 >
                   {loadingPlan?.startsWith("pro")
                     ? isUa
@@ -624,11 +629,11 @@ export default function PricingPage() {
               ignited={true}
               contentClassName="flex h-full flex-col justify-between"
             >
-              <div className="absolute -top-3.5 right-6 bg-white text-black text-xs font-mono font-bold px-3 py-1 rounded-full uppercase tracking-wider shadow-[0_0_15px_rgba(255,255,255,0.3)]">
+              <div className="absolute -top-3.5 left-1/2 -translate-x-1/2 whitespace-nowrap bg-[#F8FAFC] text-[#050507] text-xs font-mono font-bold px-3 py-1 rounded-full uppercase tracking-wider shadow-[0_0_20px_rgba(220,38,38,0.3)] border border-red-500/30">
                 {p.plans.life.popular || "Founder Pass"}
               </div>
-              <div>
-                <div className="flex items-center justify-between mb-1">
+              <div className="pt-2">
+                <div className="flex items-center justify-between mb-1 gap-2">
                   <span className="text-xs font-mono text-zinc-400 uppercase tracking-wider font-semibold">
                     LIFETIME
                   </span>
@@ -636,12 +641,12 @@ export default function PricingPage() {
                     {p.plans.life.badge}
                   </span>
                 </div>
-                <h3 className="text-2xl font-bold text-white font-mono mt-1">
+                <h3 className="text-2xl font-bold gb-crimson-display font-mono mt-1">
                   {p.plans.life.name}
                 </h3>
                 <div className="my-5 space-y-1">
                   <div className="flex items-baseline gap-2">
-                    <span className="text-4xl font-bold text-white font-mono">
+                    <span className="text-4xl font-extrabold gb-crimson-display font-mono tabular-nums">
                       {lifePrimary}
                     </span>
                     <span className="text-xs text-zinc-400 font-mono">
@@ -684,19 +689,19 @@ export default function PricingPage() {
 
           {/* Feature Matrix */}
           <div className="mb-24">
-            <h2 className="text-xl sm:text-2xl font-black font-display text-white text-center mb-8">
+            <h2 className="text-2xl sm:text-3xl font-extrabold font-display gb-crimson-display text-center mb-8 tracking-tight">
               {p.matrix.title}
             </h2>
             <div
               tabIndex={0}
               role="region"
               aria-label={p.matrix.title}
-              className="overflow-x-auto rounded-3xl border border-white/10 bg-[#09090b]/80 focus-visible:outline-2 focus-visible:outline-white"
+              className="surface-specular overflow-x-auto rounded-3xl focus-visible:outline-2 focus-visible:outline-red-500"
             >
               <table className="w-full text-xs font-mono">
                 <caption className="sr-only">{p.matrix.title}</caption>
                 <thead>
-                  <tr className="border-b border-white/10 bg-transparent/40">
+                  <tr className="border-b border-white/10 bg-white/[0.02]">
                     <th
                       scope="col"
                       className="text-left p-4 text-zinc-400 font-bold"
@@ -711,13 +716,13 @@ export default function PricingPage() {
                     </th>
                     <th
                       scope="col"
-                      className="text-center p-4 text-white font-bold"
+                      className="text-center p-4 text-rose-200 font-bold"
                     >
                       {p.matrix.headers.pro}
                     </th>
                     <th
                       scope="col"
-                      className="text-center p-4 text-zinc-400 font-bold"
+                      className="text-center p-4 text-zinc-300 font-bold"
                     >
                       {p.matrix.headers.life}
                     </th>
@@ -727,7 +732,7 @@ export default function PricingPage() {
                   {p.matrix.rows.map((row, idx) => (
                     <tr
                       key={idx}
-                      className="border-b border-white/5 hover:bg-white/2"
+                      className="border-b border-white/5 hover:bg-white/[0.02]"
                     >
                       <td className="p-4 text-zinc-300 font-medium">
                         {row.feat}
@@ -750,20 +755,20 @@ export default function PricingPage() {
 
           {/* FAQ Accordion */}
           <div className="max-w-3xl mx-auto mb-20">
-            <h2 className="text-xl sm:text-2xl font-black font-display text-white text-center mb-8">
+            <h2 className="text-2xl sm:text-3xl font-extrabold font-display gb-crimson-display text-center mb-8 tracking-tight">
               {p.faq.title}
             </h2>
-            <div className="space-y-3">
+            <div className="border-y border-white/10 divide-y divide-white/10">
               {p.faq.items.map((faq, i) => (
                 <details
                   key={i}
-                  className="gb-accordion group bg-[#09090b] border border-white/8 rounded-2xl p-5 open:border-white/20 transition-all"
+                  className="gb-accordion group py-5 transition-colors"
                 >
-                  <summary className="flex items-center justify-between font-bold text-sm text-zinc-100 font-mono">
+                  <summary className="flex items-center justify-between font-bold text-sm text-zinc-100 font-mono cursor-pointer list-none">
                     <span>{faq.q}</span>
-                    <ChevronDown className="w-4 h-4 text-zinc-500 group-open:rotate-180 transition-transform" />
+                    <ChevronDown className="w-4 h-4 text-zinc-500 group-open:rotate-180 group-open:text-red-400 transition-transform" />
                   </summary>
-                  <p className="mt-3 text-xs sm:text-sm text-zinc-400 font-sans leading-relaxed border-t border-white/5 pt-3">
+                  <p className="mt-3 text-xs sm:text-sm text-zinc-400 font-sans leading-relaxed pt-2">
                     {faq.a}
                   </p>
                 </details>
@@ -772,11 +777,11 @@ export default function PricingPage() {
           </div>
 
           {/* Bottom CTA (Zero exposed simulator links) */}
-          <div className="p-8 sm:p-12 rounded-3xl bg-gradient-to-b from-[#121216] to-[#08080a] border border-white/15 text-center max-w-4xl mx-auto shadow-[0_20px_60px_rgba(0,0,0,0.8)]">
+          <div className="surface-specular p-8 sm:p-12 rounded-3xl text-center max-w-4xl mx-auto">
             <div className="flex justify-center mb-4">
               <GhostDetectiveLogo size="lg" animated={true} />
             </div>
-            <h3 className="text-2xl font-bold font-display text-white mb-2">
+            <h3 className="text-2xl font-bold font-display gb-crimson-display mb-2">
               {p.ctaBottom.title}
             </h3>
             <p className="text-xs sm:text-sm text-zinc-400 max-w-md mx-auto mb-6">
@@ -784,7 +789,7 @@ export default function PricingPage() {
             </p>
             <Link
               href="/auth/signup"
-              className="btn-resend-primary text-xs font-mono !py-3.5 !px-8 shadow-[0_0_30px_rgba(255,255,255,0.2)]"
+              className="btn-resend-primary text-xs font-mono !py-3.5 !px-8 shadow-[0_0_30px_rgba(220,38,38,0.28)]"
             >
               <span>{p.ctaBottom.btn}</span>
             </Link>
@@ -799,17 +804,17 @@ export default function PricingPage() {
           e.preventDefault();
           if (!confirming3ds) setSandboxChallenge(null);
         }}
-        className="m-auto w-[min(92vw,440px)] rounded-3xl border border-white/[0.12] bg-[#0d0f12] p-6 text-zinc-100 shadow-[0_30px_90px_rgba(0,0,0,0.9)] backdrop:bg-black/80 backdrop:backdrop-blur-md overscroll-contain"
+        className="m-auto w-[min(92vw,440px)] rounded-3xl border border-red-500/25 bg-[#0A0A0D] p-6 text-zinc-100 shadow-[0_30px_90px_rgba(0,0,0,0.9)] backdrop:bg-black/80 backdrop:backdrop-blur-md overscroll-contain"
       >
         {sandboxChallenge && (
           <div className="space-y-5">
             <div className="flex items-start justify-between gap-3">
               <div>
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-400/30 bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-mono font-bold uppercase text-emerald-300">
-                  <Lock className="w-3 h-3" />
+                <span className="inline-flex items-center gap-1.5 rounded-full border border-red-400/35 bg-red-500/15 px-2.5 py-0.5 text-[10px] font-mono font-bold uppercase text-rose-200">
+                  <Lock className="w-3 h-3 text-red-400" />
                   Sandbox 3DS Verification
                 </span>
-                <h2 className="mt-2 text-lg font-bold tracking-tight text-white">
+                <h2 className="mt-2 text-lg font-bold tracking-tight gb-crimson-display">
                   {sandboxChallenge.planName}
                 </h2>
               </div>
@@ -825,7 +830,7 @@ export default function PricingPage() {
               </div>
               <div className="flex justify-between text-zinc-400">
                 <span>{isUa ? "Вартість (Sandbox)" : "Real Charge"}</span>
-                <span className="text-emerald-300 font-bold">
+                <span className="text-rose-200 font-bold">
                   $0.00 / Free Test
                 </span>
               </div>

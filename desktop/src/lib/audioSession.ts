@@ -25,6 +25,8 @@ export interface AudioStatus {
   mode: ListenMode;
   error?: string;
   at: number;
+  /** Device/language signature; lets a second window skip a redundant restart of identical capture. */
+  sig?: string;
 }
 
 export const LISTEN_MODE_META: Record<
@@ -51,22 +53,46 @@ function persistStatus(status: AudioStatus): void {
  * (Re)starts native capture for `mode` with the user's explicit devices. Always stops first so a
  * previously running source set can never leak into the new isolation mode.
  */
+const DEDUPE_WINDOW_MS = 10_000;
+let inflight: { sig: string; promise: Promise<AudioStatus> } | null = null;
+
 export async function startListening(
   settings: Pick<DesktopSettings, 'listenMode' | 'loopbackDevice' | 'micDevice' | 'sttLanguage'>,
-  modeOverride?: ListenMode
+  modeOverride?: ListenMode,
+  opts?: { force?: boolean }
 ): Promise<AudioStatus> {
   const mode = modeOverride ?? settings.listenMode;
   const meta = LISTEN_MODE_META[mode];
-  await stopAudioCapture().catch(() => false);
-  await setListenMode(meta.native).catch(() => meta.native);
-  const res = await startAudioCaptureDetailed(meta.source, {
-    loopbackDevice: mode === 'mic' ? null : settings.loopbackDevice,
-    micDevice: mode === 'interviewer' ? null : settings.micDevice,
-    sttLanguage: settings.sttLanguage,
-  });
-  const status: AudioStatus = { ok: res.ok, mode, error: res.ok ? undefined : res.error, at: Date.now() };
-  persistStatus(status);
-  return status;
+  const loopbackDevice = mode === 'mic' ? null : settings.loopbackDevice;
+  const micDevice = mode === 'interviewer' ? null : settings.micDevice;
+  const sig = JSON.stringify([mode, loopbackDevice, micDevice, settings.sttLanguage]);
+
+  if (!opts?.force) {
+    // Same window: join the start already in flight.
+    if (inflight && inflight.sig === sig) return inflight.promise;
+    // Other window (Office -> HUD hand-off): identical capture was just started, don't restart it.
+    const prev = readStoredStatus();
+    if (prev?.ok && prev.sig === sig && Date.now() - prev.at < DEDUPE_WINDOW_MS) return prev;
+  }
+
+  const promise = (async () => {
+    await stopAudioCapture().catch(() => false);
+    await setListenMode(meta.native).catch(() => meta.native);
+    const res = await startAudioCaptureDetailed(meta.source, {
+      loopbackDevice,
+      micDevice,
+      sttLanguage: settings.sttLanguage,
+    });
+    const status: AudioStatus = { ok: res.ok, mode, error: res.ok ? undefined : res.error, at: Date.now(), sig };
+    persistStatus(status);
+    return status;
+  })();
+  inflight = { sig, promise };
+  try {
+    return await promise;
+  } finally {
+    if (inflight?.promise === promise) inflight = null;
+  }
 }
 
 export async function stopListening(): Promise<void> {

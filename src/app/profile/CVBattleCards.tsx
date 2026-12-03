@@ -306,14 +306,14 @@ export function CVBattleCards({ candidateProfile, resumeContext = '', locale }: 
           return (
             <div
               key={card.id || idx}
-              className={`group relative rounded-3xl border transition-all duration-300 flex flex-col justify-between overflow-hidden p-6 ${
+              className={`group relative rounded-3xl border transition-all duration-300 flex flex-col justify-between overflow-hidden p-6 surface-specular ${
                 isMastered
-                  ? 'bg-zinc-950/80 border-emerald-500/30 shadow-[0_0_25px_rgba(16,185,129,0.06)]'
-                  : 'bg-zinc-950/90 border-white/10 hover:border-white/25 shadow-xl hover:shadow-2xl'
+                  ? '!border-red-500/35 shadow-[0_0_28px_rgba(239,68,68,0.12)]'
+                  : 'hover:!border-red-500/25 shadow-xl hover:shadow-2xl'
               }`}
             >
               {/* Specular highlight border on top */}
-              <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/20 to-transparent" />
+              <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-red-400/35 to-transparent" />
 
               <div>
                 {/* Header: Card Number, Domain Badge & Mastered Toggle */}
@@ -322,7 +322,7 @@ export function CVBattleCards({ candidateProfile, resumeContext = '', locale }: 
                     <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-white/10 text-zinc-200">
                       #{idx + 1}
                     </span>
-                    <span className="text-[11px] font-mono font-medium px-2.5 py-0.5 rounded-full bg-cyan-500/10 border border-cyan-500/30 text-cyan-300">
+                    <span className="text-[11px] font-mono font-medium px-2.5 py-0.5 rounded-full bg-red-500/10 border border-red-500/25 text-red-200">
                       {card.domainBadge}
                     </span>
                   </div>
@@ -332,24 +332,24 @@ export function CVBattleCards({ candidateProfile, resumeContext = '', locale }: 
                     onClick={() => handleToggleMastered(card.id)}
                     className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[11px] font-mono transition-all cursor-pointer ${
                       isMastered
-                        ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
-                        : 'bg-white/5 text-zinc-400 hover:text-zinc-200 border border-white/5 hover:border-white/15'
+                        ? 'bg-red-500/20 text-red-200 border border-red-500/40'
+                        : 'bg-white/5 text-zinc-400 hover:text-zinc-200 border border-white/5 hover:border-red-500/25'
                     }`}
                   >
-                    <CheckCircle2 className={`w-3 h-3 ${isMastered ? 'text-emerald-400' : 'text-zinc-500'}`} />
+                    <CheckCircle2 className={`w-3 h-3 ${isMastered ? 'text-red-400' : 'text-zinc-500'}`} />
                     <span>{isMastered ? (isUa ? 'Засвоєно' : 'Mastered') : (isUa ? 'Відмітити' : 'Mark')}</span>
                   </button>
                 </div>
 
                 {/* Card Title (The Question) */}
-                <h3 className="text-base font-bold text-white leading-snug mb-4 group-hover:text-zinc-100 transition-colors">
+                <h3 className="text-base font-bold text-white leading-snug mb-4 group-hover:text-red-100 transition-colors">
                   {card.title}
                 </h3>
 
                 {/* Block 1: 🗣️ Hook (Перша фраза вголос) */}
                 <div className="mb-4 rounded-2xl bg-white/[0.04] border border-white/10 p-3.5 space-y-2">
                   <div className="flex items-center justify-between">
-                    <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-amber-300 flex items-center gap-1.5">
+                    <span className="text-[11px] font-mono font-bold uppercase tracking-wider text-red-300 flex items-center gap-1.5">
                       <span>🗣️</span> {isUa ? 'Перша фраза вголос (Hook):' : 'Spoken Opener (Hook):'}
                     </span>
                     <div className="flex items-center gap-1.5">
@@ -358,7 +358,7 @@ export function CVBattleCards({ candidateProfile, resumeContext = '', locale }: 
                         onClick={() => handleSpeakHook(card.hook, card.id)}
                         className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
                           isSpeaking
-                            ? 'bg-amber-500/20 border-amber-500/40 text-amber-300 animate-pulse'
+                            ? 'bg-red-500/20 border-red-500/40 text-red-300 animate-pulse'
                             : 'bg-white/5 border-white/10 text-zinc-400 hover:text-white'
                         }`}
                         title={isSpeaking ? 'Зупинити озвучку' : 'Послухати як звучить вголос'}
@@ -372,7 +372,7 @@ export function CVBattleCards({ candidateProfile, resumeContext = '', locale }: 
                         title="Скопіювати опенинг"
                       >
                         {copiedKey === `hook_${card.id}` ? (
-                          <Check className="w-3 h-3 text-emerald-400" />
+                          <Check className="w-3 h-3 text-red-400" />
                         ) : (
                           <Copy className="w-3 h-3" />
                         )}
@@ -395,7 +395,7 @@ export function CVBattleCards({ candidateProfile, resumeContext = '', locale }: 
                         key={pIdx}
                         className="flex items-start gap-2.5 p-2 rounded-xl bg-white/[0.02] border border-white/5 text-xs text-zinc-300 leading-relaxed"
                       >
-                        <span className="w-4 h-4 rounded-full bg-white/10 flex items-center justify-center shrink-0 font-mono text-[10px] text-zinc-300 font-bold mt-0.5">
+                        <span className="w-4 h-4 rounded-full bg-red-500/15 border border-red-500/25 flex items-center justify-center shrink-0 font-mono text-[10px] text-red-200 font-bold mt-0.5">
                           {pIdx + 1}
                         </span>
                         <span>{pillar}</span>
@@ -406,19 +406,19 @@ export function CVBattleCards({ candidateProfile, resumeContext = '', locale }: 
 
                 {/* Optional Code Snippet */}
                 {card.codeSnippet && (
-                  <div className="mb-4 rounded-xl bg-black/60 border border-white/10 p-2.5 font-mono text-[11px] text-emerald-300 overflow-x-auto leading-relaxed">
+                  <div className="mb-4 rounded-xl bg-[#050507]/85 border border-red-500/20 p-2.5 font-mono text-[11px] text-red-200 overflow-x-auto leading-relaxed">
                     <pre>{card.codeSnippet}</pre>
                   </div>
                 )}
 
                 {/* Block 3: ⚠️ Пастка рекрутера (Trap & Counter-Answer) */}
-                <div className="rounded-2xl bg-amber-500/[0.06] border border-amber-500/20 p-3.5 space-y-2">
-                  <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-wider text-amber-400">
+                <div className="rounded-2xl bg-red-500/[0.06] border border-red-500/20 p-3.5 space-y-2">
+                  <div className="flex items-center gap-1.5 text-[11px] font-mono font-bold uppercase tracking-wider text-red-400">
                     <AlertTriangle className="w-3.5 h-3.5" />
                     <span>{isUa ? 'Пастка рекрутера & Контраргумент:' : 'Recruiter Trap & Defense:'}</span>
                   </div>
                   <div className="text-xs text-zinc-300 leading-relaxed">
-                    <strong className="text-amber-200 block mb-1">
+                    <strong className="text-red-100 block mb-1">
                       {isUa ? 'Підступне питання:' : 'Trick question:'} {card.trap.question}
                     </strong>
                     <span className="text-zinc-400 block">
@@ -446,8 +446,8 @@ export function CVBattleCards({ candidateProfile, resumeContext = '', locale }: 
                 >
                   {copiedKey === `card_${card.id}` ? (
                     <>
-                      <Check className="w-3 h-3 text-emerald-400" />
-                      <span className="text-emerald-400">{isUa ? 'Скопійовано' : 'Copied'}</span>
+                      <Check className="w-3 h-3 text-red-400" />
+                      <span className="text-red-400">{isUa ? 'Скопійовано' : 'Copied'}</span>
                     </>
                   ) : (
                     <>

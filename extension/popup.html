@@ -269,6 +269,12 @@
       0% { opacity: 0.4; }
       100% { opacity: 1; }
     }
+    .btn-settings { width: 100%; background: transparent; color: #a1a1aa; border: 1px solid rgba(255,255,255,0.08); border-radius: 10px; padding: 8px 10px; font-size: 11px; cursor: pointer; text-align: left; margin-bottom: 10px; }
+    .btn-settings:hover { color: #f4f4f5; border-color: rgba(200,241,53,0.4); }
+    .settings-drawer[hidden] { display: none; }
+    .settings-drawer { display: flex; flex-direction: column; gap: 6px; }
+    .settings-actions { display: flex; gap: 8px; }
+    .settings-actions button { flex: 1; background: #18181b; color: #f4f4f5; border: 1px solid rgba(255,255,255,0.1); border-radius: 8px; padding: 6px; font-size: 11px; cursor: pointer; }
   </style>
 </head>
 <body>
@@ -285,7 +291,7 @@
       <div class="status-dot checking" id="statusDot"></div>
       <span class="status-label" id="statusLabel">Checking connection...</span>
     </div>
-    <span class="status-host" id="statusHost">localhost:3000</span>
+    <span class="status-host" id="statusHost">ghostboard.ai</span>
   </div>
 
   <div class="field">
@@ -298,9 +304,18 @@
     </select>
   </div>
 
-  <div class="field">
-    <label for="apiUrl">Ghostboard Endpoint (Auto-Fallback)</label>
-    <input type="text" id="apiUrl" value="http://localhost:3000" placeholder="http://localhost:3000">
+  <button type="button" class="btn-settings" id="settingsToggle" aria-expanded="false" aria-controls="settingsDrawer">
+    ⚙ Settings (backend &amp; session token)
+  </button>
+  <div class="field settings-drawer" id="settingsDrawer" hidden>
+    <label for="apiUrl">Backend URL</label>
+    <input type="text" id="apiUrl" value="https://ghostboard.ai" placeholder="https://ghostboard.ai  (dev: http://localhost:3001)">
+    <label for="authToken">Session token</label>
+    <input type="password" id="authToken" autocomplete="off" spellcheck="false" placeholder="Paste Ghostboard session token">
+    <div class="settings-actions">
+      <button type="button" id="btnSaveSettings">Save</button>
+      <button type="button" id="btnClearToken">Clear token</button>
+    </div>
   </div>
 
   <button class="btn-push" id="btnPushProblem">
@@ -328,7 +343,7 @@
   </div>
 
   <div class="hint-box">
-    Хоткей: <kbd>Alt + Shift + G</kbd> на LeetCode, HackerRank, Codeforces, CodeSignal, Codility або при виділенні будь-якого тексту в браузері.
+    Хоткей: <kbd>Alt + Shift + G</kbd> на LeetCode, HackerRank, Codeforces, CodeSignal, Codility або ; на інших сайтах — через іконку розширення або команду браузера (activeTab).
   </div>
 
   <script src="popup.js"></script>

@@ -1,47 +1,55 @@
 "use client";
 
-import { useEffect } from "react";
+import { useEffect, useState } from "react";
+import { motion, AnimatePresence, useReducedMotion } from "framer-motion";
 import { Moon, Sun } from "lucide-react";
-import { toggleTheme } from "@/components/singularity/theme";
+import {
+  getTheme,
+  subscribeThemeSync,
+  syncThemeDom,
+  toggleTheme,
+} from "@/components/singularity/theme";
 import { useTheme } from "@/components/singularity/useTheme";
 
 export function ThemeToggle() {
   const theme = useTheme();
+  const prefersReducedMotion = useReducedMotion();
+  const [mounted, setMounted] = useState(false);
 
   useEffect(() => {
-    // Stay in sync with other tabs / OS changes (when no explicit choice stored).
-    const mq = window.matchMedia("(prefers-color-scheme: light)");
-    const onSys = () => {
-      try {
-        if (localStorage.getItem("gb-theme")) return;
-      } catch {}
-      document.documentElement.dataset.theme = mq.matches ? "light" : "dark";
-      document.documentElement.classList.toggle("dark", !mq.matches);
-    };
-    const onStorage = (e: StorageEvent) => {
-      if (e.key === "gb-theme" && e.newValue) {
-        document.documentElement.dataset.theme = e.newValue;
-        document.documentElement.classList.toggle("dark", e.newValue !== "light");
-      }
-    };
-    mq.addEventListener("change", onSys);
-    window.addEventListener("storage", onStorage);
-    return () => {
-      mq.removeEventListener("change", onSys);
-      window.removeEventListener("storage", onStorage);
-    };
+    setMounted(true);
+    syncThemeDom(getTheme());
+    return subscribeThemeSync();
   }, []);
 
+  const reduceMotion = mounted && Boolean(prefersReducedMotion);
   const dark = theme === "dark";
+
   return (
     <button
       type="button"
       onClick={toggleTheme}
       aria-label={dark ? "Switch to light theme" : "Switch to dark theme"}
+      aria-pressed={!dark}
       title={dark ? "Light theme" : "Dark theme"}
-      className="h-8 w-8 rounded-full border border-white/10 bg-white/[0.04] hover:border-white/25 text-zinc-300 hover:text-white flex items-center justify-center flex-shrink-0"
+      className="gb-apple-pill h-8 w-8 min-[375px]:h-9 min-[375px]:w-9 sm:h-8 sm:w-8 rounded-full text-zinc-200 hover:text-white flex items-center justify-center shrink-0 cursor-pointer hover:scale-105 active:scale-[0.93] motion-reduce:transition-none motion-reduce:hover:scale-100 motion-reduce:active:scale-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85"
     >
-      {dark ? <Sun className="w-3.5 h-3.5" /> : <Moon className="w-3.5 h-3.5" />}
+      <AnimatePresence mode="wait" initial={false}>
+        <motion.span
+          key={dark ? "sun" : "moon"}
+          initial={reduceMotion ? { opacity: 1 } : { opacity: 0, scale: 0.72, rotate: -24 }}
+          animate={{ opacity: 1, scale: 1, rotate: 0 }}
+          exit={reduceMotion ? { opacity: 0 } : { opacity: 0, scale: 0.72, rotate: 24 }}
+          transition={reduceMotion ? { duration: 0.01 } : { duration: 0.16, ease: "easeOut" }}
+          className="inline-flex items-center justify-center"
+        >
+          {dark ? (
+            <Sun className="w-3.5 h-3.5" aria-hidden="true" />
+          ) : (
+            <Moon className="w-3.5 h-3.5" aria-hidden="true" />
+          )}
+        </motion.span>
+      </AnimatePresence>
     </button>
   );
 }

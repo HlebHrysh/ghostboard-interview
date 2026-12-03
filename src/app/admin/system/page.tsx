@@ -193,8 +193,8 @@ export default function AdminSystem() {
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-black font-mono text-white tracking-wider uppercase flex items-center gap-3">
-            <span>System Diagnostics</span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 font-bold border border-emerald-500/30">
+            <span className="gb-crimson-display">System Diagnostics</span>
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-red-500/15 text-red-300 font-bold border border-red-500/30">
               HEALTHY
             </span>
           </h1>
@@ -288,7 +288,7 @@ export default function AdminSystem() {
                   className={`mt-3 p-2.5 rounded-xl border text-[11px] ${
                     deepgramResult.error
                       ? "bg-rose-500/10 border-rose-500/20 text-rose-400"
-                      : "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
+                      : "bg-red-500/15 border-red-500/25 text-red-200"
                   }`}
                 >
                   {deepgramResult.error ? (
@@ -411,24 +411,24 @@ export default function AdminSystem() {
           {/* Security Posture */}
           <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/[0.06] space-y-2 font-mono text-xs">
             <div className="text-[10px] text-zinc-500 uppercase tracking-widest font-bold flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+              <ShieldCheck className="w-3.5 h-3.5 text-red-400" />
               <span>Політика кібербезпеки</span>
             </div>
             <div className="grid grid-cols-2 gap-2 text-[11px] text-zinc-400 pt-1">
               <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                 <span>Admin Cookie Guard: Активно</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                 <span>CSP Headers: Активно</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                 <span>Rate Limiting: Активно</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
                 <span>Anti-Hotlinking: Активно</span>
               </div>
             </div>
@@ -502,7 +502,7 @@ function ServiceStatusRow({
       </div>
       <div className="flex items-center gap-1.5 flex-shrink-0">
         {isReady ? (
-          <span className="px-2.5 py-1 rounded-full bg-emerald-500/10 text-emerald-400 border border-emerald-500/20 text-[10px] font-bold flex items-center gap-1">
+          <span className="px-2.5 py-1 rounded-full bg-red-500/15 text-red-300 border border-red-500/25 text-[10px] font-bold flex items-center gap-1">
             <CheckCircle2 className="w-3 h-3" />
             <span>OPERATIONAL</span>
           </span>
@@ -532,7 +532,7 @@ function EnvKeyCard({
         <span className="text-zinc-500 text-[10px] uppercase font-bold tracking-wider">{name}</span>
         <span
           className={`w-2 h-2 rounded-full ${
-            isConfigured ? "bg-emerald-400" : "bg-amber-400 animate-pulse"
+            isConfigured ? "bg-red-500" : "bg-amber-400 animate-pulse"
           }`}
         />
       </div>

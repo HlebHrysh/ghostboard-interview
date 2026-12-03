@@ -17,6 +17,7 @@ pub struct SttOrchestrator {
     status_tx: std::sync::Mutex<Option<mpsc::UnboundedSender<HudEvent>>>,
     current_language: Arc<Mutex<String>>,
     current_api_key: Arc<Mutex<Option<String>>>,
+    shared_key: crate::stt::deepgram::SharedKey,
     custom_stack: Arc<Mutex<Option<String>>>,
     active_url: Arc<Mutex<Option<String>>>,
 }
@@ -30,6 +31,7 @@ impl SttOrchestrator {
             status_tx: std::sync::Mutex::new(None),
             current_language: Arc::new(Mutex::new("multi".to_string())),
             current_api_key: Arc::new(Mutex::new(None)),
+            shared_key: Arc::new(std::sync::RwLock::new(String::new())),
             custom_stack: Arc::new(Mutex::new(None)),
             active_url: Arc::new(Mutex::new(None)),
         }
@@ -63,6 +65,20 @@ impl SttOrchestrator {
         lock.clone()
     }
 
+    /// Hot-swaps the Deepgram credential used by (re)connecting sockets and language switches.
+    /// Live sockets stay up; only future handshakes use the new key.
+    pub async fn update_key(&self, key: &str) {
+        let key = key.trim();
+        if key.is_empty() {
+            return;
+        }
+        if let Ok(mut g) = self.shared_key.write() {
+            *g = key.to_string();
+        }
+        let mut lock = self.current_api_key.lock().await;
+        *lock = Some(key.to_string());
+    }
+
     /// Initializes and starts the Deepgram live WebSocket connection.
     pub async fn start(&self, api_key: &str, endpoint_url: Option<&str>) -> Result<(), String> {
         let trimmed_key = api_key.trim();
@@ -75,6 +91,8 @@ impl SttOrchestrator {
             let mut key_lock = self.current_api_key.lock().await;
             *key_lock = Some(trimmed_key.to_string());
         }
+
+        self.update_key(trimmed_key).await;
 
         // Gracefully close any existing connection before establishing a new one
         self.stop().await;
@@ -107,8 +125,8 @@ impl SttOrchestrator {
         );
 
         // 1. Connect Interlocutor STT stream (tagged "interlocutor")
-        let interlocutor_client = DeepgramClient::connect_supervised(
-            trimmed_key,
+        let interlocutor_client = DeepgramClient::connect_supervised_shared(
+            self.shared_key.clone(),
             Some(url_to_use),
             "interlocutor",
             raw_tx.clone(),
@@ -118,7 +136,7 @@ impl SttOrchestrator {
 
         // 2. Connect Candidate STT stream (tagged "candidate")
         let candidate_client =
-            match DeepgramClient::connect_supervised(trimmed_key, Some(url_to_use), "candidate", raw_tx, sink).await {
+            match DeepgramClient::connect_supervised_shared(self.shared_key.clone(), Some(url_to_use), "candidate", raw_tx, sink).await {
                 Ok(c) => Some(c),
                 Err(e) => {
                     tracing::warn!(target: "ghostboard::stt", "Candidate STT connection fallback: {}", e);
@@ -244,6 +262,11 @@ impl SttOrchestrator {
             client.send_audio(pcm_bytes)?;
         }
         Ok(())
+    }
+
+    /// True when any Deepgram client object exists (connected or reconnecting).
+    pub async fn has_clients(&self) -> bool {
+        self.interlocutor_client.lock().await.is_some() || self.candidate_client.lock().await.is_some()
     }
 
     /// Checks if Deepgram is connected and active.

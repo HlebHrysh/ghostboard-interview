@@ -1,13 +1,41 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserByEmail, createSession, verifyPassword } from '@/lib/serverDb';
-import { validateOrigin, checkRateLimit, checkKeyRateLimit } from '@/lib/rateLimit';
+import crypto from 'crypto';
+import { getUserByEmail, createSession, verifyPassword, hashPassword } from '@/lib/serverDb';
+import { validateOrigin, checkRateLimit, checkKeyRateLimit, getClientIp } from '@/lib/rateLimit';
+import { corsPreflight, withCors } from '@/lib/cors';
+
+const INVALID_CREDENTIALS_MESSAGE = 'Invalid email or password';
+
+function invalidCredentials(req: NextRequest) {
+  return withCors(
+    req,
+    NextResponse.json(
+      { error: INVALID_CREDENTIALS_MESSAGE, code: 'INVALID_CREDENTIALS' },
+      { status: 401 }
+    ),
+    'POST, OPTIONS'
+  );
+}
+
+let dummyHashPromise: Promise<string> | null = null;
+function getDummyPasswordHash(): Promise<string> {
+  if (!dummyHashPromise) {
+    dummyHashPromise = hashPassword(crypto.randomBytes(24).toString('hex'));
+  }
+  return dummyHashPromise;
+}
+
+export async function OPTIONS(req: NextRequest) {
+  return corsPreflight(req, 'POST, OPTIONS');
+}
 
 /**
  * POST /api/auth/login
  * Body: { email, password, client?: 'web' | 'desktop' }
  *
  * Error codes (translated on the client):
- *  INVALID_EMAIL, PASSWORD_REQUIRED, USER_NOT_FOUND, PASSWORD_NOT_SET, WRONG_PASSWORD, RATE_LIMITED
+ *  INVALID_EMAIL, PASSWORD_REQUIRED, INVALID_CREDENTIALS (uniform 401 for unknown user /
+ *  wrong password / passwordless account — prevents enumeration), ACCOUNT_SUSPENDED, RATE_LIMITED
  *
  * - web: sets the httpOnly `ghostboard_session` cookie.
  * - desktop: returns the session token in the body (the Electron app runs from file://
@@ -17,7 +45,11 @@ import { validateOrigin, checkRateLimit, checkKeyRateLimit } from '@/lib/rateLim
 export async function POST(req: NextRequest) {
   try {
     if (!validateOrigin(req)) {
-      return NextResponse.json({ error: 'Origin mismatch', code: 'ORIGIN_MISMATCH' }, { status: 403 });
+      return withCors(
+        req,
+        NextResponse.json({ error: 'Origin mismatch', code: 'ORIGIN_MISMATCH' }, { status: 403 }),
+        'POST, OPTIONS'
+      );
     }
 
     const body = await req.json().catch(() => ({}));
@@ -27,54 +59,74 @@ export async function POST(req: NextRequest) {
     // Brute-force protection: max 10 login attempts per minute per IP
     const rateLimit = await checkRateLimit(req, 10, 60000, 'auth_login');
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: 'Too many attempts', code: 'RATE_LIMITED', retryAfterSec: rateLimit.retryAfterSec },
-        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+      return withCors(
+        req,
+        NextResponse.json(
+          { error: 'Too many attempts', code: 'RATE_LIMITED', retryAfterSec: rateLimit.retryAfterSec },
+          { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+        ),
+        'POST, OPTIONS'
       );
     }
 
     if (!email || typeof email !== 'string' || !email.includes('@') || email.length > 254) {
-      return NextResponse.json({ error: 'Invalid email', code: 'INVALID_EMAIL' }, { status: 400 });
+      return withCors(
+        req,
+        NextResponse.json({ error: 'Invalid email', code: 'INVALID_EMAIL' }, { status: 400 }),
+        'POST, OPTIONS'
+      );
     }
     if (!password || typeof password !== 'string' || password.length > 128) {
-      return NextResponse.json({ error: 'Password required', code: 'PASSWORD_REQUIRED' }, { status: 400 });
+      return withCors(
+        req,
+        NextResponse.json({ error: 'Password required', code: 'PASSWORD_REQUIRED' }, { status: 400 }),
+        'POST, OPTIONS'
+      );
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-    // P0-4: Account-level brute-force protection (max 5 login attempts per 15 minutes per email)
-    const emailRateLimit = await checkKeyRateLimit(normalizedEmail, 5, 15 * 60 * 1000, 'auth_login_email');
+    // Account brute-force protection keyed by (email, client IP) instead of email alone:
+    // an unauthenticated attacker (incl. one rotating spoofed X-Forwarded-For values) can
+    // no longer lock a legitimate user out of their own account, while a single source is
+    // still capped at 5 attempts / 15 min per account. IPs from forwarding headers are only
+    // trusted when TRUST_PROXY is set (see getClientIp).
+    const clientIp = getClientIp(req);
+    const pairKey = crypto.createHash('sha256').update(`${normalizedEmail}|${clientIp}`).digest('hex');
+    const emailRateLimit = await checkKeyRateLimit(pairKey, 5, 15 * 60 * 1000, 'auth_login_email_ip');
     if (!emailRateLimit.allowed) {
-      return NextResponse.json(
-        { error: 'Забагато спроб входу для цього облікового запису. Спробуйте через 15 хвилин.', code: 'RATE_LIMITED', retryAfterSec: emailRateLimit.retryAfterSec },
-        { status: 429, headers: { 'Retry-After': String(emailRateLimit.retryAfterSec) } }
+      return withCors(
+        req,
+        NextResponse.json(
+          { error: 'Too many attempts', code: 'RATE_LIMITED', retryAfterSec: emailRateLimit.retryAfterSec },
+          { status: 429, headers: { 'Retry-After': String(emailRateLimit.retryAfterSec) } }
+        ),
+        'POST, OPTIONS'
       );
     }
 
     const user = await getUserByEmail(normalizedEmail);
-    if (!user) {
-      // The UI asks the visitor whether they want to register instead.
-      return NextResponse.json({ error: 'User not found', code: 'USER_NOT_FOUND' }, { status: 404 });
+
+    // Always run a full scrypt verification (against a dummy hash for unknown users /
+    // passwordless accounts) so response timing does not reveal whether an account exists.
+    const storedHash = user?.passwordHash || (await getDummyPasswordHash());
+    const isPasswordValid = await verifyPassword(password, storedHash);
+
+    if (!user || !user.passwordHash || !isPasswordValid) {
+      // Uniform response: no USER_NOT_FOUND / WRONG_PASSWORD / PASSWORD_NOT_SET distinction
+      // (prevents account enumeration).
+      return invalidCredentials(req);
     }
 
+    // Only reveal suspension state to callers that proved knowledge of the password.
     if (user.isBanned) {
-      return NextResponse.json(
-        { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
-        { status: 403 }
+      return withCors(
+        req,
+        NextResponse.json(
+          { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
+          { status: 403 }
+        ),
+        'POST, OPTIONS'
       );
-    }
-
-    if (!user.passwordHash) {
-      // Legacy passwordless account or OAuth-only account. We must NOT let anyone set a
-      // password here without proving ownership of the email (that would be account takeover).
-      return NextResponse.json(
-        { error: 'This account has no password. Sign in with Google/GitHub.', code: 'PASSWORD_NOT_SET' },
-        { status: 403 }
-      );
-    }
-
-    const isPasswordValid = await verifyPassword(password, user.passwordHash);
-    if (!isPasswordValid) {
-      return NextResponse.json({ error: 'Wrong password', code: 'WRONG_PASSWORD' }, { status: 401 });
     }
 
     const session = await createSession(user.id, client === 'desktop' ? 'desktop' : 'web');
@@ -92,9 +144,13 @@ export async function POST(req: NextRequest) {
       maxAge: 30 * 24 * 60 * 60, // 30 days
       path: '/',
     });
-    return response;
+    return withCors(req, response, 'POST, OPTIONS');
   } catch (err: unknown) {
     console.error('Error during login:', err);
-    return NextResponse.json({ error: 'Login failed', code: 'SERVER_ERROR' }, { status: 500 });
+    return withCors(
+      req,
+      NextResponse.json({ error: 'Login failed', code: 'SERVER_ERROR' }, { status: 500 }),
+      'POST, OPTIONS'
+    );
   }
 }

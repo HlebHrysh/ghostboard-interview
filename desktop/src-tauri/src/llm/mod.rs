@@ -87,6 +87,11 @@ impl LlmOrchestrator {
         *conf = config;
     }
 
+    /// Whether a provider API key is currently configured.
+    pub async fn has_api_key(&self) -> bool {
+        !self.config.lock().await.api_key.trim().is_empty()
+    }
+
     /// Sets the preferred cascade mode ("hedged_race", "gemini_flash", "groq_llama").
     pub async fn set_cascade_mode(&self, mode: LlmCascadeMode) {
         {
@@ -661,6 +666,144 @@ impl LlmOrchestrator {
                 }
             }
         }
+    }
+
+    /// Explains a single clicked code line without interrupting the active HUD stream,
+    /// without mutating `recent_turns`, and without broadcasting onto `HudChannelState`.
+    pub async fn explain_line_direct(
+        &self,
+        line_text: &str,
+        code_context: Option<&str>,
+        code_lang: Option<&str>,
+        output_language: Option<String>,
+        helper_language: Option<String>,
+    ) -> Result<String, String> {
+        let trimmed_line: String = line_text.trim().chars().take(400).collect();
+        if trimmed_line.is_empty() {
+            return Err("Empty code line cannot be explained".to_string());
+        }
+
+        let mut config = {
+            let lock = self.config.lock().await;
+            lock.clone()
+        };
+
+        if config.api_key.trim().is_empty() {
+            crate::load_env_files();
+            if let Some(k) = std::env::var("GEMINI_API_KEY")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                config.provider = LlmProviderType::Gemini;
+                config.api_key = k;
+                config.model = GEMINI_FLASH_MODELS[0].to_string();
+                let mut conf_lock = self.config.lock().await;
+                *conf_lock = config.clone();
+            } else if let Some(k) = std::env::var("GROQ_API_KEY")
+                .ok()
+                .map(|s| s.trim().to_string())
+                .filter(|s| !s.is_empty())
+            {
+                config.provider = LlmProviderType::Groq;
+                config.api_key = k;
+                config.model = "llama-3.3-70b-versatile".to_string();
+                let mut conf_lock = self.config.lock().await;
+                *conf_lock = config.clone();
+            }
+        }
+        config.cascade_mode = *self.cascade_mode.lock().await;
+
+        let output_lang = match output_language {
+            Some(l) if !l.trim().is_empty() => Some(l),
+            _ => {
+                let lock = self.output_language.lock().await;
+                lock.clone()
+            }
+        };
+        let helper_lang = match helper_language {
+            Some(l) if !l.trim().is_empty() => Some(l),
+            _ => {
+                let lock = self.helper_language.lock().await;
+                lock.clone()
+            }
+        };
+        let candidate_profile_str = self.candidate_profile.lock().await.clone();
+
+        let lang_tag = code_lang
+            .map(|s| s.trim())
+            .filter(|s| !s.is_empty())
+            .unwrap_or("code");
+        let snippet: String = code_context
+            .unwrap_or_default()
+            .trim()
+            .chars()
+            .take(2000)
+            .collect();
+
+        let user_prompt = if snippet.is_empty() {
+            format!(
+                "Explain concisely (1-2 sentences, why it matters and its complexity/side effects if relevant) this single {} line:\n```\n{}\n```",
+                lang_tag, trimmed_line
+            )
+        } else {
+            format!(
+                "Explain concisely (1-2 sentences, why it matters and its complexity/side effects if relevant) this single {} line:\n`{}`\n\nSurrounding context ({}):\n```{}\n{}\n```",
+                lang_tag, trimmed_line, lang_tag, lang_tag, snippet
+            )
+        };
+
+        let system_prompt = build_system_prompt_with_options(
+            candidate_profile_str.as_deref(),
+            Some("explain_line"),
+            output_lang.as_deref(),
+            helper_lang.as_deref(),
+        );
+
+        let local_cancel = CancellationToken::new();
+
+        if !config.api_key.trim().is_empty() {
+            match self
+                .llm_client
+                .stream_answer(
+                    &config,
+                    &system_prompt,
+                    &user_prompt,
+                    local_cancel.clone(),
+                    |_| {},
+                )
+                .await
+            {
+                Ok(LlmStreamOutcome::Completed { full_text, .. }) if !full_text.trim().is_empty() => {
+                    return Ok(full_text.trim().to_string());
+                }
+                Ok(LlmStreamOutcome::Failed(err)) | Err(err) => {
+                    tracing::warn!(
+                        target: "ghostboard::llm",
+                        error = %err,
+                        "Native explain_line_direct failed, trying backend fallback"
+                    );
+                }
+                _ => {}
+            }
+        }
+
+        // Disconnected HudChannelState ensures the fallback SSE call never broadcasts onto the HUD.
+        let isolated_hud = HudChannelState::new();
+        stream_from_local_nextjs_backend(
+            user_prompt,
+            Some("explain_line".to_string()),
+            output_lang,
+            helper_lang,
+            None,
+            None,
+            "q-explain-line".to_string(),
+            isolated_hud,
+            local_cancel,
+        )
+        .await
+        .map(|s| s.trim().to_string())
+        .map_err(|e| format!("Failed to explain code line: {}", e))
     }
 }
 

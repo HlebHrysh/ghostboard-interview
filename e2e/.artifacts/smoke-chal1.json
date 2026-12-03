@@ -1,0 +1,273 @@
+{
+  "summary": {
+    "total": 5,
+    "passed": 5,
+    "failed": 0,
+    "byTier": {
+      "smoke": {
+        "total": 5,
+        "passed": 5,
+        "failed": 0
+      }
+    },
+    "baseUrl": "http://localhost:3001",
+    "mode": "strict"
+  },
+  "startedAt": "2026-12-03T10:51:13.827Z",
+  "finishedAt": "2026-12-03T10:51:41.726Z",
+  "durationMs": 27898,
+  "results": [
+    {
+      "id": "SMOKE-01",
+      "tier": "smoke",
+      "feature": "Infrastructure",
+      "name": "GET /api/health and GET /api/demo-videos return valid 200 JSON contracts",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "api",
+        "health",
+        "demo-videos"
+      ],
+      "status": "PASS",
+      "durationMs": 2801,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": []
+      }
+    },
+    {
+      "id": "SMOKE-02",
+      "tier": "smoke",
+      "feature": "Landing & Shell",
+      "name": "Desktop (1440x900) \"/\" renders cleanly with deep-black canvas, RGB accents, zero overflow, and screenshot",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "desktop",
+        "visual",
+        "landing"
+      ],
+      "status": "PASS",
+      "durationMs": 2365,
+      "diagnostics": {
+        "consoleErrors": [
+          {
+            "text": "Can't perform a React state update on a component that hasn't mounted yet. This indicates that you have a side-effect in your render function that asynchronously tries to update the component. Move this work to useEffect instead.",
+            "timestamp": 1796295083815.85,
+            "stackTrace": {
+              "callFrames": [
+                {
+                  "functionName": "error",
+                  "scriptId": "20",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_1e8vcs8._.js",
+                  "lineNumber": 1052,
+                  "columnNumber": 31
+                },
+                {
+                  "functionName": "",
+                  "scriptId": "19",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_compiled_react-dom_096_9a-._.js",
+                  "lineNumber": 9968,
+                  "columnNumber": 28
+                },
+                {
+                  "functionName": "runWithFiberInDEV",
+                  "scriptId": "19",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_compiled_react-dom_096_9a-._.js",
+                  "lineNumber": 760,
+                  "columnNumber": 73
+                },
+                {
+                  "functionName": "warnAboutUpdateOnNotYetMountedFiberInDEV",
+                  "scriptId": "19",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_compiled_react-dom_096_9a-._.js",
+                  "lineNumber": 9967,
+                  "columnNumber": 16
+                },
+                {
+                  "functionName": "getRootForUpdatedFiber",
+                  "scriptId": "19",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_compiled_react-dom_096_9a-._.js",
+                  "lineNumber": 2776,
+                  "columnNumber": 131
+                },
+                {
+                  "functionName": "enqueueConcurrentHookUpdate",
+                  "scriptId": "19",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_compiled_react-dom_096_9a-._.js",
+                  "lineNumber": 2757,
+                  "columnNumber": 15
+                },
+                {
+                  "functionName": "dispatchOptimisticSetState",
+                  "scriptId": "19",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_compiled_react-dom_096_9a-._.js",
+                  "lineNumber": 5467,
+                  "columnNumber": 37
+                },
+                {
+                  "functionName": "startTransition",
+                  "scriptId": "19",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_compiled_react-dom_096_9a-._.js",
+                  "lineNumber": 5273,
+                  "columnNumber": 8
+                },
+                {
+                  "functionName": "nextDispatch",
+                  "scriptId": "21",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_client_0_90u2t._.js",
+                  "lineNumber": 15287,
+                  "columnNumber": 12
+                },
+                {
+                  "functionName": "dispatchAppRouterAction",
+                  "scriptId": "21",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_client_0_90u2t._.js",
+                  "lineNumber": 15247,
+                  "columnNumber": 4
+                },
+                {
+                  "functionName": "",
+                  "scriptId": "21",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_client_0_90u2t._.js",
+                  "lineNumber": 1260,
+                  "columnNumber": 60
+                },
+                {
+                  "functionName": "startTransition",
+                  "scriptId": "23",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_compiled_1amofcm._.js",
+                  "lineNumber": 1504,
+                  "columnNumber": 30
+                },
+                {
+                  "functionName": "hmrRefresh",
+                  "scriptId": "21",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_client_0_90u2t._.js",
+                  "lineNumber": 1259,
+                  "columnNumber": 39
+                },
+                {
+                  "functionName": "",
+                  "scriptId": "21",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_client_0_90u2t._.js",
+                  "lineNumber": 16075,
+                  "columnNumber": 63
+                },
+                {
+                  "functionName": "startTransition",
+                  "scriptId": "23",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_compiled_1amofcm._.js",
+                  "lineNumber": 1504,
+                  "columnNumber": 30
+                },
+                {
+                  "functionName": "processMessage",
+                  "scriptId": "21",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_client_0_90u2t._.js",
+                  "lineNumber": 16074,
+                  "columnNumber": 43
+                },
+                {
+                  "functionName": "handleMessage",
+                  "scriptId": "21",
+                  "url": "http://localhost:3001/_next/static/chunks/node_modules_next_dist_client_0_90u2t._.js",
+                  "lineNumber": 16383,
+                  "columnNumber": 51
+                }
+              ]
+            }
+          }
+        ],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": []
+      }
+    },
+    {
+      "id": "SMOKE-03",
+      "tier": "smoke",
+      "feature": "Responsive Layout",
+      "name": "Mobile (390x844 and 320x568) \"/\" maintains zero horizontal overflow and zero landmark overlaps",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "mobile",
+        "responsive"
+      ],
+      "status": "PASS",
+      "durationMs": 2329,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": []
+      }
+    },
+    {
+      "id": "SMOKE-04",
+      "tier": "smoke",
+      "feature": "Interactive Controls & Motion",
+      "name": "ThemeToggle, LangDropdown, FAQ accordion respond to real clicks and reduced-motion disables decorative CSS animations",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "interaction",
+        "theme",
+        "i18n",
+        "reduced-motion"
+      ],
+      "status": "PASS",
+      "durationMs": 4657,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": [
+          {
+            "url": "http://localhost:3001/api/auth/session",
+            "method": "GET",
+            "type": "Fetch",
+            "errorText": "net::ERR_ABORTED",
+            "canceled": true,
+            "requestId": "50703.120",
+            "timestamp": 1796295089249
+          }
+        ]
+      }
+    },
+    {
+      "id": "SMOKE-05",
+      "tier": "smoke",
+      "feature": "Auth & Proxy Guard",
+      "name": "Unauthenticated /profile redirects to /auth/login?from=/profile; CDP-injected session cookie loads /profile with 200",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "auth",
+        "proxy"
+      ],
+      "status": "PASS",
+      "durationMs": 10387,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": [
+          {
+            "url": "http://localhost:3001/api/auth/session",
+            "method": "GET",
+            "type": "Fetch",
+            "errorText": "net::ERR_ABORTED",
+            "canceled": true,
+            "requestId": "51063.195",
+            "timestamp": 1796295093580
+          }
+        ]
+      }
+    }
+  ]
+}

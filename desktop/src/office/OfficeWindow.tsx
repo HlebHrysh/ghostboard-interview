@@ -1,10 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { apiFetch, type UserProfileData } from '../lib/apiClient';
 import { markDemoPending } from '../lib/demoInterview';
-import {
-  useDesktopSettings,
-  type DesktopSettings,
-} from '../lib/desktopSettings';
+import { useDesktopSettings } from '../lib/desktopSettings';
 import {
   buildCandidateSystemPrompt,
   getStoredProfile,
@@ -31,8 +28,8 @@ export interface OfficeWindowProps {
   onStartHud?: (mode?: CopilotMode) => void;
 }
 
-function buildCustomInstructions(settings: DesktopSettings): string {
-  return settings.customInstructions.trim();
+function buildCustomInstructions(customInstructions: string): string {
+  return customInstructions.trim();
 }
 
 function buildCleanSttStack(profile: CandidateProfile): string | null {
@@ -77,7 +74,7 @@ export const OfficeWindow: React.FC<OfficeWindowProps> = ({
             : settings.hintLanguage;
 
       const baseProfile = buildCandidateSystemPrompt(profile);
-      const custom = buildCustomInstructions(settings);
+      const custom = buildCustomInstructions(settings.customInstructions);
       const candidateProfile = custom ? `${baseProfile}\n\n${custom}` : baseProfile;
 
       void setAiPreferences({

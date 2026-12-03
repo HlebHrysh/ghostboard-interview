@@ -60,24 +60,21 @@ jobs:
         working-directory: desktop
         run: npm ci
 
-      # Prepare Signing Keys & Graceful Fallback for Matrix Build
-      - name: Configure Tauri Signing Key & Environment
+      # Verify updater signing key honestly: never generate incompatible random fallback keys.
+      - name: Validate Tauri Updater Signing Key
         shell: bash
-        working-directory: desktop
         env:
           SIGNING_KEY_SECRET: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
-          SIGNING_PASSWORD_SECRET: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         run: |
           if [ -n "$SIGNING_KEY_SECRET" ]; then
             echo "Production TAURI_SIGNING_PRIVATE_KEY detected in GitHub Secrets."
-            echo "TAURI_SIGNING_PRIVATE_KEY=$SIGNING_KEY_SECRET" >> $GITHUB_ENV
-            echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=$SIGNING_PASSWORD_SECRET" >> $GITHUB_ENV
+            echo "TAURI_DISABLE_UPDATER_ARTIFACTS=false" >> "$GITHUB_ENV"
+          elif [[ "${GITHUB_REF:-}" == refs/tags/v* ]]; then
+            echo "::error::TAURI_SIGNING_PRIVATE_KEY secret is required to sign tagged release updater artifacts."
+            exit 1
           else
-            echo "TAURI_SIGNING_PRIVATE_KEY secret is not configured; generating ephemeral keypair for matrix build fallback..."
-            mkdir -p /tmp/tauri-keys
-            node ./node_modules/.bin/tauri signer generate --ci -p "" -w /tmp/tauri-keys/ephemeral.key
-            echo "TAURI_SIGNING_PRIVATE_KEY=$(cat /tmp/tauri-keys/ephemeral.key)" >> $GITHUB_ENV
-            echo "TAURI_SIGNING_PRIVATE_KEY_PASSWORD=" >> $GITHUB_ENV
+            echo "::warning::TAURI_SIGNING_PRIVATE_KEY secret is not configured; skipping updater artifact signatures for dry-run dispatch build."
+            echo "TAURI_DISABLE_UPDATER_ARTIFACTS=true" >> "$GITHUB_ENV"
           fi
 
       # Prepare Optional Code Signing for macOS (Apple Developer ID & Notarytool)
@@ -88,13 +85,13 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
           echo "Setting up temporary keychain for macOS code signing..."
-          KEYCHAIN_PATH=$RUNNER_TEMP/build.keychain
-          security create-keychain -p "" $KEYCHAIN_PATH
-          security set-keychain-settings -lut 21600 $KEYCHAIN_PATH
-          security unlock-keychain -p "" $KEYCHAIN_PATH
+          KEYCHAIN_PATH="$RUNNER_TEMP/build.keychain"
+          security create-keychain -p "" "$KEYCHAIN_PATH"
+          security set-keychain-settings -lut 21600 "$KEYCHAIN_PATH"
+          security unlock-keychain -p "" "$KEYCHAIN_PATH"
           echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/certificate.p12"
-          security import "$RUNNER_TEMP/certificate.p12" -k $KEYCHAIN_PATH -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
-          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" $KEYCHAIN_PATH
+          security import "$RUNNER_TEMP/certificate.p12" -k "$KEYCHAIN_PATH" -P "$APPLE_CERTIFICATE_PASSWORD" -T /usr/bin/codesign
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "" "$KEYCHAIN_PATH"
           security list-keychains -d user -s "$KEYCHAIN_PATH" $(security list-keychains -d user | tr -d '"')
           security default-keychain -s "$KEYCHAIN_PATH"
 
@@ -104,20 +101,25 @@ jobs:
         shell: bash
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
-          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
           echo "Decoding Windows Authenticode certificate..."
           echo "$WINDOWS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.pfx"
-          echo "WINDOWS_CERTIFICATE_PATH=$RUNNER_TEMP/cert.pfx" >> $GITHUB_ENV
+          echo "WINDOWS_CERTIFICATE_PATH=$RUNNER_TEMP/cert.pfx" >> "$GITHUB_ENV"
 
-      # Compile, Package & Build Tauri v2 Artifacts (including Updater Bundles)
+      # Compile, Package & Build Tauri v2 Artifacts
       - name: Build Tauri v2 Desktop Bundle
+        shell: bash
         working-directory: desktop
-        run: ${{ matrix.build-cmd }}
+        run: |
+          if [ "${TAURI_DISABLE_UPDATER_ARTIFACTS:-false}" = "true" ]; then
+            ${{ matrix.build-cmd }} -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          else
+            ${{ matrix.build-cmd }}
+          fi
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAURI_SIGNING_PRIVATE_KEY: ${{ env.TAURI_SIGNING_PRIVATE_KEY }}
-          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ env.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
           # macOS Apple Notarytool
           APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
           APPLE_ID: ${{ secrets.APPLE_ID }}
@@ -126,12 +128,19 @@ jobs:
           # Windows Code Signing (set via GITHUB_ENV when WINDOWS_CERTIFICATE secret exists)
           WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
 
-      # Compute SHA-256 Checksums for Release & Updater Artifacts
+      - name: Cleanup macOS Temporary Keychain
+        if: always() && matrix.platform == 'mac' && secrets.APPLE_CERTIFICATE != ''
+        shell: bash
+        run: |
+          security delete-keychain "$RUNNER_TEMP/build.keychain" || true
+          rm -f "$RUNNER_TEMP/certificate.p12"
+
+      # Compute SHA-256 Checksums for Bundle & Updater Artifacts
       - name: Generate Checksums & Consolidate Artifacts
         shell: bash
         run: |
           mkdir -p release-artifacts
-          find desktop/src-tauri/target -type f \( \
+          find desktop/src-tauri/target -path "*/bundle/*" -type f \( \
             -name "*.AppImage" -o \
             -name "*.deb" -o \
             -name "*.exe" -o \
@@ -139,30 +148,154 @@ jobs:
             -name "*.dmg" -o \
             -name "*.tar.gz" -o \
             -name "*.zip" -o \
-            -name "*.sig" -o \
-            -name "latest.json" \
+            -name "*.sig" \
           \) -exec cp {} release-artifacts/ \;
           cd release-artifacts
           for f in *; do
             if [ -f "$f" ]; then
-              sha256sum "$f" >> SHA256SUMS-${{ matrix.platform }}.txt
+              sha256sum "$f" >> "SHA256SUMS-${{ matrix.platform }}.txt"
             fi
           done
-          cat SHA256SUMS-${{ matrix.platform }}.txt || true
+          cat "SHA256SUMS-${{ matrix.platform }}.txt" || true
 
       - name: Upload Artifacts to Action Run
         uses: actions/upload-artifact@v4
         with:
           name: ghostboard-${{ matrix.platform }}-tauri-bundle
-          path: |
-            release-artifacts/*.dmg
-            release-artifacts/*.exe
-            release-artifacts/*.msi
-            release-artifacts/*.AppImage
-            release-artifacts/*.deb
-            release-artifacts/*.tar.gz
-            release-artifacts/*.zip
-            release-artifacts/*.sig
-            release-artifacts/latest.json
-            release-artifacts/SHA256SUMS-*.txt
+          path: release-artifacts/*
           if-no-files-found: warn
+
+  publish-release:
+    name: Generate Updater Manifest & Publish Release
+    needs: release
+    runs-on: ubuntu-22.04
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout Source Code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js 20.x
+        uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Download Built Platform Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          pattern: ghostboard-*-tauri-bundle
+          path: release-artifacts
+          merge-multiple: true
+
+      - name: Consolidate Checksums & Generate latest.json
+        run: |
+          node - <<'EOF'
+          const fs = require('node:fs');
+          const path = require('node:path');
+
+          const dir = path.resolve('release-artifacts');
+          if (!fs.existsSync(dir)) {
+            console.error('release-artifacts directory missing');
+            process.exit(1);
+          }
+
+          const entries = fs.readdirSync(dir).sort();
+          const tauriConf = JSON.parse(fs.readFileSync('desktop/src-tauri/tauri.conf.json', 'utf8'));
+          const refName = process.env.GITHUB_REF_NAME || '';
+          const isTag = (process.env.GITHUB_REF || '').startsWith('refs/tags/v');
+          const version = isTag ? refName.replace(/^v/, '') : tauriConf.version;
+          const tag = isTag ? refName : `v${version}`;
+          const repo = process.env.GITHUB_REPOSITORY || 'HlebHrysh/ghostboard-interview';
+          const downloadBase = `https://github.com/${repo}/releases/download/${tag}`;
+
+          // Consolidate per-platform SHA256SUMS
+          const checksumFiles = entries.filter((f) => /^SHA256SUMS-.*\.txt$/.test(f));
+          if (checksumFiles.length > 0) {
+            const combined = checksumFiles
+              .map((f) => fs.readFileSync(path.join(dir, f), 'utf8').trim())
+              .filter(Boolean)
+              .join('\n');
+            fs.writeFileSync(path.join(dir, 'SHA256SUMS.txt'), combined + '\n');
+          }
+
+          const sigSet = new Set(entries.filter((f) => f.endsWith('.sig')));
+          const readSig = (file) => fs.readFileSync(path.join(dir, `${file}.sig`), 'utf8').trim();
+          const hasSig = (file) => sigSet.has(`${file}.sig`);
+          const pickSigned = (predicates) => {
+            for (const pred of predicates) {
+              const match = entries.find((f) => !f.endsWith('.sig') && pred(f) && hasSig(f));
+              if (match) return match;
+            }
+            return null;
+          };
+
+          const platforms = {};
+
+          const macBundle = pickSigned([(f) => f.endsWith('.app.tar.gz')]);
+          if (macBundle) {
+            const entry = {
+              signature: readSig(macBundle),
+              url: `${downloadBase}/${encodeURIComponent(macBundle)}`,
+            };
+            platforms['darwin-aarch64'] = entry;
+            platforms['darwin-x86_64'] = entry;
+          }
+
+          const winBundle = pickSigned([
+            (f) => f.endsWith('.nsis.zip'),
+            (f) => f.endsWith('-setup.exe'),
+            (f) => f.endsWith('.msi'),
+          ]);
+          if (winBundle) {
+            platforms['windows-x86_64'] = {
+              signature: readSig(winBundle),
+              url: `${downloadBase}/${encodeURIComponent(winBundle)}`,
+            };
+          }
+
+          const linuxBundle = pickSigned([
+            (f) => f.endsWith('.AppImage.tar.gz'),
+            (f) => f.endsWith('.AppImage'),
+          ]);
+          if (linuxBundle) {
+            platforms['linux-x86_64'] = {
+              signature: readSig(linuxBundle),
+              url: `${downloadBase}/${encodeURIComponent(linuxBundle)}`,
+            };
+          }
+
+          if (Object.keys(platforms).length > 0) {
+            const manifest = {
+              version,
+              notes: `Ghostboard Desktop v${version}`,
+              pub_date: new Date().toISOString(),
+              platforms,
+            };
+            fs.writeFileSync(path.join(dir, 'latest.json'), JSON.stringify(manifest, null, 2) + '\n');
+            console.log('Generated latest.json for platforms:', Object.keys(platforms).join(', '));
+          } else if (isTag) {
+            console.error('No signed updater bundles found for tagged release.');
+            process.exit(1);
+          } else {
+            console.log('Skipping latest.json generation: unsigned dry-run build.');
+          }
+          EOF
+
+      - name: Upload Consolidated Release Bundle
+        uses: actions/upload-artifact@v4
+        with:
+          name: ghostboard-release-bundle
+          path: release-artifacts/*
+          if-no-files-found: error
+
+      - name: Publish GitHub Release & Updater Manifest
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Ghostboard Desktop $TAG" --generate-notes
+          fi
+          gh release upload "$TAG" release-artifacts/* --clobber

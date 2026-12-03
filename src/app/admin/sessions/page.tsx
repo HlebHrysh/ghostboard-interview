@@ -161,8 +161,8 @@ export default function AdminSessions() {
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-black font-mono text-white tracking-wider uppercase flex items-center gap-3">
-            <span>Interview Recordings</span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-white/10 text-zinc-300 font-normal">
+            <span className="gb-crimson-display">Interview Recordings</span>
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-red-500/15 border border-red-500/25 text-red-200 font-normal">
               {filteredSessions.length} of {totalSessions}
             </span>
           </h1>
@@ -222,7 +222,7 @@ export default function AdminSessions() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Пошук за email кандидата або темою співбесіди..."
-            className="w-full bg-black/40 border border-white/10 rounded-2xl py-2.5 pl-10 pr-4 text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-white/50 transition-all"
+            className="w-full bg-black/40 border border-white/10 rounded-2xl py-2.5 pl-10 pr-4 text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-red-500/50 transition-all"
           />
         </div>
 

@@ -240,11 +240,15 @@ export const TopIsland = memo(function TopIsland({
                   ? 'Слухаю'
                   : 'Аудіо пауза'}
             </span>
-            <span className="text-zinc-500">|</span>
-            <span className="inline-flex items-center gap-0.5 text-emerald-300 tabular-nums">
-              <Zap size={10} />
-              {typeof ttftMs === 'number' && ttftMs > 0 ? `${ttftMs}ms` : '180ms'}
-            </span>
+            {typeof ttftMs === 'number' && ttftMs > 0 && (
+              <>
+                <span className="text-zinc-500">|</span>
+                <span className="inline-flex items-center gap-0.5 text-emerald-300 tabular-nums">
+                  <Zap size={10} />
+                  {`${ttftMs}ms`}
+                </span>
+              </>
+            )}
           </div>
         )}
       </div>

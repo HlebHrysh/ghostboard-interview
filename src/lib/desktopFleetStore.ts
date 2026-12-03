@@ -1,4 +1,9 @@
 import { createHash } from 'crypto';
+import {
+  BoundedCache,
+  getOperationalRedis,
+  getOrCreateGlobalBoundedCache,
+} from './boundedCache';
 
 export interface DesktopNode {
   nodeId: string;
@@ -30,17 +35,119 @@ export interface DesktopFleetStats {
   activeVersions: Record<string, number>;
 }
 
-// In-memory global store to survive hot-reloading in dev
-const g = globalThis as unknown as {
-  __desktopNodes?: Map<string, DesktopNode>;
-};
-
-const desktopNodes = g.__desktopNodes || (g.__desktopNodes = new Map<string, DesktopNode>());
+const FLEET_TTL_SEC = 86_400; // 24 hours
+const FLEET_MAX_AGE_MS = FLEET_TTL_SEC * 1000;
+const REDIS_FLEET_KEY = 'ghostboard:desktop:fleet';
+const HYDRATE_THROTTLE_MS = 2_000;
 
 // 45 seconds timeout before considering node offline
 const NODE_OFFLINE_THRESHOLD_MS = 45000;
 // Maximum nodes stored in memory to prevent memory exhaustion DoS
 export const MAX_DESKTOP_NODES = 2500;
+
+const desktopNodes = getOrCreateGlobalBoundedCache<string, DesktopNode>(
+  '__desktopNodes',
+  {
+    maxEntries: MAX_DESKTOP_NODES,
+    ttlMs: FLEET_MAX_AGE_MS,
+  }
+);
+
+const deletedTombstones = new BoundedCache<string, number>({
+  maxEntries: 1_000,
+  ttlMs: 15_000,
+});
+
+let lastFleetHydrateAt = 0;
+
+async function persistDesktopNodeToRedis(node: DesktopNode): Promise<void> {
+  const redis = getOperationalRedis();
+  if (!redis) return;
+  try {
+    await redis.hset(REDIS_FLEET_KEY, { [node.nodeId]: JSON.stringify(node) });
+    await redis.expire(REDIS_FLEET_KEY, FLEET_TTL_SEC);
+  } catch {
+    // Non-blocking fallback to L1 memory
+  }
+}
+
+async function deleteDesktopNodeFromRedis(nodeId: string): Promise<void> {
+  const redis = getOperationalRedis();
+  if (!redis) return;
+  try {
+    await redis.hdel(REDIS_FLEET_KEY, nodeId);
+  } catch {
+    // Non-blocking fallback
+  }
+}
+
+function parseDesktopNode(raw: unknown): DesktopNode | null {
+  if (!raw) return null;
+  let parsed: unknown = raw;
+  if (typeof raw === 'string') {
+    try {
+      parsed = JSON.parse(raw);
+    } catch {
+      return null;
+    }
+  }
+  if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+    return null;
+  }
+  const obj = parsed as Partial<DesktopNode>;
+  if (
+    typeof obj.nodeId !== 'string' ||
+    typeof obj.userId !== 'string' ||
+    typeof obj.lastSeen !== 'number'
+  ) {
+    return null;
+  }
+  return obj as DesktopNode;
+}
+
+export async function hydrateDesktopFleetFromRedis(force = false): Promise<void> {
+  const redis = getOperationalRedis();
+  if (!redis) return;
+
+  const now = Date.now();
+  if (!force && now - lastFleetHydrateAt < HYDRATE_THROTTLE_MS) {
+    return;
+  }
+  lastFleetHydrateAt = now;
+
+  try {
+    const hash = await redis.hgetall<Record<string, DesktopNode | string>>(
+      REDIS_FLEET_KEY
+    );
+    if (!hash || typeof hash !== 'object') return;
+
+    const staleIds: string[] = [];
+    for (const [id, rawVal] of Object.entries(hash)) {
+      const remote = parseDesktopNode(rawVal);
+      if (!remote) {
+        staleIds.push(id);
+        continue;
+      }
+      if (deletedTombstones.has(remote.nodeId)) {
+        continue;
+      }
+      if (now - remote.lastSeen > FLEET_MAX_AGE_MS) {
+        staleIds.push(id);
+        continue;
+      }
+      const local = desktopNodes.peek(remote.nodeId);
+      if (!local || remote.lastSeen >= local.lastSeen) {
+        desktopNodes.setSilent(remote.nodeId, remote);
+      }
+    }
+
+    if (staleIds.length > 0) {
+      await redis.hdel(REDIS_FLEET_KEY, ...staleIds).catch(() => {});
+    }
+  } catch {
+    // Non-blocking fallback to L1 memory
+  }
+}
 
 function enforceStoreCapacity(now: number) {
   if (desktopNodes.size < MAX_DESKTOP_NODES) return;
@@ -65,7 +172,7 @@ function enforceStoreCapacity(now: number) {
   }
 }
 
-export function registerOrUpdateDesktopNode(data: {
+export interface RegisterDesktopNodeInput {
   nodeId?: string;
   userId: string;
   userEmail: string;
@@ -78,11 +185,14 @@ export function registerOrUpdateDesktopNode(data: {
   micStatus?: 'active' | 'muted' | 'error';
   audioLatencyMs?: number;
   ip?: string;
-}): DesktopNode {
+}
+
+function upsertLocalDesktopNode(data: RegisterDesktopNodeInput): DesktopNode {
   const now = Date.now();
   // If no nodeId provided, generate deterministic or random node ID
   const nodeId = data.nodeId || createHash('sha256').update(`${data.userId}-${data.platform}-${data.ip || ''}`).digest('hex').slice(0, 12);
 
+  deletedTombstones.delete(nodeId);
   const existing = desktopNodes.get(nodeId);
 
   const node: DesktopNode = {
@@ -110,11 +220,48 @@ export function registerOrUpdateDesktopNode(data: {
   return node;
 }
 
+export function registerOrUpdateDesktopNode(data: RegisterDesktopNodeInput): DesktopNode {
+  const node = upsertLocalDesktopNode(data);
+  void persistDesktopNodeToRedis(node);
+  return node;
+}
+
+export async function registerOrUpdateDesktopNodeAsync(
+  data: RegisterDesktopNodeInput
+): Promise<DesktopNode> {
+  const node = upsertLocalDesktopNode(data);
+  await persistDesktopNodeToRedis(node);
+  return node;
+}
+
 export function removeDesktopNode(nodeId: string): boolean {
-  return desktopNodes.delete(nodeId);
+  deletedTombstones.set(nodeId, Date.now());
+  const removed = desktopNodes.delete(nodeId);
+  void deleteDesktopNodeFromRedis(nodeId);
+  return removed;
+}
+
+export async function removeDesktopNodeAsync(nodeId: string): Promise<boolean> {
+  deletedTombstones.set(nodeId, Date.now());
+  const removedLocal = desktopNodes.delete(nodeId);
+  let removedRemote = false;
+  const redis = getOperationalRedis();
+  if (redis) {
+    try {
+      removedRemote = (await redis.hdel(REDIS_FLEET_KEY, nodeId)) > 0;
+    } catch {
+      // Best-effort remote removal
+    }
+  }
+  return removedLocal || removedRemote;
 }
 
 export function getDesktopNode(nodeId: string): DesktopNode | undefined {
+  return desktopNodes.get(nodeId);
+}
+
+export async function getDesktopNodeAsync(nodeId: string): Promise<DesktopNode | undefined> {
+  await hydrateDesktopFleetFromRedis();
   return desktopNodes.get(nodeId);
 }
 
@@ -129,6 +276,11 @@ export function listDesktopNodes(): DesktopNode[] {
     if (!aOnline && bOnline) return 1;
     return b.lastSeen - a.lastSeen;
   });
+}
+
+export async function listDesktopNodesAsync(): Promise<DesktopNode[]> {
+  await hydrateDesktopFleetFromRedis();
+  return listDesktopNodes();
 }
 
 export function getDesktopFleetStats(): DesktopFleetStats {
@@ -174,11 +326,17 @@ export function getDesktopFleetStats(): DesktopFleetStats {
   };
 }
 
+export async function getDesktopFleetStatsAsync(): Promise<DesktopFleetStats> {
+  await hydrateDesktopFleetFromRedis();
+  return getDesktopFleetStats();
+}
+
 export function cleanupStaleDesktopNodes(maxAgeMs = 24 * 60 * 60 * 1000) {
   const now = Date.now();
   for (const [id, node] of desktopNodes.entries()) {
     if (now - node.lastSeen > maxAgeMs) {
       desktopNodes.delete(id);
+      void deleteDesktopNodeFromRedis(id);
     }
   }
 }

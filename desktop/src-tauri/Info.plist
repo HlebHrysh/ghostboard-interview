@@ -12,6 +12,7 @@
             <key>CFBundleURLSchemes</key>
             <array>
                 <string>copilot</string>
+                <string>ghostboard</string>
             </array>
         </dict>
     </array>

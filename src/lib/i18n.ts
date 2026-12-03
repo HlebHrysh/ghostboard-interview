@@ -766,6 +766,7 @@ export const TRANSLATIONS: Record<SupportedLocale, Translations> = {
   ua, en, pl, de, fr, es, pt, it, cs, nl,
 };
 
-export function getTranslations(locale: SupportedLocale): Translations {
-  return TRANSLATIONS[locale] || TRANSLATIONS['en'];
+export function getTranslations(locale: SupportedLocale | string): Translations {
+  if (locale === 'uk') return TRANSLATIONS.ua;
+  return TRANSLATIONS[locale as SupportedLocale] || TRANSLATIONS['en'];
 }

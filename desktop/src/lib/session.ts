@@ -10,8 +10,8 @@
  *  - clicking a message selects that answer in the teleprompter (`select`).
  */
 
-import { parseAnswer, stripQuestionContext } from './answerParser';
-import { matchSpokenTranscriptToPillars } from './voiceAnchorTracker';
+import { parseAnswer, stripQuestionContext } from '@shared/answerParser';
+import { matchSpokenTranscriptToPillars } from '@shared/voiceAnchorTracker';
 
 export type MessageSpeaker = 'interviewer' | 'candidate' | 'manual';
 
@@ -25,6 +25,12 @@ export interface ChatMessage {
 
 export type AnswerStatus = 'streaming' | 'done' | 'error';
 export type AnswerSource = 'auto' | 'manual' | 'screen' | 'demo';
+
+export interface LineExplanationEntry {
+  status: 'loading' | 'done' | 'error';
+  text?: string;
+  error?: string;
+}
 
 export interface AnswerEntry {
   id: string;
@@ -46,7 +52,7 @@ export interface AnswerEntry {
   activePillarIndex?: number;
   followUpTrap?: { question: string; answer: string };
   isContinuationMerged?: boolean;
-  lineExplanations?: Record<number, string>;
+  lineExplanations?: Record<string, LineExplanationEntry>;
 }
 
 export interface PendingAsk {
@@ -100,7 +106,7 @@ export type SessionAction =
   | { type: 'togglePause' }
   | { type: 'clear' }
   | { type: 'togglePillar'; answerId: string; pillarIndex: number }
-  | { type: 'setLineExplanation'; answerId: string; lineIndex: number; explanation: string };
+  | { type: 'setLineExplanation'; answerId: string; lineKey: string; entry: LineExplanationEntry };
 
 const norm = (s: string) =>
   s
@@ -473,7 +479,7 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       const idx = findAnswerIndex(state, action.answerId);
       if (idx < 0) return state;
       const entry = state.answers[idx];
-      const lineExplanations = { ...(entry.lineExplanations || {}), [action.lineIndex]: action.explanation };
+      const lineExplanations = { ...(entry.lineExplanations || {}), [action.lineKey]: action.entry };
       const answers = state.answers.slice();
       answers[idx] = { ...entry, lineExplanations };
       return { ...state, answers };

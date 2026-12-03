@@ -17,6 +17,7 @@ import {
   TrendingUp,
 } from "lucide-react";
 import { toast } from "sonner";
+import { BILLING_PLANS } from "@/lib/billing/plans";
 
 interface EnrichedPaymentItem {
   id: string;
@@ -175,7 +176,7 @@ export default function AdminRevenue() {
               p.status !== "failed" &&
               p.plan.toLowerCase().includes("pro"),
           )
-          .reduce((acc, p) => acc + (p.amountUsdCents || 1500), 0)) / 100;
+          .reduce((acc, p) => acc + (p.amountUsdCents || BILLING_PLANS.pro_monthly.monthlyEquivalentMinor.USD), 0)) / 100;
 
     const computedUahGross =
       summary?.currencyBreakdown?.UAH?.grossMinor ??
@@ -312,8 +313,8 @@ export default function AdminRevenue() {
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-black font-mono text-white tracking-wider uppercase flex flex-wrap items-center gap-3">
-            <span>Multi-Gateway Revenue Ledger</span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/10 text-emerald-300 font-bold border border-emerald-500/25">
+            <span className="gb-crimson-display">Multi-Gateway Revenue Ledger</span>
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-red-500/15 text-red-200 font-bold border border-red-500/30">
               ${grossUsd.toFixed(2)} USD Normalized
             </span>
           </h1>
@@ -347,7 +348,7 @@ export default function AdminRevenue() {
               {summary?.refundedTransactions ?? 0} refunded
             </div>
           </div>
-          <div className="p-3 rounded-2xl bg-emerald-500/10 border border-emerald-500/20 text-emerald-400">
+          <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/25 text-red-400">
             <DollarSign className="w-6 h-6" />
           </div>
         </div>
@@ -428,7 +429,7 @@ export default function AdminRevenue() {
                     {stat.count} tx
                   </div>
                 </div>
-                <div className="text-xs font-bold text-emerald-300">
+                <div className="text-xs font-bold text-red-300">
                   ${(stat.grossUsdCents / 100).toFixed(2)}
                 </div>
               </div>
@@ -626,8 +627,8 @@ export default function AdminRevenue() {
                       <span
                         className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border ${
                           sigMeta.verified
-                            ? "bg-emerald-500/10 text-emerald-300 border-emerald-500/25"
-                            : "bg-amber-500/10 text-amber-300 border-amber-500/25"
+                            ? "bg-red-500/15 text-red-200 border-red-500/30"
+                            : "bg-white/10 text-zinc-300 border-white/20"
                         }`}
                       >
                         <ShieldCheck className="w-3 h-3" />
@@ -647,7 +648,7 @@ export default function AdminRevenue() {
                           <span>failed</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
+                        <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-red-500/15 text-red-200 border border-red-500/30 font-bold">
                           <CheckCircle2 className="w-3 h-3" />
                           <span>{p.status}</span>
                         </span>

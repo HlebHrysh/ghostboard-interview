@@ -1,7 +1,9 @@
 import { NextRequest } from 'next/server';
 import { syncStore, isRedisSyncConfigured } from '@/lib/interviewSyncStore';
 import { getSessionUser } from '@/lib/serverDb';
+import { consumeOneTimeCode } from '@/lib/oneTimeCodeStore';
 import { checkRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
+import { applyCompanionModifier, isCompanionModifierAction } from '../modifierHelper';
 
 export const dynamic = 'force-dynamic';
 
@@ -15,11 +17,19 @@ export async function GET(req: NextRequest) {
     });
   }
 
-  // Auth guard: support token via query param (QR code / mobile / desktop), cookie, or headers
+  // Auth guard: single-use SSE ticket (from POST /api/companion/ticket), httpOnly cookie,
+  // or Authorization header. Raw session tokens are NOT accepted in the query string
+  // (they leak into access logs, browser history and Referer headers).
   const { searchParams } = new URL(req.url);
-  const deviceType = (searchParams.get('device') || 'phone') as 'phone' | 'desktop' | 'web';
+  const rawDevice = searchParams.get('device');
+  const deviceType: 'phone' | 'desktop' | 'web' =
+    rawDevice === 'desktop' || rawDevice === 'web' ? rawDevice : 'phone';
+  const ticket = searchParams.get('ticket');
+  const ticketPayload = ticket
+    ? await consumeOneTimeCode<{ token: string }>('companion_sse', ticket)
+    : null;
   const token =
-    searchParams.get('token') ||
+    ticketPayload?.token ||
     req.cookies.get('ghostboard_session')?.value ||
     req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
 
@@ -233,11 +243,10 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const { searchParams } = new URL(req.url);
+    // Header / cookie auth only — no raw session tokens in query strings.
     const token =
-      searchParams.get('token') ||
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ||
+      req.cookies.get('ghostboard_session')?.value;
 
     const user = token ? await getSessionUser(token) : null;
     if (!user) {
@@ -256,6 +265,7 @@ export async function POST(req: NextRequest) {
 
     const currentState = await syncStore.getState(userId);
     let updatedActiveQA = null;
+    let modifierResult: { regenerated: boolean; modifierDispatched: string; modelUsed?: string } | null = null;
 
     if (action === 'FREEZE_TOGGLE' || action === 'SET_FREEZE') {
       const nextFrozen = typeof isFrozen === 'boolean' ? isFrozen : !currentState.isFrozen;
@@ -265,50 +275,24 @@ export async function POST(req: NextRequest) {
       await syncStore.setPanic(nextPanic, userId);
     } else if (action === 'SELECT_QA' && activeId) {
       await syncStore.setActiveId(activeId, userId);
-    } else if (action === 'MAKE_CONCISE' || action === 'shorter') {
-      const active = currentState.qas.find((q) => q.id === (activeId || currentState.activeId)) || currentState.qas[0];
+    } else if (isCompanionModifierAction(action)) {
+      const active =
+        currentState.qas.find((q) => q.id === (activeId || currentState.activeId)) ||
+        currentState.qas[0];
       if (active) {
-        const conciseQA = {
-          ...active,
-          startHook: active.startHook ? active.startHook.slice(0, 160) : (active.quickAnswer || '').slice(0, 160),
-          hints: (active.hints || []).slice(0, 2).map((h) => h.replace(/^[^:]+:\s*/, '• ')),
-          deliveryTip: '⚡ Режим "Коротше": говори тільки хук і 2 тези, уникай води.',
+        const res = await applyCompanionModifier({
+          action,
+          activeQA: active,
+          outputLanguage: currentState.outputLanguage || 'uk',
+          helperLanguage: currentState.nativeLanguage || 'uk',
+        });
+        await syncStore.addOrUpdateQA(res.updatedQA, res.updatedQA.id, userId);
+        updatedActiveQA = res.updatedQA;
+        modifierResult = {
+          regenerated: res.regenerated,
+          modifierDispatched: res.modifierDispatched,
+          modelUsed: res.modelUsed,
         };
-        await syncStore.addOrUpdateQA(conciseQA, conciseQA.id, userId);
-        updatedActiveQA = conciseQA;
-      }
-    } else if (action === 'SIMPLIFY' || action === 'simpler') {
-      const active = currentState.qas.find((q) => q.id === (activeId || currentState.activeId)) || currentState.qas[0];
-      if (active) {
-        const simpleQA = {
-          ...active,
-          quickAnswer: active.quickAnswer
-            ? `Простими словами: ${active.quickAnswer.replace(/^(В основі|З точки зору|Суть:)\s*/i, '')}`
-            : active.quickAnswer,
-          deliveryTip: '💡 Пояснюй на побутовій аналогії, уникай важкого академічного жаргону.',
-        };
-        await syncStore.addOrUpdateQA(simpleQA, simpleQA.id, userId);
-        updatedActiveQA = simpleQA;
-      }
-    } else if (action === 'SHOW_CODE' || action === 'code') {
-      const active = currentState.qas.find((q) => q.id === (activeId || currentState.activeId)) || currentState.qas[0];
-      if (active) {
-        const codeQA = {
-          ...active,
-          deliveryTip: '💻 Акцент на код: зверни увагу на структуру алгоритму та асимптотику.',
-        };
-        await syncStore.addOrUpdateQA(codeQA, codeQA.id, userId);
-        updatedActiveQA = codeQA;
-      }
-    } else if (action === 'RE_ANGLE' || action === 're_angle') {
-      const active = currentState.qas.find((q) => q.id === (activeId || currentState.activeId)) || currentState.qas[0];
-      if (active) {
-        const reAngledQA = {
-          ...active,
-          deliveryTip: '🔄 Інший ракурс: підійди до питання через архітектурні trade-offs та альтернативи.',
-        };
-        await syncStore.addOrUpdateQA(reAngledQA, reAngledQA.id, userId);
-        updatedActiveQA = reAngledQA;
       }
     }
 
@@ -321,6 +305,7 @@ export async function POST(req: NextRequest) {
         isFrozen: !!state.isFrozen,
         isPanic: !!state.isPanic,
         updatedActiveQA,
+        ...(modifierResult || {}),
       }),
       {
         status: 200,

@@ -1,0 +1,165 @@
+{
+  "summary": {
+    "total": 5,
+    "passed": 5,
+    "failed": 0,
+    "byTier": {
+      "smoke": {
+        "total": 5,
+        "passed": 5,
+        "failed": 0
+      }
+    },
+    "baseUrl": "http://localhost:3001",
+    "mode": "strict"
+  },
+  "startedAt": "2026-11-30T09:54:34.609Z",
+  "finishedAt": "2026-11-30T09:55:00.239Z",
+  "durationMs": 25629,
+  "results": [
+    {
+      "id": "SMOKE-01",
+      "tier": "smoke",
+      "feature": "Infrastructure",
+      "name": "GET /api/health and GET /api/demo-videos return valid 200 JSON contracts",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "api",
+        "health",
+        "demo-videos"
+      ],
+      "status": "PASS",
+      "durationMs": 749,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": []
+      }
+    },
+    {
+      "id": "SMOKE-02",
+      "tier": "smoke",
+      "feature": "Landing & Shell",
+      "name": "Desktop (1440x900) \"/\" renders cleanly with deep-black canvas, RGB accents, zero overflow, and screenshot",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "desktop",
+        "visual",
+        "landing"
+      ],
+      "status": "PASS",
+      "durationMs": 2233,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": [
+          {
+            "url": "http://localhost:3001/api/auth/session",
+            "method": "GET",
+            "type": "Fetch",
+            "errorText": "net::ERR_ABORTED",
+            "canceled": true,
+            "requestId": "124713.120",
+            "timestamp": 1796032484556
+          }
+        ]
+      }
+    },
+    {
+      "id": "SMOKE-03",
+      "tier": "smoke",
+      "feature": "Responsive Layout",
+      "name": "Mobile (390x844 and 320x568) \"/\" maintains zero horizontal overflow and zero landmark overlaps",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "mobile",
+        "responsive"
+      ],
+      "status": "PASS",
+      "durationMs": 1340,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": [
+          {
+            "url": "http://localhost:3001/api/auth/session",
+            "method": "GET",
+            "type": "Fetch",
+            "errorText": "net::ERR_ABORTED",
+            "canceled": true,
+            "requestId": "124794.120",
+            "timestamp": 1796032486005
+          }
+        ]
+      }
+    },
+    {
+      "id": "SMOKE-04",
+      "tier": "smoke",
+      "feature": "Interactive Controls & Motion",
+      "name": "ThemeToggle, LangDropdown, FAQ accordion respond to real clicks and reduced-motion disables decorative CSS animations",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "interaction",
+        "theme",
+        "i18n",
+        "reduced-motion"
+      ],
+      "status": "PASS",
+      "durationMs": 4141,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": [
+          {
+            "url": "http://localhost:3001/api/auth/session",
+            "method": "GET",
+            "type": "Fetch",
+            "errorText": "net::ERR_ABORTED",
+            "canceled": true,
+            "requestId": "124871.120",
+            "timestamp": 1796032488111
+          }
+        ]
+      }
+    },
+    {
+      "id": "SMOKE-05",
+      "tier": "smoke",
+      "feature": "Auth & Proxy Guard",
+      "name": "Unauthenticated /profile redirects to /auth/login?from=/profile; CDP-injected session cookie loads /profile with 200",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "auth",
+        "proxy"
+      ],
+      "status": "PASS",
+      "durationMs": 9769,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": [
+          {
+            "url": "http://localhost:3001/api/auth/session",
+            "method": "GET",
+            "type": "Fetch",
+            "errorText": "net::ERR_ABORTED",
+            "canceled": true,
+            "requestId": "124988.196",
+            "timestamp": 1796032492168
+          }
+        ]
+      }
+    }
+  ]
+}

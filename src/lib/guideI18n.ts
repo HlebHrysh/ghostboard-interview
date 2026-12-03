@@ -162,7 +162,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
     phoneStreamSteps: [
       'У Ghostboard натисніть кнопку [2nd Screen] або іконку планшета у верхньому меню.',
       'На екрані зʼявиться QR-код. Відскануйте його камерою смартфона.',
-      'На телефоні відкриється чорний AMOLED-суфлер (hud.html), який тримає екран увімкненим і миттєво відображає тези та код.',
+      'На телефоні відкриється чорний AMOLED-суфлер (/companion), який тримає екран увімкненим і миттєво відображає тези та код.',
     ],
     scenarioBBadge: 'Сценарій Б: Дзвінок без показу екрана (Теорія, Архітектура, HR)',
     scenarioBTitle: 'Режим EyeLine Teleprompter або фоновий суфлер',
@@ -249,7 +249,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
       {
         id: 2,
         title: '2. Відскановано QR-код Companion HUD',
-        desc: 'На телефоні відкрито hud.html — чорний екран світиться, підключення SSE активне, блокування сну працює.',
+        desc: 'На телефоні відкрито /companion — чорний екран світиться, підключення SSE активне, блокування сну працює.',
       },
       {
         id: 3,
@@ -323,7 +323,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
     phoneStreamSteps: [
       'In Ghostboard, click [2nd Screen] or tablet icon in the top header.',
       'Scan the generated QR code with your phone camera.',
-      'Your phone opens the AMOLED teleprompter (hud.html) with wake-lock active and auto-scrolling bullet points.',
+      'Your phone opens the AMOLED teleprompter (/companion) with wake-lock active and auto-scrolling bullet points.',
     ],
     scenarioBBadge: 'Scenario B: Call Without Screen Share (Theory, Architecture, HR)',
     scenarioBTitle: 'EyeLine Teleprompter or Background Prompter Mode',
@@ -410,7 +410,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
       {
         id: 2,
         title: '2. Scanned Companion HUD QR code',
-        desc: 'hud.html is open on phone with black AMOLED theme and active SSE connection.',
+        desc: '/companion is open on phone with black AMOLED theme and active SSE connection.',
       },
       {
         id: 3,
@@ -478,7 +478,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
     phoneStreamSteps: [
       'W Ghostboard kliknij przycisk [2nd Screen] lub ikonę tabletu w górnym menu.',
       'Zeskanuj wygenerowany kod QR aparatem telefonu.',
-      'Na telefonie otworzy się czarny sufler AMOLED (hud.html) z aktywną blokadą uśpienia.',
+      'Na telefonie otworzy się czarny sufler AMOLED (/companion) z aktywną blokadą uśpienia.',
     ],
     scenarioBBadge: 'Scenariusz B: Rozmowa bez udostępniania ekranu (Teoria, Architektura, HR)',
     scenarioBTitle: 'Tryb EyeLine Teleprompter lub sufler w tle',
@@ -542,7 +542,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
       {
         id: 2,
         title: '2. Zeskanowany kod QR Companion HUD',
-        desc: 'Na telefonie otwarta jest strona hud.html z czarnym motywem AMOLED i aktywnym połączeniem SSE.',
+        desc: 'Na telefonie otwarta jest strona /companion z czarnym motywem AMOLED i aktywnym połączeniem SSE.',
       },
       {
         id: 3,
@@ -610,7 +610,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
     phoneStreamSteps: [
       'In Ghostboard auf [2nd Screen] oder das Tablet-Symbol in der Kopfzeile klicken.',
       'Den angezeigten QR-Code mit der Handykamera scannen.',
-      'Das Telefon öffnet den AMOLED-Teleprompter (hud.html) mit aktivierter Bildschirmsperre.',
+      'Das Telefon öffnet den AMOLED-Teleprompter (/companion) mit aktivierter Bildschirmsperre.',
     ],
     scenarioBBadge: 'Szenario B: Gespräch ohne Bildschirmübertragung (Theorie, Architektur, HR)',
     scenarioBTitle: 'EyeLine Teleprompter oder Hintergrund-Prompter-Modus',
@@ -674,7 +674,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
       {
         id: 2,
         title: '2. Companion HUD QR-Code gescannt',
-        desc: 'hud.html ist auf dem Handy geöffnet mit schwarzem AMOLED-Design und aktiver SSE-Verbindung.',
+        desc: '/companion ist auf dem Handy geöffnet mit schwarzem AMOLED-Design und aktiver SSE-Verbindung.',
       },
       {
         id: 3,
@@ -742,7 +742,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
     phoneStreamSteps: [
       'Dans Ghostboard, cliquez sur le bouton [2nd Screen] ou l’icône tablette.',
       'Scannez le QR Code généré avec l’appareil photo de votre smartphone.',
-      'Le téléphone ouvre le prompteur AMOLED (hud.html) avec écran toujours allumé.',
+      'Le téléphone ouvre le prompteur AMOLED (/companion) avec écran toujours allumé.',
     ],
     scenarioBBadge: 'Scénario B : Entretien sans partage d’écran (Théorie, Architecture, RH)',
     scenarioBTitle: 'Mode EyeLine Teleprompter ou prompteur d’arrière-plan',
@@ -806,7 +806,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
       {
         id: 2,
         title: '2. QR Code Companion HUD scanné',
-        desc: 'hud.html est ouvert sur le téléphone avec écran AMOLED noir et liaison SSE active.',
+        desc: '/companion est ouvert sur le téléphone avec écran AMOLED noir et liaison SSE active.',
       },
       {
         id: 3,
@@ -874,7 +874,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
     phoneStreamSteps: [
       'En Ghostboard, haz clic en el botón [2nd Screen] o en el icono de tablet.',
       'Escanea el código QR generado con la cámara de tu teléfono.',
-      'Tu teléfono abre el teleprompter AMOLED (hud.html) manteniendo la pantalla encendida.',
+      'Tu teléfono abre el teleprompter AMOLED (/companion) manteniendo la pantalla encendida.',
     ],
     scenarioBBadge: 'Escenario B: Llamada sin compartir pantalla (Teoría, Arquitectura, RRHH)',
     scenarioBTitle: 'Modo EyeLine Teleprompter o apuntador de fondo',
@@ -938,7 +938,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
       {
         id: 2,
         title: '2. Código QR Companion HUD escaneado',
-        desc: 'hud.html está abierto en el teléfono con fondo AMOLED y conexión SSE activa.',
+        desc: '/companion está abierto en el teléfono con fondo AMOLED y conexión SSE activa.',
       },
       {
         id: 3,
@@ -1006,7 +1006,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
     phoneStreamSteps: [
       'No Ghostboard, clique no botão [2nd Screen] ou no ícone de tablet.',
       'Escaneie o código QR gerado com a câmera do celular.',
-      'O celular abrirá o teleprompter AMOLED (hud.html) mantendo a tela acesa.',
+      'O celular abrirá o teleprompter AMOLED (/companion) mantendo a tela acesa.',
     ],
     scenarioBBadge: 'Cenário B: Chamada sem compartilhamento de tela (Teoria, Arquitetura, RH)',
     scenarioBTitle: 'Modo EyeLine Teleprompter ou teleprompter de fundo',
@@ -1070,7 +1070,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
       {
         id: 2,
         title: '2. QR Code do Companion HUD escaneado',
-        desc: 'hud.html aberto no celular com tema preto AMOLED e conexão SSE ativa.',
+        desc: '/companion aberto no celular com tema preto AMOLED e conexão SSE ativa.',
       },
       {
         id: 3,
@@ -1138,7 +1138,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
     phoneStreamSteps: [
       'In Ghostboard clicca sul pulsante [2nd Screen] o sull’icona del tablet.',
       'Scansiona il codice QR generato con la fotocamera del telefono.',
-      'Il telefono apre il teleprompter AMOLED (hud.html) mantenendo lo schermo sempre acceso.',
+      'Il telefono apre il teleprompter AMOLED (/companion) mantenendo lo schermo sempre acceso.',
     ],
     scenarioBBadge: 'Scenario B: Colloquio senza condivisione schermo (Teoria, Architettura, HR)',
     scenarioBTitle: 'Modalità EyeLine Teleprompter o suggeritore di sfondo',
@@ -1202,7 +1202,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
       {
         id: 2,
         title: '2. QR Code Companion HUD scansionato',
-        desc: 'hud.html è aperto sul telefono con tema AMOLED nero e connessione SSE attiva.',
+        desc: '/companion è aperto sul telefono con tema AMOLED nero e connessione SSE attiva.',
       },
       {
         id: 3,
@@ -1270,7 +1270,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
     phoneStreamSteps: [
       'V Ghostboardu klikněte na tlačítko [2nd Screen] nebo ikonu tabletu v záhlaví.',
       'Naskenujte vygenerovaný QR kód fotoaparátem telefonu.',
-      'V telefonu se otevře černý AMOLED prompter (hud.html) s aktivním zámkem probuzení.',
+      'V telefonu se otevře černý AMOLED prompter (/companion) s aktivním zámkem probuzení.',
     ],
     scenarioBBadge: 'Scénář B: Hovor bez sdílení obrazovky (Teorie, Architektura, HR)',
     scenarioBTitle: 'Režim EyeLine Teleprompter nebo nápověda na pozadí',
@@ -1334,7 +1334,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
       {
         id: 2,
         title: '2. Naskenován QR kód Companion HUD',
-        desc: 'hud.html běží v telefonu s černým AMOLED pozadím a aktivním SSE spojením.',
+        desc: '/companion běží v telefonu s černým AMOLED pozadím a aktivním SSE spojením.',
       },
       {
         id: 3,
@@ -1402,7 +1402,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
     phoneStreamSteps: [
       'Klik in Ghostboard op de knop [2nd Screen] of het tablet-icoontje in de kop.',
       'Scan de gegenereerde QR-code met de camera van je telefoon.',
-      'Je telefoon opent de AMOLED-teleprompter (hud.html) met actieve schermvergrendeling.',
+      'Je telefoon opent de AMOLED-teleprompter (/companion) met actieve schermvergrendeling.',
     ],
     scenarioBBadge: 'Scenario B: Gesprek zonder scherm delen (Theorie, Architectuur, HR)',
     scenarioBTitle: 'EyeLine Teleprompter-modus of achtergrondprompter',
@@ -1466,7 +1466,7 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
       {
         id: 2,
         title: '2. Companion HUD QR-code gescand',
-        desc: 'hud.html is geopend op de telefoon met zwart AMOLED-thema en actieve SSE-verbinding.',
+        desc: '/companion is geopend op de telefoon met zwart AMOLED-thema en actieve SSE-verbinding.',
       },
       {
         id: 3,
@@ -1497,8 +1497,181 @@ export const GUIDE_I18N: Record<SupportedLocale, GuideI18n> = {
   },
 };
 
-export function getGuideTranslations(locale: SupportedLocale): GuideI18n {
-  const current = GUIDE_I18N[locale] || GUIDE_I18N.en;
+const GUIDE_RU: GuideI18n = {
+  heroBadge: 'Ghostboard · Dual-Screen & Privacy Guide',
+  heroTitlePrefix: 'Универсальный боевой гайд: ',
+  heroTitleHighlight: 'невидимость',
+  heroTitleSuffix: ' и настройка звука',
+  heroDesc: 'Пошаговая инструкция для технических собеседований: схема с двумя рабочими столами, мобильный суфлер у камеры, захват аудио собеседника без сторонних программ и психология Senior-ответов.',
+  tabStealth: '🛡️ Схема настройки',
+  tabAudio: '🎧 Захват звука',
+  tabPsychology: '🧠 Поведение Senior',
+  tabChecklist: '📋 Чек-лист (5 мин)',
+  zeroInstallHeroBadge: '⚡ 100% В БРАУЗЕРЕ · 0 ЗАГРУЗОК',
+  zeroInstallHeroTitle: 'Запуск за 30 секунд на любой ОС (macOS, Windows, Linux, ChromeOS)',
+  zeroInstallHeroDesc: 'Вам больше не нужно скачивать сторонние десктопные программы или настраивать сложные виртуальные аудиокабели. Выберите один из трех быстрых способов запуска:',
+  zeroInstallPill1: '🔊 Динамики + Микрофон (для любого Zoom/Teams)',
+  zeroInstallPill2: '⚡ Захват вкладки Chrome (Google Meet / Zoom Web)',
+  zeroInstallPill3: '🪟 Always-on-Top PiP суфлер поверх звонка',
+  eyeSecretBadge: 'Секрет №1: Куда направлен взгляд (Почему замечают 90% людей)',
+  eyeSecretTitle: 'Телефон или второй экран должен быть строго на уровне веб-камеры',
+  eyeSecretDesc: 'Когда суфлер расположен неудобно, глаза опускаются вниз, теряя зрительный контакт с собеседником. Правильное размещение телесуфлера прямо под веб-камерой сохраняет естественный взгляд и уверенную подачу.',
+  badSetupTitle: '✕ Как делать НЕЛЬЗЯ',
+  badSetupDesc: 'Телефон на столе у тачпада или на подставке сбоку. Взгляд уходит вниз, голова наклонена, глаза бегают.',
+  goodSetupTitle: '✓ Правильное боевое расположение',
+  goodSetupDesc: 'Закрепите смартфон на держателе/присоске прямо над или за объективом веб-камеры. Читая тезисы с телефона, вы смотрите прямо в глаза интервьюеру!',
+  scenarioABadge: 'Сценарий А: Звонок с демонстрацией экрана (Live Coding / System Design)',
+  scenarioATitle: 'Схема изоляции: 2 Виртуальных рабочих стола + Мобильный Companion HUD',
+  scenarioADesc: 'Когда интервьюер просит расшарить экран для лайвкодинга в CoderPad или VS Code, ни одна вкладка или окно Ghostboard не должны попасть в трансляцию.',
+  desktop1Title: 'Рабочий стол 1 (Публичный)',
+  desktop1Badge: 'SHARE TARGET',
+  desktop1Points: [
+    'Браузер А (Chrome): Google Meet / Zoom Web Client со звонком.',
+    'IDE (VS Code) или вкладка с платформой кодинга (LeetCode, CoderPad).',
+  ],
+  desktop1ShareWarning: 'В Meet выбирайте «Share Window» (Только окно VS Code), НИКОГДА не «Entire Screen»!',
+  desktop2Title: 'Рабочий стол 2 (Телесуфлер · Отдельный экран)',
+  desktop2Badge: 'AI ENGINE',
+  desktop2Points: [
+    'Браузер B (или отдельное окно): открытый Ghostboard (/interview).',
+    'Захватывает звук вкладки звонка или системы в 1 клик.',
+    'Транслирует все готовые тезисы в реальном времени на экран вашего смартфона!',
+  ],
+  phoneStreamStepsTitle: 'Как вывести подсказки на телефон за 10 секунд:',
+  phoneStreamSteps: [
+    'В Ghostboard нажмите кнопку [2nd Screen] или иконку планшета в верхнем меню.',
+    'На экране появится QR-код. Отсканируйте его камерой смартфона.',
+    'На телефоне откроется черный AMOLED-суфлер (/companion), который не дает экрану уснуть и мгновенно отображает тезисы и код.',
+  ],
+  scenarioBBadge: 'Сценарий Б: Звонок без показа экрана (Теория, Архитектура, HR)',
+  scenarioBTitle: 'Режим EyeLine Teleprompter или фоновый суфлер',
+  scenarioBDesc: 'Если демонстрировать экран не нужно, вам даже не понадобится телефон (хотя с телефоном взгляд все равно самый естественный).',
+  eyelineTitle: 'EyeLine Mode [Eye Button]',
+  eyelineDesc: 'Сворачивает Ghostboard в тонкую полупрозрачную полоску вверху экрана — прямо под глазком камеры. Вы видите лицо интервьюера в окне звонка, а текст подсказки читается прямо у камеры.',
+  panicTitle: 'Panic Shield [Esc Key]',
+  panicDesc: 'Если интервьюер внезапно скажет: «А включи-ка экран на минутку» — одно нажатие [Esc] мгновенно превращает экран в обычный консольный терминал Linux/Bash за 0.05 сек.',
+  pipFeatureBadge: 'Always-on-Top Суфлер [Новинка]',
+  pipFeatureTitle: 'Document Picture-in-Picture: плавающее окно поверх Zoom и Teams',
+  pipFeatureDesc: 'Работает в Chrome и Edge на любой системе без стороннего десктопного софта. Нажмите кнопку [PiP] или откройте плавающий Always-on-Top телесуфлер — он остается поверх окон Zoom, Teams или CoderPad, даже когда вы кликаете в редакторе.',
+  pipFeatureSteps: [
+    'В верхней панели суфлера Ghostboard нажмите кнопку [PiP].',
+    'Браузер откроет компактное плавающее окно Always-on-Top поверх всех остальных программ.',
+    'Перетащите окно суфлера прямо под объектив вашей веб-камеры.',
+    'Вы смотрите прямо в глаза интервьюеру и комфортно читаете готовые тезисы во время разговора.',
+  ],
+  tabAcoustic: '🔊 Динамики (0 Программ)',
+  acousticBadge: 'Самый простой запуск для любой ОС',
+  acousticTitle: 'Акустический режим: Звук интервьюера из динамиков ноутбука',
+  acousticDesc: 'Работает с абсолютно ЛЮБЫМ приложением для звонков (Zoom Desktop, Microsoft Teams, Slack, Telegram, Skype). Никаких виртуальных аудиокабелей (VB-Cable / BlackHole) и драйверов устанавливать НЕ нужно!',
+  acousticStep1Title: '1. Включите звук через динамики',
+  acousticStep1Desc: 'Снимите наушники и настройте громкость звонка в Zoom или Teams так, чтобы вы хорошо слышали собеседника из динамиков ноутбука.',
+  acousticStep2Title: '2. В Ghostboard выберите «Микрофон»',
+  acousticStep2Desc: 'Нажмите «НАЧАТЬ СОБЕСЕДОВАНИЕ» и выберите источник «Микрофон». Ghostboard захватывает голос собеседника прямо из динамиков через встроенный микрофон.',
+  acousticStep3Title: '3. ИИ мгновенно подсказывает тезисы',
+  acousticStep3Desc: 'Deepgram Nova-3 распознает речь интервьюера за 0.3 сек, фильтрует шум, а Gemini за 1 секунду выдает структуру ответа и первый хук.',
+  acousticTip: 'Совет: Установите умеренную громкость динамиков (50–70%), чтобы микрофон чисто слышал интервьюера. Система автоматически отсекает эхо и оптимизирует распознавание.',
+  tabUniversal: '⚡ Вкладка (1 Клик)',
+  universalBadge: 'Рекомендуемый метод для Google Meet & Zoom Web',
+  universalTitle: 'Прямой захват аудио вкладки в браузере (Chrome / Brave / Edge)',
+  universalDesc: 'Если звонок проходит в Google Meet, Zoom Web или Teams Web, вам вообще не нужно устанавливать сторонние программы. Браузер перехватывает аудиопоток внутри вкладки в цифровом формате 16kHz PCM.',
+  universalStep1Title: 'Откройте звонок во вкладке',
+  universalStep1Desc: 'Присоединитесь к Google Meet или Zoom в соседней вкладке Chrome (для Zoom выберите «Join from Browser»).',
+  universalStep2Title: 'В Ghostboard нажмите СТАРТ',
+  universalStep2Desc: 'Нажмите зеленую кнопку «НАЧАТЬ СОБЕСЕДОВАНИЕ». Браузер откроет окно выбора источника.',
+  universalStep3Title: 'Включите «Share tab audio»',
+  universalStep3Desc: 'Выберите вкладку звонка и убедитесь, что галочка «Также транслировать аудио вкладки» активна.',
+  universalPersistenceNote: 'После подключения окно Ghostboard можно перетащить на другой виртуальный рабочий стол — трансляция звука не прервется!',
+  macosTitle: 'Настройка для Apple macOS (Sonoma, Sequoia, Ventura)',
+  macosOpt1Title: 'Вариант 1 (Лучший): Звонок в Google Chrome',
+  macosOpt1Desc: 'Если вам прислали ссылку на Zoom или Teams, откройте ее в Chrome и выберите «Join from Browser». Тогда используйте метод в 1 клик выше без виртуальных драйверов.',
+  macosOpt2Title: 'Вариант 2: Если обязательно нужен отдельный Zoom.app',
+  macosOpt2Intro: 'Для перехвата звука из десктопного приложения Zoom.app установите бесплатный открытый драйвер BlackHole 2ch:',
+  macosOpt2Steps: [
+    'Установите BlackHole 2ch (через Homebrew: brew install blackhole-2ch).',
+    'Откройте программу Audio MIDI Setup (через Spotlight) → слева внизу нажмите «+» → Create Multi-Output Device.',
+    'В созданном устройстве отметьте галочками ваши наушники и BlackHole 2ch (наушники сверху как Master Device).',
+    'В Zoom Audio Settings выберите вывод звука на этот Multi-Output Device, а в Ghostboard источником выберите BlackHole 2ch.',
+  ],
+  windowsTitle: 'Настройка для Windows 10 & 11',
+  windowsOpt1Title: 'Вариант 1: Захват вкладки Chrome / Edge',
+  windowsOpt1Desc: 'Google Meet или Teams в Chrome или Microsoft Edge перехватываются в 1 клик через стандартный выбор вкладки. Без драйверов.',
+  windowsOpt2Title: 'Вариант 2: Для отдельного Zoom Desktop Client',
+  windowsOpt2Intro: 'Установите бесплатный виртуальный кабель VB-Audio Virtual Cable:',
+  windowsOpt2Steps: [
+    'В настройках звука Windows для устройства «CABLE Output» включите «Прослушивать с этого устройства» (Listen to this device) и укажите ваши наушники.',
+    'В Zoom выберите динамики «CABLE Input».',
+    'Вы слышите интервьюера в наушниках, а Ghostboard получает чистый цифровой поток без эха.',
+  ],
+  linuxTitle: 'Настройка для Linux (PipeWire / PulseAudio)',
+  linuxSinkTitle: 'PipeWire Isolated Loopback Sink',
+  linuxSinkDesc: 'На современных дистрибутивах Linux (Ubuntu 22.04+, Fedora 38+, Arch Linux) Ghostboard поддерживает как захват вкладки через Chrome, так и автоматический перехват loopback sink через PipeWire без искажения звука в наушниках.',
+  psychologyBadge: 'Как вести себя естественно и звучать как Senior L6',
+  psychRule1Title: '1. Правило «Паузы размышления» (2–3 секунды)',
+  psychRule1Desc: 'Ни один настоящий Senior не отвечает через 0.1 секунды после последнего слова интервьюера. Сделайте вдох, глоток воды или скажите: «Интересный вопрос по шардированию... Если брать стандартный подход...». За эти 2 секунды ИИ уже завершит генерацию.',
+  psychRule2Title: '2. Concise Mode [Клавиша Q]',
+  psychRule2Desc: 'Не читайте полный текст дословно — это звучит искусственно и монотонно. Включите Concise Mode: ИИ даст 3–4 ключевых термина (например: 1. MVCC, 2. Table Bloat, 3. Autovacuum Tuning). Вы смотрите на термин и формулируете фразу своими словами.',
+  psychRule3Title: '3. Freeze Mode [Клавиша Space]',
+  psychRule3Desc: 'Когда интервьюер долго объясняет или задает уточняющий вопрос, нажмите [Пробел]. Экран фиксируется, ответ не исчезает и не перезаписывается, а вы спокойно дочитываете мысль.',
+  psychRule4Title: '4. Прием «Уточняющий вопрос»',
+  psychRule4Desc: '«Мы оптимизируем под Read-heavy или Write-heavy нагрузку?» — это дает вам 5 дополнительных секунд, а интервьюер сразу ставит высокий балл за архитектурное мышление.',
+  bridgeFeatureBadge: 'Горячая клавиша [B]',
+  bridgeFeatureTitle: 'Спасательная фраза-мост (Emergency Bridge Phrase)',
+  bridgeFeatureDesc: 'Если интервьюер задал сложный или неожиданный вопрос — нажмите клавишу [B]. На экране мгновенно появится готовая естественная фраза-вступление (например: «Отличный архитектурный вопрос, давайте разложим его на ключевые компромиссы...»). Проговорите ее спокойно — это выиграет 5–8 секунд, пока ИИ формирует точный ответ.',
+  checklistTitle: '5-минутный проверочный чек-лист перед звонком',
+  checklistReadyLabel: (checked, total) => `${checked} / ${total} выполнено`,
+  checklistItems: [
+    {
+      id: 1,
+      title: '1. Телефон установлен на уровне веб-камеры',
+      desc: 'Телефон НЕ лежит на столе. Он зафиксирован вплотную у объектива камеры, чтобы взгляд шел глаза-в-глаза.',
+    },
+    {
+      id: 2,
+      title: '2. Отсканирован QR-код Companion HUD',
+      desc: 'На телефоне открыт /companion — черный экран активен, подключение SSE работает, блокировка сна включена.',
+    },
+    {
+      id: 3,
+      title: '3. Наушники или Акустический режим динамиков',
+      desc: 'Для захвата вкладки Meet/Zoom используйте наушники. Для быстрого звонка в Zoom Desktop без установки программ — звук через динамики и режим «Микрофон».',
+    },
+    {
+      id: 4,
+      title: '4. Пройден 30-секундный Sound Check',
+      desc: 'Уровень звука на зеленой шкале колеблется при речи, распознавание слов дает точность 98%+.',
+    },
+    {
+      id: 5,
+      title: '5. Рабочий стол 1 очищен от мессенджеров',
+      desc: 'Telegram, Slack, Discord, лишние вкладки закрыты. Открыты только Meet и чистая IDE.',
+    },
+    {
+      id: 6,
+      title: '6. При демонстрации выбрано «Share Window»',
+      desc: 'Никогда не «Entire Screen». Только окно VS Code или конкретная вкладка CoderPad.',
+    },
+  ],
+  ctaBadge: '30-секундный тест готовности',
+  ctaTitle: 'Проверьте звук и суфлер перед реальным звонком',
+  ctaDesc: 'Запустите наш Sound Check Wizard или подключите смартфон по QR-коду прямо сейчас.',
+  ctaSoundcheckBtn: 'Тест звука (Soundcheck) →',
+  ctaPairPhoneBtn: 'Подключить телефон',
+};
+
+export function getGuideTranslations(locale: SupportedLocale | string): GuideI18n {
+  if (locale === 'uk' || locale === 'ua') {
+    return {
+      ...GUIDE_I18N.en,
+      ...GUIDE_I18N.ua,
+    };
+  }
+  if (locale === 'ru') {
+    return {
+      ...GUIDE_I18N.en,
+      ...GUIDE_RU,
+    };
+  }
+  const current = GUIDE_I18N[locale as SupportedLocale] || GUIDE_I18N.en;
   return {
     ...GUIDE_I18N.en,
     ...current,

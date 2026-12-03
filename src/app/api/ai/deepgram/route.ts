@@ -4,6 +4,7 @@ import path from 'path';
 import { validateOrigin, checkRateLimit, checkKeyRateLimit } from '@/lib/rateLimit';
 import { requireAdmin } from '@/lib/adminGuard';
 import { getSessionUser } from '@/lib/serverDb';
+import { corsPreflight, withCors } from '@/lib/cors';
 
 function getDeepgramKey(): string | null {
   const key = process.env.DEEPGRAM_API_KEY;
@@ -42,6 +43,8 @@ export const dynamic = 'force-dynamic';
 const TOKEN_TTL_SECONDS = 60;
 const EPHEMERAL_CACHE_MAX_SIZE = 500;
 const EPHEMERAL_REUSE_MIN_REMAINING_MS = 15_000;
+const DEEPGRAM_SESSION_HOURLY_MINT_LIMIT = 120;
+const DEEPGRAM_IP_PER_MINUTE_LIMIT = 60;
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, no-cache, must-revalidate, private' };
 
 interface EphemeralKeyEntry {
@@ -164,7 +167,12 @@ async function mintEphemeralKey(currentKey: string, userId: string): Promise<Eph
   return flightPromise;
 }
 
+export async function OPTIONS(req: NextRequest) {
+  return corsPreflight(req, 'GET, POST, OPTIONS');
+}
+
 export async function GET(req: NextRequest) {
+  const respond = <T extends Response>(res: T): T => withCors(req, res, 'GET, POST, OPTIONS');
   const isDev = process.env.NODE_ENV !== 'production';
   const isDesktop =
     req.headers.get('x-ghostboard-client') === 'desktop-app' ||
@@ -186,19 +194,23 @@ export async function GET(req: NextRequest) {
 
   // 1. Origin & Anti-Hotlinking protection (relaxed for local dev/desktop/demo)
   if (!isExplicitDevOrDemo && !validateOrigin(req)) {
-    return NextResponse.json(
-      { error: 'Запит відхилено: недозволене джерело (Origin mismatch)' },
-      { status: 403, headers: NO_STORE_HEADERS }
+    return respond(
+      NextResponse.json(
+        { error: 'Запит відхилено: недозволене джерело (Origin mismatch)' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      )
     );
   }
 
   // 2. Anti-Drain Rate Limiting: relaxed in local dev/demo/desktop to prevent 429 on reconnects
   if (!isExplicitDevOrDemo) {
-    const rateLimit = await checkRateLimit(req, 10, 60000, 'deepgram_key');
+    const rateLimit = await checkRateLimit(req, DEEPGRAM_IP_PER_MINUTE_LIMIT, 60000, 'deepgram_key');
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: `Забагато запитів до Deepgram сервісу. Спробуйте через ${rateLimit.retryAfterSec} сек.` },
-        { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(rateLimit.retryAfterSec) } }
+      return respond(
+        NextResponse.json(
+          { error: `Забагато запитів до Deepgram сервісу. Спробуйте через ${rateLimit.retryAfterSec} сек.` },
+          { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(rateLimit.retryAfterSec) } }
+        )
       );
     }
   }
@@ -219,44 +231,34 @@ export async function GET(req: NextRequest) {
   }
 
   if (!user) {
-    return NextResponse.json(
-      { error: 'Необхідна активна сесія Ghostboard', code: 'AUTH_REQUIRED' },
-      { status: 401, headers: NO_STORE_HEADERS }
+    return respond(
+      NextResponse.json(
+        { error: 'Необхідна активна сесія Ghostboard', code: 'AUTH_REQUIRED' },
+        { status: 401, headers: NO_STORE_HEADERS }
+      )
     );
   }
   if ('isBanned' in user && user.isBanned) {
-    return NextResponse.json(
-      { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
-      { status: 403, headers: NO_STORE_HEADERS }
+    return respond(
+      NextResponse.json(
+        { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403, headers: NO_STORE_HEADERS }
+      )
     );
-  }
-
-  // P0-4: Rate-limit token issuance per session/user (max 10 tokens per 1 hour per session)
-  if (!isExplicitDevOrDemo) {
-    const sessionKey = user.id || token || 'guest_session';
-    const sessionRateLimit = await checkKeyRateLimit(sessionKey, 10, 3600 * 1000, 'deepgram_session_token');
-    if (!sessionRateLimit.allowed) {
-      return NextResponse.json(
-        {
-          error: `Досягнуто ліміт генерації токенів Deepgram для вашої сесії (максимум 10 на годину). Спробуйте через ${sessionRateLimit.retryAfterSec} сек.`,
-          code: 'RATE_LIMITED',
-          retryAfterSec: sessionRateLimit.retryAfterSec,
-        },
-        { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(sessionRateLimit.retryAfterSec) } }
-      );
-    }
   }
 
   const currentKey = getDeepgramKey();
   if (!currentKey) {
-    return NextResponse.json(
-      {
-        configured: false,
-        maskedKey: null,
-        status: 'missing',
-        message: 'DEEPGRAM_API_KEY не налаштовано',
-      },
-      { headers: NO_STORE_HEADERS }
+    return respond(
+      NextResponse.json(
+        {
+          configured: false,
+          maskedKey: null,
+          status: 'missing',
+          message: 'DEEPGRAM_API_KEY не налаштовано',
+        },
+        { headers: NO_STORE_HEADERS }
+      )
     );
   }
 
@@ -266,89 +268,148 @@ export async function GET(req: NextRequest) {
 
   // In development, instantly issue configured key in ~1ms without external Deepgram roundtrip
   if (isDev) {
-    return NextResponse.json(
-      {
-        configured: true,
-        maskedKey: masked,
-        apiKey: currentKey,
-        isEphemeral: false,
-        status: 'valid',
-        message: 'Deepgram API ключ готовий до сесії (режим розробки)',
-      },
-      { headers: NO_STORE_HEADERS }
+    return respond(
+      NextResponse.json(
+        {
+          configured: true,
+          maskedKey: masked,
+          apiKey: currentKey,
+          isEphemeral: false,
+          status: 'valid',
+          message: 'Deepgram API ключ готовий до сесії (режим розробки)',
+        },
+        { headers: NO_STORE_HEADERS }
+      )
     );
   }
 
-  // Check per-user bounded in-memory cached ephemeral key (reuse if at least 15s of life remaining)
+  // Check per-user L1 ephemeral key cache & in-flight deduplication BEFORE consuming hourly mint rate limit
   const now = Date.now();
   const cached = ephemeralKeyCache.get(user.id);
   const masterSuffix = currentKey.slice(-8);
   if (cached && cached.masterSuffix === masterSuffix && cached.expiresAt > now + EPHEMERAL_REUSE_MIN_REMAINING_MS) {
-    return NextResponse.json(
-      {
-        configured: true,
-        maskedKey: masked,
-        apiKey: cached.key,
-        isEphemeral: true,
-        ttlSeconds: Math.max(1, Math.floor((cached.expiresAt - now) / 1000)),
-        status: 'valid',
-        message: 'Згенеровано одноразовий безпечний ключ сесії Deepgram (з кешу)',
-      },
-      { headers: NO_STORE_HEADERS }
+    return respond(
+      NextResponse.json(
+        {
+          configured: true,
+          maskedKey: masked,
+          apiKey: cached.key,
+          isEphemeral: true,
+          ttlSeconds: Math.max(1, Math.floor((cached.expiresAt - now) / 1000)),
+          status: 'valid',
+          message: 'Згенеровано одноразовий безпечний ключ сесії Deepgram (з кешу)',
+        },
+        { headers: NO_STORE_HEADERS }
+      )
     );
+  }
+
+  const flightKey = `${user.id}:${masterSuffix}`;
+  const existingFlight = inFlightEphemeralKeys.get(flightKey);
+  if (existingFlight) {
+    const deduped = await existingFlight;
+    if (deduped.ok) {
+      return respond(
+        NextResponse.json(
+          {
+            configured: true,
+            maskedKey: masked,
+            apiKey: deduped.key,
+            isEphemeral: true,
+            ttlSeconds: Math.max(1, Math.min(TOKEN_TTL_SECONDS, Math.floor((deduped.expiresAt - Date.now()) / 1000))),
+            status: 'valid',
+            message: 'Згенеровано одноразовий безпечний ключ сесії Deepgram (з кешу)',
+          },
+          { headers: NO_STORE_HEADERS }
+        )
+      );
+    }
+    return respond(
+      NextResponse.json({ error: deduped.error, code: deduped.code }, { status: 503, headers: NO_STORE_HEADERS })
+    );
+  }
+
+  // P0-4: Consume per-user hourly mint quota only when minting a fresh ephemeral key from Deepgram
+  if (!isExplicitDevOrDemo) {
+    const sessionKey = user.id || token || 'guest_session';
+    const sessionRateLimit = await checkKeyRateLimit(
+      sessionKey,
+      DEEPGRAM_SESSION_HOURLY_MINT_LIMIT,
+      3600 * 1000,
+      'deepgram_session_token'
+    );
+    if (!sessionRateLimit.allowed) {
+      return respond(
+        NextResponse.json(
+          {
+            error: `Досягнуто ліміт генерації токенів Deepgram для вашої сесії (максимум ${DEEPGRAM_SESSION_HOURLY_MINT_LIMIT} на годину). Спробуйте через ${sessionRateLimit.retryAfterSec} сек.`,
+            code: 'RATE_LIMITED',
+            retryAfterSec: sessionRateLimit.retryAfterSec,
+          },
+          { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(sessionRateLimit.retryAfterSec) } }
+        )
+      );
+    }
   }
 
   // 4. Generate an ephemeral short-lived key (TTL: TOKEN_TTL_SECONDS <= 60s) with per-user in-flight deduplication.
   // Production NEVER falls back to exposing the master key.
   const mintResult = await mintEphemeralKey(currentKey, user.id);
   if (mintResult.ok) {
-    return NextResponse.json(
-      {
-        configured: true,
-        maskedKey: masked,
-        apiKey: mintResult.key,
-        isEphemeral: true,
-        ttlSeconds: Math.max(1, Math.min(TOKEN_TTL_SECONDS, Math.floor((mintResult.expiresAt - Date.now()) / 1000))),
-        status: 'valid',
-        message: `Згенеровано одноразовий безпечний ключ сесії Deepgram (TTL: ${TOKEN_TTL_SECONDS} сек)`,
-      },
-      { headers: NO_STORE_HEADERS }
+    return respond(
+      NextResponse.json(
+        {
+          configured: true,
+          maskedKey: masked,
+          apiKey: mintResult.key,
+          isEphemeral: true,
+          ttlSeconds: Math.max(1, Math.min(TOKEN_TTL_SECONDS, Math.floor((mintResult.expiresAt - Date.now()) / 1000))),
+          status: 'valid',
+          message: `Згенеровано одноразовий безпечний ключ сесії Deepgram (TTL: ${TOKEN_TTL_SECONDS} сек)`,
+        },
+        { headers: NO_STORE_HEADERS }
+      )
     );
   }
 
-  return NextResponse.json(
-    {
-      error: mintResult.error,
-      code: mintResult.code,
-    },
-    { status: 503, headers: NO_STORE_HEADERS }
+  return respond(
+    NextResponse.json(
+      {
+        error: mintResult.error,
+        code: mintResult.code,
+      },
+      { status: 503, headers: NO_STORE_HEADERS }
+    )
   );
 }
 
 export async function POST(req: NextRequest) {
+  const respond = <T extends Response>(res: T): T => withCors(req, res, 'GET, POST, OPTIONS');
   try {
     // P1-7: Disable saving runtime keys in production
     if (process.env.NODE_ENV === 'production') {
-      return NextResponse.json(
-        { error: 'Оновлення ключів через API заборонено у production середовищі' },
-        { status: 403 }
+      return respond(
+        NextResponse.json(
+          { error: 'Оновлення ключів через API заборонено у production середовищі' },
+          { status: 403 }
+        )
       );
     }
 
     const authError = await requireAdmin(req);
-    if (authError) return authError;
+    if (authError) return respond(authError);
 
     if (!validateOrigin(req)) {
-      return NextResponse.json({ error: 'Origin mismatch' }, { status: 403 });
+      return respond(NextResponse.json({ error: 'Origin mismatch' }, { status: 403 }));
     }
     const rateLimit = await checkRateLimit(req, 5, 60000, 'deepgram_update');
     if (!rateLimit.allowed) {
-      return NextResponse.json({ error: 'Забагато спроб оновлення ключа' }, { status: 429 });
+      return respond(NextResponse.json({ error: 'Забагато спроб оновлення ключа' }, { status: 429 }));
     }
 
     const { key } = await req.json();
     if (!key || typeof key !== 'string') {
-      return NextResponse.json({ error: 'Deepgram API key is required' }, { status: 400 });
+      return respond(NextResponse.json({ error: 'Deepgram API key is required' }, { status: 400 }));
     }
 
     let cleanKey = key.trim();
@@ -361,9 +422,11 @@ export async function POST(req: NextRequest) {
     // Security check: validate key format (alphanumeric, dashes, underscores, max length 128)
     const keyRegex = /^[a-zA-Z0-9_\-]{16,128}$/;
     if (!keyRegex.test(cleanKey)) {
-      return NextResponse.json({
-        error: 'Некоректний формат Deepgram API ключа. Дозволені лише літери, цифри, дефіс та підкреслення (16-128 символів).'
-      }, { status: 400 });
+      return respond(
+        NextResponse.json({
+          error: 'Некоректний формат Deepgram API ключа. Дозволені лише літери, цифри, дефіс та підкреслення (16-128 символів).'
+        }, { status: 400 })
+      );
     }
 
     // Verify key with Deepgram
@@ -386,7 +449,7 @@ export async function POST(req: NextRequest) {
         const errJson = await testRes.json().catch(() => null);
         testMessage = errJson?.err_msg || errJson?.message || 'Недійсний ключ Deepgram';
       }
-    } catch (e: unknown) {
+    } catch {
       isValid = true;
       testMessage = 'Ключ збережено (перевірку мережі пропущено)';
     }
@@ -394,14 +457,18 @@ export async function POST(req: NextRequest) {
     // Save to .env.local preserving other keys
     updateEnvFile('DEEPGRAM_API_KEY', cleanKey);
 
-    return NextResponse.json({
-      success: true,
-      isValid,
-      message: testMessage,
-      maskedKey: `${cleanKey.slice(0, 6)}...${cleanKey.slice(-4)}`,
-      apiKey: cleanKey,
-    });
+    return respond(
+      NextResponse.json({
+        success: true,
+        isValid,
+        message: testMessage,
+        maskedKey: `${cleanKey.slice(0, 6)}...${cleanKey.slice(-4)}`,
+        apiKey: cleanKey,
+      })
+    );
   } catch (err: unknown) {
-    return NextResponse.json({ error: (err as { message?: string })?.message || 'Failed to save Deepgram key' }, { status: 500 });
+    return respond(
+      NextResponse.json({ error: (err as { message?: string })?.message || 'Failed to save Deepgram key' }, { status: 500 })
+    );
   }
 }

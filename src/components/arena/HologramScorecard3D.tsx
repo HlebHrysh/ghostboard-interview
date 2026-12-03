@@ -289,8 +289,8 @@ export const HologramScorecard3D: React.FC<HologramScorecard3DProps> = ({
           >
             {copied ? (
               <>
-                <Check className="w-4 h-4 text-emerald-400" />
-                <span className="text-emerald-400">{sc.copiedPublic || sc.copiedLinkedIn}</span>
+                <Check className="w-4 h-4 text-red-400" />
+                <span className="text-red-400">{sc.copiedPublic || sc.copiedLinkedIn}</span>
               </>
             ) : (
               <>

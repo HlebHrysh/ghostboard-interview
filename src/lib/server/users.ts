@@ -55,16 +55,72 @@ export interface CachedUser {
   createdAt: Date;
 }
 
+export const USER_CACHE_TTL_MS = 20_000;
+export const MAX_USER_CACHE_ENTRIES = 1_000;
+
+export interface UserCacheEntry {
+  user: CachedUser;
+  expiresAt: number;
+}
+
 // Global user cache in memory to survive HMR in dev and avoid redundant JSON reads/writes
 const g = globalThis as unknown as {
-  __ghostboardUserCacheById?: Map<string, CachedUser>;
-  __ghostboardUserCacheByEmail?: Map<string, CachedUser>;
+  __ghostboardUserTtlCacheById?: Map<string, UserCacheEntry>;
+  __ghostboardUserTtlCacheByEmail?: Map<string, UserCacheEntry>;
   __ghostboardUsersLoaded?: boolean;
 };
 
-const userCacheById = (g.__ghostboardUserCacheById ??= new Map<string, CachedUser>());
-const userCacheByEmail = (g.__ghostboardUserCacheByEmail ??= new Map<string, CachedUser>());
-const MAX_USER_CACHE_ENTRIES = 5000;
+const userCacheById = (g.__ghostboardUserTtlCacheById ??= new Map<string, UserCacheEntry>());
+const userCacheByEmail = (g.__ghostboardUserTtlCacheByEmail ??= new Map<string, UserCacheEntry>());
+
+function pruneExpiredAndOverflow(now: number): void {
+  if (userCacheById.size < MAX_USER_CACHE_ENTRIES && userCacheByEmail.size < MAX_USER_CACHE_ENTRIES) {
+    return;
+  }
+
+  for (const [id, entry] of userCacheById.entries()) {
+    if (now >= entry.expiresAt) {
+      userCacheById.delete(id);
+      const norm = entry.user.email.trim().toLowerCase();
+      const emailEntry = userCacheByEmail.get(norm);
+      if (emailEntry && emailEntry.user.id === id) {
+        userCacheByEmail.delete(norm);
+      }
+    }
+  }
+  for (const [email, entry] of userCacheByEmail.entries()) {
+    if (now >= entry.expiresAt) {
+      userCacheByEmail.delete(email);
+    }
+  }
+
+  while (userCacheById.size >= MAX_USER_CACHE_ENTRIES) {
+    const oldestId = userCacheById.keys().next().value;
+    if (!oldestId) break;
+    const oldest = userCacheById.get(oldestId);
+    userCacheById.delete(oldestId);
+    if (oldest?.user.email) {
+      const norm = oldest.user.email.trim().toLowerCase();
+      const emailEntry = userCacheByEmail.get(norm);
+      if (emailEntry && emailEntry.user.id === oldestId) {
+        userCacheByEmail.delete(norm);
+      }
+    }
+  }
+
+  while (userCacheByEmail.size >= MAX_USER_CACHE_ENTRIES) {
+    const oldestEmail = userCacheByEmail.keys().next().value;
+    if (!oldestEmail) break;
+    const oldest = userCacheByEmail.get(oldestEmail);
+    userCacheByEmail.delete(oldestEmail);
+    if (oldest?.user.id) {
+      const idEntry = userCacheById.get(oldest.user.id);
+      if (idEntry && idEntry.user.email.trim().toLowerCase() === oldestEmail) {
+        userCacheById.delete(oldest.user.id);
+      }
+    }
+  }
+}
 
 function isDiskPersistenceDisabled(): boolean {
   return process.env.NODE_ENV === 'production' || Boolean(process.env.VITEST);
@@ -115,6 +171,7 @@ export async function loadUsersFromDisk(): Promise<void> {
     if (!content.trim()) return;
 
     const users: CachedUser[] = JSON.parse(content);
+    const expiresAt = Date.now() + USER_CACHE_TTL_MS;
     for (const u of users) {
       if (!u?.id || !u?.email) continue;
       const userRecord: CachedUser = {
@@ -123,11 +180,12 @@ export async function loadUsersFromDisk(): Promise<void> {
         lastActiveAt: u.lastActiveAt ? new Date(u.lastActiveAt) : null,
       };
       if (!userCacheById.has(userRecord.id)) {
-        userCacheById.set(userRecord.id, userRecord);
+        pruneExpiredAndOverflow(Date.now());
+        userCacheById.set(userRecord.id, { user: userRecord, expiresAt });
       }
-      const norm = userRecord.email.toLowerCase();
+      const norm = userRecord.email.trim().toLowerCase();
       if (!userCacheByEmail.has(norm)) {
-        userCacheByEmail.set(norm, userRecord);
+        userCacheByEmail.set(norm, { user: userRecord, expiresAt });
       }
     }
   } catch (err) {
@@ -200,7 +258,7 @@ export async function flushUsersToDisk(): Promise<void> {
   if (isDiskPersistenceDisabled()) return;
   try {
     ensureDataDir();
-    const users = Array.from(userCacheById.values());
+    const users = Array.from(userCacheById.values()).map((entry) => entry.user);
     const tempFile = `${USERS_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     await fs.promises.writeFile(tempFile, JSON.stringify(users, null, 2), { encoding: 'utf8', mode: 0o600 });
     await fs.promises.rename(tempFile, USERS_FILE);
@@ -225,26 +283,60 @@ export function scheduleDiskFlush(): void {
 }
 
 export function getCachedUserById(id: string): CachedUser | null {
-  return userCacheById.get(id) || null;
+  const entry = userCacheById.get(id);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    userCacheById.delete(id);
+    const norm = entry.user.email.trim().toLowerCase();
+    const emailEntry = userCacheByEmail.get(norm);
+    if (emailEntry && emailEntry.user.id === id) {
+      userCacheByEmail.delete(norm);
+    }
+    return null;
+  }
+  return entry.user;
 }
 
 export function getCachedUserByEmail(email: string): CachedUser | null {
-  return userCacheByEmail.get(email.trim().toLowerCase()) || null;
+  const norm = email.trim().toLowerCase();
+  const entry = userCacheByEmail.get(norm);
+  if (!entry) return null;
+  if (Date.now() >= entry.expiresAt) {
+    userCacheByEmail.delete(norm);
+    const idEntry = userCacheById.get(entry.user.id);
+    if (idEntry && idEntry.user.email.trim().toLowerCase() === norm) {
+      userCacheById.delete(entry.user.id);
+    }
+    return null;
+  }
+  return entry.user;
 }
 
-export function setCachedUser(user: CachedUser, immediateFlush: boolean = false): void {
-  if (!userCacheById.has(user.id) && userCacheById.size >= MAX_USER_CACHE_ENTRIES) {
-    const oldestId = userCacheById.keys().next().value;
-    if (oldestId) {
-      const oldest = userCacheById.get(oldestId);
-      userCacheById.delete(oldestId);
-      if (oldest?.email) {
-        userCacheByEmail.delete(oldest.email.trim().toLowerCase());
-      }
+export function setCachedUser(
+  user: CachedUser,
+  immediateFlush: boolean = false,
+  ttlMs: number = USER_CACHE_TTL_MS
+): void {
+  const now = Date.now();
+  const normEmail = user.email.trim().toLowerCase();
+  const existingById = userCacheById.get(user.id);
+  if (existingById) {
+    const prevNormEmail = existingById.user.email.trim().toLowerCase();
+    if (prevNormEmail !== normEmail) {
+      userCacheByEmail.delete(prevNormEmail);
     }
+    userCacheById.delete(user.id);
   }
-  userCacheById.set(user.id, user);
-  userCacheByEmail.set(user.email.trim().toLowerCase(), user);
+  userCacheByEmail.delete(normEmail);
+
+  pruneExpiredAndOverflow(now);
+
+  const entry: UserCacheEntry = {
+    user,
+    expiresAt: now + Math.max(1, ttlMs),
+  };
+  userCacheById.set(user.id, entry);
+  userCacheByEmail.set(normEmail, entry);
 
   if (isDiskPersistenceDisabled()) return;
   if (immediateFlush) {
@@ -255,9 +347,9 @@ export function setCachedUser(user: CachedUser, immediateFlush: boolean = false)
 }
 
 export function removeCachedUser(id: string): void {
-  const user = userCacheById.get(id);
-  if (user) {
-    userCacheByEmail.delete(user.email.trim().toLowerCase());
+  const entry = userCacheById.get(id);
+  if (entry) {
+    userCacheByEmail.delete(entry.user.email.trim().toLowerCase());
     userCacheById.delete(id);
     scheduleDiskFlush();
   }
@@ -266,4 +358,13 @@ export function removeCachedUser(id: string): void {
 export function clearUserCache(): void {
   userCacheById.clear();
   userCacheByEmail.clear();
+}
+
+export function getUserCacheStats() {
+  return {
+    byIdSize: userCacheById.size,
+    byEmailSize: userCacheByEmail.size,
+    ttlMs: USER_CACHE_TTL_MS,
+    maxEntries: MAX_USER_CACHE_ENTRIES,
+  };
 }

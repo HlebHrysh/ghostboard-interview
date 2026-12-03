@@ -4,6 +4,7 @@ import { syncStore } from '@/lib/interviewSyncStore';
 import { validateOrigin, checkRateLimit } from '@/lib/rateLimit';
 import { getSessionUser } from '@/lib/serverDb';
 import { resolveEffectivePlan } from '@/lib/devGuard';
+import { corsPreflight, withCors } from '@/lib/cors';
 
 // User-partitioned cache for latest screenshot analysis (strictly isolated per user)
 interface CachedScreenshot {
@@ -13,12 +14,20 @@ interface CachedScreenshot {
 const userScreenshotCache = new Map<string, CachedScreenshot>();
 const MAX_CACHED_USERS = 500;
 
+export async function OPTIONS(req: NextRequest) {
+  return corsPreflight(req, 'GET, POST, OPTIONS');
+}
+
 export async function GET(req: NextRequest) {
   const rateLimit = await checkRateLimit(req, 60, 60000, 'screenshot_poll');
   if (!rateLimit.allowed) {
-    return NextResponse.json(
-      { error: 'Rate limit exceeded' },
-      { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+    return withCors(
+      req,
+      NextResponse.json(
+        { error: 'Rate limit exceeded' },
+        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+      ),
+      'GET, POST, OPTIONS'
     );
   }
 
@@ -28,21 +37,29 @@ export async function GET(req: NextRequest) {
     req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
 
   if (!token) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return withCors(req, NextResponse.json({ error: 'Unauthorized' }, { status: 401 }), 'GET, POST, OPTIONS');
   }
 
   const user = await getSessionUser(token);
   if (!user) {
-    return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    return withCors(req, NextResponse.json({ error: 'Unauthorized' }, { status: 401 }), 'GET, POST, OPTIONS');
   }
   if (user.isBanned) {
-    return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+    return withCors(
+      req,
+      NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 }),
+      'GET, POST, OPTIONS'
+    );
   }
 
   const effectivePlanGet = resolveEffectivePlan(user);
   const isProGet = effectivePlanGet === 'pro' || effectivePlanGet === 'lifetime' || effectivePlanGet === 'emergency';
   if (!isProGet) {
-    return NextResponse.json({ error: 'Pro subscription required for OCR sync', code: 'TIER_REQUIRED' }, { status: 403 });
+    return withCors(
+      req,
+      NextResponse.json({ error: 'Pro subscription required for OCR sync', code: 'TIER_REQUIRED' }, { status: 403 }),
+      'GET, POST, OPTIONS'
+    );
   }
 
   const { searchParams } = new URL(req.url);
@@ -50,20 +67,24 @@ export async function GET(req: NextRequest) {
 
   const userEntry = userScreenshotCache.get(user.id);
   if (userEntry && userEntry.timestamp > since) {
-    return NextResponse.json({
-      hasUpdate: true,
-      timestamp: userEntry.timestamp,
-      qa: userEntry.qa,
-    });
+    return withCors(
+      req,
+      NextResponse.json({
+        hasUpdate: true,
+        timestamp: userEntry.timestamp,
+        qa: userEntry.qa,
+      }),
+      'GET, POST, OPTIONS'
+    );
   }
 
-  return NextResponse.json({ hasUpdate: false });
+  return withCors(req, NextResponse.json({ hasUpdate: false }), 'GET, POST, OPTIONS');
 }
 
 export async function POST(req: NextRequest) {
   try {
     if (!validateOrigin(req)) {
-      return NextResponse.json({ error: 'Origin mismatch' }, { status: 403 });
+      return withCors(req, NextResponse.json({ error: 'Origin mismatch' }, { status: 403 }), 'GET, POST, OPTIONS');
     }
 
     const token =
@@ -71,35 +92,55 @@ export async function POST(req: NextRequest) {
       req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
 
     if (!token) {
-      return NextResponse.json({ error: 'Unauthorized: Authentication required.' }, { status: 401 });
+      return withCors(
+        req,
+        NextResponse.json({ error: 'Unauthorized: Authentication required.' }, { status: 401 }),
+        'GET, POST, OPTIONS'
+      );
     }
 
     const user = await getSessionUser(token);
     if (!user) {
-      return NextResponse.json({ error: 'Unauthorized: Invalid session.' }, { status: 401 });
+      return withCors(
+        req,
+        NextResponse.json({ error: 'Unauthorized: Invalid session.' }, { status: 401 }),
+        'GET, POST, OPTIONS'
+      );
     }
     if (user.isBanned) {
-      return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+      return withCors(
+        req,
+        NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 }),
+        'GET, POST, OPTIONS'
+      );
     }
 
     const effectivePlan = resolveEffectivePlan(user);
     const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
     if (!isPro) {
-      return NextResponse.json(
-        {
-          error: 'Функція аналізу скріншотів (OCR) доступна лише у Pro та Lifetime планах. Оновіть ваш план для доступу.',
-          code: 'TIER_REQUIRED',
-          plan: effectivePlan,
-        },
-        { status: 403 }
+      return withCors(
+        req,
+        NextResponse.json(
+          {
+            error: 'Функція аналізу скріншотів (OCR) доступна лише у Pro та Lifetime планах. Оновіть ваш план для доступу.',
+            code: 'TIER_REQUIRED',
+            plan: effectivePlan,
+          },
+          { status: 403 }
+        ),
+        'GET, POST, OPTIONS'
       );
     }
 
     const rateLimit = await checkRateLimit(req, 10, 60000, 'screenshot_ai');
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: `Забагато запитів на аналіз скріншотів. Зачекайте ${rateLimit.retryAfterSec} сек.` },
-        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+      return withCors(
+        req,
+        NextResponse.json(
+          { error: `Забагато запитів на аналіз скріншотів. Зачекайте ${rateLimit.retryAfterSec} сек.` },
+          { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+        ),
+        'GET, POST, OPTIONS'
       );
     }
 
@@ -109,22 +150,34 @@ export async function POST(req: NextRequest) {
     const mimeType: string = body.mimeType || 'image/png';
 
     if (!imageBase64 || typeof imageBase64 !== 'string') {
-      return NextResponse.json(
-        { error: 'imageBase64 parameter is required. Capture must be performed on the client.' },
-        { status: 400 }
+      return withCors(
+        req,
+        NextResponse.json(
+          { error: 'imageBase64 parameter is required. Capture must be performed on the client.' },
+          { status: 400 }
+        ),
+        'GET, POST, OPTIONS'
       );
     }
 
     const cleanKey = getCleanGeminiKey();
     if (!cleanKey) {
-      return NextResponse.json({ error: 'GEMINI_API_KEY is not configured.' }, { status: 500 });
+      return withCors(
+        req,
+        NextResponse.json({ error: 'GEMINI_API_KEY is not configured.' }, { status: 500 }),
+        'GET, POST, OPTIONS'
+      );
     }
 
     // Security & OOM prevention: enforce max 14MB base64 (~10MB raw image)
     if (imageBase64.length > 14 * 1024 * 1024) {
-      return NextResponse.json(
-        { error: 'Розмір зображення завеликий (максимум 10 МБ).' },
-        { status: 413 }
+      return withCors(
+        req,
+        NextResponse.json(
+          { error: 'Розмір зображення завеликий (максимум 10 МБ).' },
+          { status: 413 }
+        ),
+        'GET, POST, OPTIONS'
       );
     }
 
@@ -133,7 +186,11 @@ export async function POST(req: NextRequest) {
     const rawCleanMime = (typeof mimeType === 'string' ? mimeType : 'image/png').split(';')[0].trim().toLowerCase();
     const cleanMime = rawCleanMime === 'image/jpg' ? 'image/jpeg' : rawCleanMime;
     if (!ALLOWED_MIMES.has(cleanMime)) {
-      return NextResponse.json({ error: 'Unsupported image MIME type' }, { status: 400 });
+      return withCors(
+        req,
+        NextResponse.json({ error: 'Unsupported image MIME type' }, { status: 400 }),
+        'GET, POST, OPTIONS'
+      );
     }
     const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '').trim();
 
@@ -250,16 +307,8 @@ Respond ONLY with a valid JSON object adhering strictly to this schema:
 Language for output: ${outputLangDesc}.
 Do not wrap JSON in backticks or markdown fences. Output pure JSON only.`;
 
-    const preferredModels = [
-      'gemini-3.8-flash',
-      'gemini-3.1-flash-lite',
-      'gemini-3-flash-preview',
-      'gemini-flash-lite-latest',
-      'gemini-flash-latest',
-    ];
-
     const result = await callGeminiWithFallback({
-      models: preferredModels,
+      models: FLASH_MODELS,
       contents: [
         {
           role: 'user',
@@ -287,12 +336,16 @@ Do not wrap JSON in backticks or markdown fences. Output pure JSON only.`;
 
     if (!result.ok || !result.text) {
       console.error('[Screenshot API] Gemini call failed:', result.error);
-      return NextResponse.json(
-        {
-          error: result.error || 'Failed to analyze screenshot.',
-          codeFound: false,
-        },
-        { status: 502 }
+      return withCors(
+        req,
+        NextResponse.json(
+          {
+            error: result.error || 'Failed to analyze screenshot.',
+            codeFound: false,
+          },
+          { status: 502 }
+        ),
+        'GET, POST, OPTIONS'
       );
     }
 
@@ -340,26 +393,38 @@ Do not wrap JSON in backticks or markdown fences. Output pure JSON only.`;
         user.id
       );
 
-      return NextResponse.json({
-        success: true,
-        ...parsed,
-      });
+      return withCors(
+        req,
+        NextResponse.json({
+          success: true,
+          ...parsed,
+        }),
+        'GET, POST, OPTIONS'
+      );
     } catch (parseErr) {
       console.error('[Screenshot API] Failed to parse JSON:', parseErr, result.text);
-      return NextResponse.json(
-        {
-          codeFound: true,
-          language: 'Code',
-          topic: 'Аналіз скріншота',
-          summary: result.text.slice(0, 500),
-          quickAnswer: result.text.slice(0, 300),
-          hints: ['Проаналізовано за допомогою Gemini Vision.'],
-        },
-        { status: 200 }
+      return withCors(
+        req,
+        NextResponse.json(
+          {
+            codeFound: true,
+            language: 'Code',
+            topic: 'Аналіз скріншота',
+            summary: result.text.slice(0, 500),
+            quickAnswer: result.text.slice(0, 300),
+            hints: ['Проаналізовано за допомогою Gemini Vision.'],
+          },
+          { status: 200 }
+        ),
+        'GET, POST, OPTIONS'
       );
     }
   } catch (err: unknown) {
     console.error('[Screenshot API] Fatal error:', err);
-    return NextResponse.json({ error: (err as { message?: string })?.message || 'Server error' }, { status: 500 });
+    return withCors(
+      req,
+      NextResponse.json({ error: (err as { message?: string })?.message || 'Server error' }, { status: 500 }),
+      'GET, POST, OPTIONS'
+    );
   }
 }

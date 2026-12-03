@@ -431,6 +431,28 @@ export async function pollHandshake(handshakeId: string): Promise<DesktopHandsha
 }
 
 /**
+ * Redeems a single-use desktop exchange code (/api/auth/desktop-exchange).
+ * Deep links / loopback redirects carry this short-lived code instead of the raw
+ * session token, so the token never appears in any URL.
+ */
+export async function exchangeDesktopCode(
+  code: string
+): Promise<{ token: string; user: DesktopHandshakePollResponse['user'] } | null> {
+  const res = await apiFetch<{ token?: string; user?: DesktopHandshakePollResponse['user'] }>(
+    '/api/auth/desktop-exchange',
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ code }),
+    }
+  );
+  if (res.ok && res.data?.token) {
+    return { token: res.data.token, user: res.data.user };
+  }
+  return null;
+}
+
+/**
  * Fetches Candidate Profile and CV context from the website (/api/profile/context)
  */
 export async function fetchProfileContext(): Promise<{

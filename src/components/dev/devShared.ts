@@ -205,25 +205,48 @@ export function parseDualStreamPhases(raw: string) {
   return {
     meta: extractPhaseSection(
       raw,
-      /<<<META(?::[^>]*)?>>>/,
-      /<<<(?:META|PHASE_[123](?:_[A-Z0-9_]+)?|IGNORE)>>>/
+      /<<<\s*META(?::[^>]*)?\s*>>>/i,
+      /<<<\s*(?:META|PHASE_[1234](?:[:_][A-Z0-9_\- ]+)?|IGNORE)\s*>>>/i
     ),
     phase1: extractPhaseSection(
       raw,
-      /<<<PHASE_1(?:_[A-Z0-9_]+)?>>>/,
-      /<<<(?:PHASE_[23](?:_[A-Z0-9_]+)?|IGNORE)>>>/
+      /<<<\s*PHASE_1(?:[:_][A-Z0-9_\- ]+)?\s*>>>/i,
+      /<<<\s*(?:PHASE_[234](?:[:_][A-Z0-9_\- ]+)?|IGNORE|END)\s*>>>/i
     ),
     phase2: extractPhaseSection(
       raw,
-      /<<<PHASE_2(?:_[A-Z0-9_]+)?>>>/,
-      /<<<(?:PHASE_3(?:_[A-Z0-9_]+)?|IGNORE)>>>/
+      /<<<\s*PHASE_2(?:[:_][A-Z0-9_\- ]+)?\s*>>>/i,
+      /<<<\s*(?:PHASE_[34](?:[:_][A-Z0-9_\- ]+)?|IGNORE|END)\s*>>>/i
     ),
     phase3: extractPhaseSection(
       raw,
-      /<<<PHASE_3(?:_[A-Z0-9_]+)?>>>/,
-      /<<<IGNORE>>>/
+      /<<<\s*PHASE_3(?:[:_][A-Z0-9_\- ]+)?\s*>>>/i,
+      /<<<\s*(?:PHASE_4(?:[:_][A-Z0-9_\- ]+)?|IGNORE|END)\s*>>>/i
     ),
-    ignored: raw.includes('<<<IGNORE>>>'),
+    ignored: /<<<\s*IGNORE\s*>>>/i.test(raw),
+  };
+}
+
+/**
+ * Maps Dev workbench preset modes ('concise' | 'deep') to valid /api/ai/dual-stream payload fields.
+ * Never sends `mode: 'concise' | 'deep'` directly since the route validates `mode` against `ALLOWED_MODIFIERS`.
+ */
+export function buildDualStreamDevPayload(params: {
+  question: string;
+  mode: 'concise' | 'deep';
+  language?: 'auto' | 'uk' | 'en';
+}): {
+  question: string;
+  directorModifier: 'shorter' | 'more_technical';
+  isConcise: boolean;
+  outputLanguage: 'auto' | 'uk' | 'en';
+} {
+  const isConcise = params.mode === 'concise';
+  return {
+    question: params.question,
+    directorModifier: isConcise ? 'shorter' : 'more_technical',
+    isConcise,
+    outputLanguage: params.language ?? 'auto',
   };
 }
 

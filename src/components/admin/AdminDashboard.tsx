@@ -263,41 +263,46 @@ export function AdminDashboard() {
 
   return (
     <div className="space-y-8 animate-in fade-in duration-300 pb-16">
-      {/* ── Operational System Alert Banner (Condition: error rate or latency) ── */}
-      {summary && (summary.systemErrorRate > 1.5 || summary.aiLatencyP95 > 2.5) && (
-        <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-300 flex items-center justify-between font-mono text-xs">
-          <div className="flex items-center gap-3">
-            <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0" />
-            <span>
-              <strong>System Advisory:</strong> Latency elevated (P95: {summary.aiLatencyP95}s, Error Rate: {summary.systemErrorRate}%). Model fallback routes engaged.
-            </span>
+      {/* ── Operational System Alert Banner (Condition: measured error rate or latency) ── */}
+      {summary &&
+        ((summary.systemErrorRate !== null && summary.systemErrorRate > 1.5) ||
+          (summary.aiLatencyP95 !== null && summary.aiLatencyP95 > 2.5)) && (
+          <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/20 text-amber-300 flex items-center justify-between font-mono text-xs">
+            <div className="flex items-center gap-3">
+              <AlertTriangle className="w-5 h-5 text-amber-400 flex-shrink-0" />
+              <span>
+                <strong>System Advisory:</strong> Latency elevated (
+                {summary.aiLatencyP95 !== null ? `P95: ${summary.aiLatencyP95}s` : "P95: N/A"}
+                {summary.systemErrorRate !== null ? `, Error Rate: ${summary.systemErrorRate}%` : ""}
+                ). Model fallback routes engaged.
+              </span>
+            </div>
+            <Link href="/admin/system" className="underline hover:text-white font-bold ml-4">
+              Diagnostics →
+            </Link>
           </div>
-          <Link href="/admin/system" className="underline hover:text-white font-bold ml-4">
-            Diagnostics →
-          </Link>
-        </div>
-      )}
+        )}
 
       {/* ── Executive Header Strip ── */}
-      <div className="p-6 sm:p-7 rounded-3xl bg-gradient-to-r from-[#050508] via-[#09090f] to-[#050508] border border-white/[0.08] relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-5 shadow-2xl">
-        <div className="absolute top-0 right-1/4 w-96 h-full bg-white/[0.02] blur-3xl pointer-events-none" />
+      <div className="p-6 sm:p-7 rounded-3xl surface-specular bg-gradient-to-r from-[#060609] via-[#0F090C] to-[#060609] relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-5 shadow-2xl">
+        <div className="absolute top-0 right-1/4 w-96 h-full bg-red-500/[0.04] blur-3xl pointer-events-none" />
 
         <div className="space-y-1.5 relative z-10">
           <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_10px_rgba(52,211,153,0.8)]" />
-            <span className="text-[11px] font-mono tracking-widest text-emerald-400 uppercase font-black">
+            <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shadow-[0_0_10px_rgba(239,68,68,0.85)]" />
+            <span className="text-[11px] font-mono tracking-widest text-red-400 uppercase font-black">
               LIVE MISSION TELEMETRY
             </span>
             <span className="text-zinc-600 font-mono text-xs">•</span>
             <span className="text-zinc-400 font-mono text-[11px]">Sub-Second Aggregations</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black font-mono tracking-tight text-white uppercase">
+          <h1 className="text-2xl sm:text-3xl font-black font-mono tracking-tight gb-crimson-display uppercase">
             Ghostboard Command Vault
           </h1>
           <p className="text-xs text-zinc-400 font-mono">
             {summary?.totalUsers.toLocaleString() || "..."} total registered candidates •{" "}
             <span className="text-white font-bold">{summary?.dau || 0} active daily</span> •{" "}
-            <span className="text-emerald-400 font-bold">{summary?.liveActiveNow || 0} online now</span>
+            <span className="text-red-400 font-bold">{summary?.liveActiveNow || 0} online now</span>
           </p>
         </div>
 
@@ -313,7 +318,7 @@ export function AdminDashboard() {
             title="Toggle 30-second background polling"
           >
             <div
-              className={`w-2 h-2 rounded-full ${autoRefresh ? "bg-emerald-400 animate-ping" : "bg-zinc-600"}`}
+              className={`w-2 h-2 rounded-full ${autoRefresh ? "bg-red-500 animate-ping" : "bg-zinc-600"}`}
             />
             <span>{autoRefresh ? `Live Sync (${countdown}s)` : "Sync Paused"}</span>
           </button>
@@ -348,8 +353,12 @@ export function AdminDashboard() {
         <StatCard
           title="Total Users"
           value={summary ? summary.totalUsers.toLocaleString() : "..."}
-          delta={summary ? `+${summary.userGrowthPercent}%` : undefined}
-          deltaPositive={true}
+          delta={
+            summary && summary.userGrowthPercent !== null
+              ? `${summary.userGrowthPercent >= 0 ? "+" : ""}${summary.userGrowthPercent}%`
+              : undefined
+          }
+          deltaPositive={summary?.userGrowthPercent !== null ? (summary?.userGrowthPercent ?? 0) >= 0 : true}
           subtext="All-time registrations"
           icon={<Users className="w-4 h-4 text-sky-400" />}
           glow="sky"
@@ -362,8 +371,8 @@ export function AdminDashboard() {
           delta={summary ? (summary.signupsTodayDelta >= 0 ? `+${summary.signupsTodayDelta}%` : `${summary.signupsTodayDelta}%`) : undefined}
           deltaPositive={summary ? summary.signupsTodayDelta >= 0 : true}
           subtext={`vs. ${summary?.signupsYesterday ?? 0} yesterday`}
-          icon={<TrendingUp className="w-4 h-4 text-emerald-400" />}
-          glow="emerald"
+          icon={<TrendingUp className="w-4 h-4 text-red-400" />}
+          glow="crimson"
         />
 
         {/* Card 3: DAU */}
@@ -374,8 +383,8 @@ export function AdminDashboard() {
           deltaLabel="Stickiness (DAU/MAU)"
           deltaPositive={true}
           subtext={`MAU: ${summary?.mau || 0} candidates`}
-          icon={<Activity className="w-4 h-4 text-cyan-400" />}
-          glow="cyan"
+          icon={<Activity className="w-4 h-4 text-white" />}
+          glow="white"
         />
 
         {/* Card 4: Live Active Now */}
@@ -383,8 +392,8 @@ export function AdminDashboard() {
           title="Live Right Now"
           value={summary ? String(summary.liveActiveNow) : "..."}
           subtext="Active in last 5m"
-          icon={<span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_12px_#34d399]" />}
-          glow="emerald"
+          icon={<span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shadow-[0_0_12px_#ef4444]" />}
+          glow="crimson"
           isPulsing={true}
         />
 
@@ -396,8 +405,8 @@ export function AdminDashboard() {
           deltaLabel="Conversion"
           deltaPositive={true}
           subtext={`${summary?.lifetimeUsers || 0} VIP Founder`}
-          icon={<ShieldCheck className="w-4 h-4 text-amber-400" />}
-          glow="amber"
+          icon={<ShieldCheck className="w-4 h-4 text-red-300" />}
+          glow="crimson"
         />
 
         {/* Card 6: Total Revenue */}
@@ -405,19 +414,19 @@ export function AdminDashboard() {
           title="Total Revenue"
           value={summary ? `$${Math.round(summary.totalRevenueCents / 100).toLocaleString()}` : "..."}
           subtext={`MRR: $${Math.round((summary?.mrrCents || 0) / 100)}`}
-          icon={<DollarSign className="w-4 h-4 text-emerald-300" />}
-          glow="emerald"
+          icon={<DollarSign className="w-4 h-4 text-red-400" />}
+          glow="crimson"
         />
       </div>
 
       {/* ── ROW 2: DUAL-AXIS RETENTION & ACQUISITION CHART ── */}
-      <div className="bg-[#08080c] border border-white/[0.08] p-6 sm:p-7 rounded-3xl space-y-6 shadow-2xl relative overflow-hidden">
+      <div className="bg-[#0A0A0D] border border-white/[0.08] p-6 sm:p-7 rounded-3xl space-y-6 shadow-2xl relative overflow-hidden">
         {/* Chart Header & Controls */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
-              <Activity className="w-4 h-4 text-white" />
-              <h2 className="text-sm font-bold font-mono text-white uppercase tracking-wider">
+              <Activity className="w-4 h-4 text-red-400" />
+              <h2 className="text-sm font-bold font-mono gb-crimson-display uppercase tracking-wider">
                 User Acquisition vs. True Daily Active Engagement
               </h2>
             </div>
@@ -459,11 +468,11 @@ export function AdminDashboard() {
               <span className="text-zinc-300">New Signups (Bars)</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-3 h-1.5 rounded-full bg-emerald-400" />
+              <span className="w-3 h-1.5 rounded-full bg-red-500" />
               <span className="text-zinc-300">Daily Active Users (Area)</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-cyan-400" />
+              <span className="w-2 h-2 rounded-full bg-rose-300" />
               <span className="text-zinc-300">Interview Questions (Overlay)</span>
             </div>
           </div>
@@ -491,25 +500,37 @@ export function AdminDashboard() {
         </div>
 
         {/* Metric 2: AI Response Latency (P50 / P95) */}
-        <div className="bg-[#08080c] border border-white/[0.08] p-5 rounded-3xl space-y-2">
+        <div className="bg-[#0A0A0D] border border-white/[0.08] p-5 rounded-3xl space-y-2">
           <div className="flex items-center justify-between text-zinc-500 text-[10px] font-mono uppercase tracking-widest">
             <span>AI Response Latency</span>
-            <Clock className="w-4 h-4 text-emerald-400" />
+            <Clock className="w-4 h-4 text-red-400" />
           </div>
-          <div className="text-2xl font-black font-mono text-emerald-400 tracking-tight flex items-baseline gap-2">
-            <span>{summary ? `${summary.aiLatencyP50}s` : "..."}</span>
-            <span className="text-xs text-zinc-500 font-normal">P50</span>
+          <div className="text-2xl font-black font-mono tracking-tight flex items-baseline gap-2">
+            {summary ? (
+              summary.aiLatencyP50 !== null ? (
+                <>
+                  <span className="text-red-400">{summary.aiLatencyP50}s</span>
+                  <span className="text-xs text-zinc-500 font-normal">P50</span>
+                </>
+              ) : (
+                <span className="text-zinc-500 text-lg font-bold">No data yet</span>
+              )
+            ) : (
+              <span className="text-zinc-500">...</span>
+            )}
           </div>
           <div className="text-[11px] font-mono text-zinc-500">
-            P95: {summary ? `${summary.aiLatencyP95}s` : "..."} • Sub-2s SLA
+            {summary && summary.aiLatencyP95 !== null
+              ? `P95: ${summary.aiLatencyP95}s • Measured TTFT`
+              : "Awaiting live TTFT telemetry samples"}
           </div>
         </div>
 
         {/* Metric 3: Streaming Practice Time */}
-        <div className="bg-[#08080c] border border-white/[0.08] p-5 rounded-3xl space-y-2">
+        <div className="bg-[#0A0A0D] border border-white/[0.08] p-5 rounded-3xl space-y-2">
           <div className="flex items-center justify-between text-zinc-500 text-[10px] font-mono uppercase tracking-widest">
             <span>Practice Audio Streamed</span>
-            <Headphones className="w-4 h-4 text-amber-400" />
+            <Headphones className="w-4 h-4 text-red-300" />
           </div>
           <div className="text-2xl font-black font-mono text-white tracking-tight">
             {summary ? `${summary.totalAudioMinutes.toLocaleString()} min` : "..."}
@@ -520,16 +541,26 @@ export function AdminDashboard() {
         </div>
 
         {/* Metric 4: Gemini / Deepgram Error Rate */}
-        <div className="bg-[#08080c] border border-white/[0.08] p-5 rounded-3xl space-y-2">
+        <div className="bg-[#0A0A0D] border border-white/[0.08] p-5 rounded-3xl space-y-2">
           <div className="flex items-center justify-between text-zinc-500 text-[10px] font-mono uppercase tracking-widest">
             <span>AI Provider Error Rate</span>
-            <ShieldCheck className="w-4 h-4 text-emerald-400" />
+            <ShieldCheck className="w-4 h-4 text-red-400" />
           </div>
-          <div className="text-2xl font-black font-mono text-emerald-400 tracking-tight">
-            {summary ? `${summary.systemErrorRate}%` : "..."}
+          <div className="text-2xl font-black font-mono tracking-tight">
+            {summary ? (
+              summary.systemErrorRate !== null ? (
+                <span className="text-red-300">{summary.systemErrorRate}%</span>
+              ) : (
+                <span className="text-zinc-500 text-lg font-bold">No data yet</span>
+              )
+            ) : (
+              <span className="text-zinc-500">...</span>
+            )}
           </div>
           <div className="text-[11px] font-mono text-zinc-500">
-            Gemini 3.8 Flash + Resend SMTP optimal
+            {summary?.systemErrorRate !== null
+              ? "Measured AI provider failures"
+              : "No persisted error-rate events yet"}
           </div>
         </div>
       </div>
@@ -760,7 +791,7 @@ export function AdminDashboard() {
                                 onClick={() => executeUserAction(u.id, "toggle_ban")}
                                 className={`w-full text-left px-3 py-2 rounded-xl flex items-center gap-2 cursor-pointer font-bold ${
                                   u.isBanned
-                                    ? "text-emerald-400 hover:bg-emerald-400/10"
+                                    ? "text-red-300 hover:bg-red-500/10"
                                     : "text-rose-400 hover:bg-rose-500/10"
                                 }`}
                               >
@@ -957,7 +988,7 @@ export function AdminDashboard() {
                   onClick={() => executeUserAction(selectedUser.id, "toggle_ban")}
                   className={`p-3 rounded-2xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-all ${
                     selectedUser.isBanned
-                      ? "bg-emerald-500/10 border-emerald-500/20 text-emerald-400"
+                      ? "bg-red-500/15 border-red-500/30 text-red-300"
                       : "bg-rose-500/10 border-rose-500/20 text-rose-400"
                   }`}
                 >
@@ -1001,20 +1032,21 @@ function StatCard({
   deltaPositive?: boolean;
   subtext?: string;
   icon: React.ReactNode;
-  glow?: "sky" | "emerald" | "cyan" | "amber" | "white";
+  glow?: "crimson" | "sky" | "emerald" | "cyan" | "amber" | "white";
   isPulsing?: boolean;
 }) {
   const glowBorder = {
-    sky: "hover:border-sky-400/30 hover:shadow-[0_0_25px_rgba(56,189,248,0.12)]",
-    emerald: "hover:border-emerald-400/30 hover:shadow-[0_0_25px_rgba(52,211,153,0.12)]",
-    cyan: "hover:border-cyan-400/30 hover:shadow-[0_0_25px_rgba(34,211,238,0.12)]",
-    amber: "hover:border-amber-400/30 hover:shadow-[0_0_25px_rgba(251,191,36,0.12)]",
+    crimson: "hover:border-red-500/35 hover:shadow-[0_0_25px_rgba(239,68,68,0.16)]",
+    sky: "hover:border-red-400/30 hover:shadow-[0_0_25px_rgba(239,68,68,0.12)]",
+    emerald: "hover:border-red-500/35 hover:shadow-[0_0_25px_rgba(239,68,68,0.16)]",
+    cyan: "hover:border-white/30 hover:shadow-[0_0_25px_rgba(255,255,255,0.12)]",
+    amber: "hover:border-red-400/30 hover:shadow-[0_0_25px_rgba(239,68,68,0.12)]",
     white: "hover:border-white/30 hover:shadow-[0_0_25px_rgba(255,255,255,0.12)]",
   }[glow];
 
   return (
     <div
-      className={`bg-[#08080c] border border-white/[0.08] p-5 rounded-3xl flex flex-col justify-between transition-all duration-300 group ${glowBorder}`}
+      className={`surface-specular bg-[#0A0A0D] p-5 rounded-3xl flex flex-col justify-between transition-all duration-300 group ${glowBorder}`}
     >
       <div className="flex items-center justify-between mb-2">
         <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest font-bold">
@@ -1032,7 +1064,7 @@ function StatCard({
             <span
               className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md flex items-center gap-0.5 ${
                 deltaPositive
-                  ? "bg-emerald-400/10 text-emerald-400 border border-emerald-400/20"
+                  ? "bg-red-500/15 text-red-300 border border-red-500/25"
                   : "bg-rose-400/10 text-rose-400 border border-rose-400/20"
               }`}
               title={deltaLabel || "Change"}
@@ -1059,8 +1091,8 @@ function StatusPill({ status, isLive }: { status: string; isLive?: boolean }) {
   }
   if (status === "active_desktop" || (isLive && status.includes("desktop"))) {
     return (
-      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-400/15 text-emerald-400 border border-emerald-400/30 flex items-center gap-1 w-fit">
-        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-500/15 text-red-300 border border-red-500/30 flex items-center gap-1 w-fit">
+        <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
         <span>Desktop Live</span>
       </span>
     );
@@ -1141,8 +1173,8 @@ function DualAxisChart({
       >
         <defs>
           <linearGradient id="activeGradient" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#34d399" stopOpacity="0.25" />
-            <stop offset="100%" stopColor="#34d399" stopOpacity="0.0" />
+            <stop offset="0%" stopColor="#ef4444" stopOpacity="0.28" />
+            <stop offset="100%" stopColor="#ef4444" stopOpacity="0.0" />
           </linearGradient>
           <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#ffffff" stopOpacity="0.8" />
@@ -1195,7 +1227,7 @@ function DualAxisChart({
         <path
           d={linePath}
           fill="none"
-          stroke="#34d399"
+          stroke="#ef4444"
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -1208,8 +1240,8 @@ function DualAxisChart({
               cx={p.x}
               cy={p.y}
               r={hoveredPoint?.date === p.pt.date ? 5 : 2.5}
-              fill="#34d399"
-              stroke="#000000"
+              fill="#f87171"
+              stroke="#050507"
               strokeWidth="2"
               className="cursor-pointer transition-all"
             />
@@ -1219,13 +1251,13 @@ function DualAxisChart({
 
       {/* Floating Hover Tooltip */}
       {hoveredPoint && (
-        <div className="absolute top-2 right-4 bg-[#0d0d13] border border-white/20 p-3 rounded-2xl shadow-2xl font-mono text-xs space-y-1 pointer-events-none z-20">
+        <div className="absolute top-2 right-4 bg-[#0d0a0d] border border-red-500/25 p-3 rounded-2xl shadow-2xl font-mono text-xs space-y-1 pointer-events-none z-20">
           <div className="text-white font-bold">{hoveredPoint.label} ({hoveredPoint.date})</div>
           <div className="flex items-center justify-between gap-4 text-zinc-300">
             <span>New Signups:</span>
             <span className="text-white font-bold">{hoveredPoint.signups}</span>
           </div>
-          <div className="flex items-center justify-between gap-4 text-emerald-400">
+          <div className="flex items-center justify-between gap-4 text-red-400">
             <span>Daily Active Users:</span>
             <span className="font-bold">{hoveredPoint.activeUsers}</span>
           </div>

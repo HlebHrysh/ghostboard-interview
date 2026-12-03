@@ -1,8 +1,29 @@
+import { FREE_TIER_QUOTAS, type Plan } from '@/lib/billing/plans';
+
+export {
+  BILLING_PLANS,
+  FREE_TIER_QUOTAS,
+  resolveBillingPlan,
+  normalizeCurrency,
+  getIso4217CurrencyCode,
+  formatMoney,
+  convertMinorToUsdCents,
+  computePlanExpiration,
+  type Plan,
+  type BillingProvider,
+  type BillingCurrency,
+  type BillingInterval,
+  type BillingPlanId,
+  type TargetPaidPlan,
+  type FreeTierQuotaSpec,
+  type BillingPlanDefinition,
+} from '@/lib/billing/plans';
+
 /**
  * Single source of truth for plan tiers and feature access.
  * Used by UI (FeatureGate) and should be mirrored by API routes.
+ * Pricing & quota numbers are sourced from `@/lib/billing/plans`.
  */
-export type Plan = "free" | "emergency" | "pro" | "lifetime";
 
 export type Feature =
   | "copilot_text"       // live AI answers (limited on free)
@@ -13,7 +34,7 @@ export type Feature =
   | "resume_parse"
   | "unlimited_questions";
 
-export const FREE_TRIAL_QUESTIONS = 5;
+export const FREE_TRIAL_QUESTIONS = FREE_TIER_QUOTAS.aiAnswers;
 
 const MATRIX: Record<Plan, Feature[]> = {
   free: ["copilot_text", "voice_stt", "resume_parse"],

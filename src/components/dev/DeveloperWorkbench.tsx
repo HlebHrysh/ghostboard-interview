@@ -213,7 +213,7 @@ export function DeveloperWorkbench({
               onClick={() => setAutoPoll((p) => !p)}
               className={`px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
                 autoPoll
-                  ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
+                  ? 'bg-red-500/15 border-red-400/30 text-red-200'
                   : 'bg-white/[0.04] border-white/10 text-zinc-400'
               }`}
             >
@@ -347,7 +347,7 @@ export function DeveloperWorkbench({
 
           <div className="p-4 rounded-2xl bg-[#0c0e13] border border-white/[0.08]">
             <div className="text-[10px] text-zinc-400 flex items-center gap-1.5">
-              <Layers className="w-3.5 h-3.5 text-emerald-300" />
+              <Layers className="w-3.5 h-3.5 text-red-400" />
               <span>L1 Cache Hit Rate</span>
             </div>
             <div className="text-xl font-black text-white mt-1">
@@ -387,7 +387,7 @@ export function DeveloperWorkbench({
 
           <div className="p-4 rounded-2xl bg-[#0c0e13] border border-white/[0.08]">
             <div className="text-[10px] text-zinc-400 flex items-center gap-1.5">
-              <Laptop className="w-3.5 h-3.5 text-emerald-300" />
+              <Laptop className="w-3.5 h-3.5 text-red-400" />
               <span>Desktop Fleet</span>
             </div>
             <div className="text-xl font-black text-white mt-1">
@@ -395,7 +395,18 @@ export function DeveloperWorkbench({
               {telemetry?.desktopFleet.stats.totalNodes ?? 0}
             </div>
             <div className="text-[10px] text-zinc-500">
-              Avg audio {telemetry?.desktopFleet.stats.avgLatencyMs ?? 0}ms
+              {(() => {
+                const online = telemetry?.desktopFleet.stats.onlineNodes ?? 0;
+                const samples =
+                  online > 0
+                    ? (telemetry?.desktopFleet.nodes ?? [])
+                        .filter((n) => typeof n.audioLatencyMs === 'number' && n.audioLatencyMs > 0)
+                        .map((n) => n.audioLatencyMs)
+                    : [];
+                if (samples.length === 0) return 'No measured audio latency';
+                const avg = Math.round(samples.reduce((s, v) => s + v, 0) / samples.length);
+                return `Avg audio ${avg}ms`;
+              })()}
             </div>
           </div>
         </section>
@@ -498,8 +509,8 @@ export function DeveloperWorkbench({
                         m.circuitBroken
                           ? 'text-rose-400'
                           : m.status === 'primary_fast'
-                          ? 'text-cyan-300'
-                          : 'text-emerald-300'
+                          ? 'text-white'
+                          : 'text-red-300'
                       }`}
                     >
                       {m.circuitBroken ? 'COOLDOWN (0%)' : `${m.healthScore}%`}
@@ -514,8 +525,8 @@ export function DeveloperWorkbench({
                         m.circuitBroken
                           ? 'bg-rose-500'
                           : m.status === 'primary_fast'
-                          ? 'bg-cyan-400'
-                          : 'bg-emerald-400/80'
+                          ? 'bg-white'
+                          : 'bg-red-500/80'
                       }`}
                     />
                   </div>
@@ -615,7 +626,7 @@ export function DeveloperWorkbench({
                       </td>
                       <td className="p-3 text-zinc-200">{n.userEmail}</td>
                       <td className="p-3">
-                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px]">
+                        <span className="px-2 py-0.5 rounded bg-red-500/15 text-red-200 text-[10px]">
                           {n.state} ({n.sttStatus})
                         </span>
                       </td>
@@ -626,7 +637,7 @@ export function DeveloperWorkbench({
                   ))}
                   {(telemetry?.desktopFleet.handshakes ?? []).map((h) => (
                     <tr key={`hs-${h.id}`}>
-                      <td className="p-3 font-bold text-violet-300">
+                      <td className="p-3 font-bold text-red-300">
                         HANDSHAKE {h.id.slice(0, 8)}
                       </td>
                       <td className="p-3 text-zinc-200">
@@ -636,10 +647,10 @@ export function DeveloperWorkbench({
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] uppercase ${
                             h.status === 'ready'
-                              ? 'bg-emerald-500/15 text-emerald-300'
+                              ? 'bg-red-500/15 text-red-200'
                               : h.status === 'expired'
                               ? 'bg-zinc-800 text-zinc-500'
-                              : 'bg-amber-500/15 text-amber-300'
+                              : 'bg-white/10 text-zinc-200'
                           }`}
                         >
                           {h.status}

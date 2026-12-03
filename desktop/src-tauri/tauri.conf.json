@@ -119,7 +119,7 @@
     "updater": {
       "endpoints": [
         "https://ghostboard.ai/api/desktop/updates/{{target}}/{{arch}}/{{current_version}}",
-        "https://github.com/ghostboard-ai/ghostboard/releases/latest/download/latest.json"
+        "https://github.com/HlebHrysh/ghostboard-interview/releases/latest/download/latest.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDlFRDVEMEYyOTU1QkQxQTcKUldSQlZ1b0I2K2tJRHc1aCtPcG5yTzF6M3V3Q1VCS21zMGN1a1lYdURPekpWNGtCenUvd1dLRWkK"
     }

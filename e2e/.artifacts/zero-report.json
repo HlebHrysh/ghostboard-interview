@@ -1,0 +1,14 @@
+{
+  "summary": {
+    "total": 0,
+    "passed": 0,
+    "failed": 0,
+    "byTier": {},
+    "baseUrl": "http://localhost:3001",
+    "mode": "report-only"
+  },
+  "startedAt": "2026-12-02T13:29:52.159Z",
+  "finishedAt": "2026-12-02T13:29:52.160Z",
+  "durationMs": 0,
+  "results": []
+}

@@ -33,35 +33,95 @@ function logItem(name, status, detail = '') {
 
 async function probeHttp(url, timeoutMs = 2500) {
   return new Promise((resolve) => {
+    let settled = false;
+    const finish = (result) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      resolve(result);
+    };
+    const timer = setTimeout(() => {
+      req?.destroy();
+      finish({ ok: false, error: 'TIMEOUT' });
+    }, timeoutMs);
+
+    let req;
     try {
       const parsed = new URL(url);
       const client = parsed.protocol === 'https:' ? https : http;
-      const req = client.get(url, { timeout: timeoutMs }, (res) => {
-        resolve({ ok: res.statusCode >= 200 && res.statusCode < 400, statusCode: res.statusCode });
+      req = client.get(url, { timeout: timeoutMs }, (res) => {
+        const chunks = [];
+        res.on('data', (chunk) => chunks.push(chunk));
+        res.on('end', () => {
+          const statusCode = res.statusCode ?? 0;
+          if (statusCode < 200 || statusCode >= 400) {
+            finish({ ok: false, statusCode, error: `HTTP ${statusCode}` });
+            return;
+          }
+          const raw = Buffer.concat(chunks).toString('utf8').trim();
+          if (raw.startsWith('{')) {
+            try {
+              const json = JSON.parse(raw);
+              if (
+                json?.ok === false ||
+                json?.status === 'error' ||
+                json?.status === 'unhealthy'
+              ) {
+                finish({
+                  ok: false,
+                  statusCode,
+                  error: json.error || `unhealthy (${json.status})`,
+                });
+                return;
+              }
+            } catch {
+              // Non-JSON 2xx response
+            }
+          }
+          finish({ ok: true, statusCode });
+        });
       });
       req.on('timeout', () => {
         req.destroy();
-        resolve({ ok: false, error: 'TIMEOUT' });
+        finish({ ok: false, error: 'TIMEOUT' });
       });
       req.on('error', (err) => {
-        resolve({ ok: false, error: err.message });
+        finish({ ok: false, error: err.message });
       });
     } catch (err) {
-      resolve({ ok: false, error: err.message });
+      finish({ ok: false, error: err.message });
     }
   });
 }
 
 function checkCmd(cmd) {
   try {
-    const stdout = execSync(cmd, { stdio: ['ignore', 'pipe', 'ignore'], encoding: 'utf8' }).trim();
+    const stdout = execSync(cmd, {
+      stdio: ['ignore', 'pipe', 'ignore'],
+      encoding: 'utf8',
+      timeout: 3000,
+    }).trim();
     return { ok: true, output: stdout.split('\n')[0] };
   } catch {
     return { ok: false, output: null };
   }
 }
 
+function parseCliArgs(argv) {
+  let targetUrl = process.env.HEALTHCHECK_URL?.trim() || '';
+  let requireCloud = false;
+  for (const arg of argv) {
+    if (arg.startsWith('--url=')) {
+      targetUrl = arg.slice('--url='.length).trim();
+    } else if (arg === '--require-cloud') {
+      requireCloud = true;
+    }
+  }
+  return { targetUrl, requireCloud };
+}
+
 async function runHealthcheck() {
+  const { targetUrl, requireCloud } = parseCliArgs(process.argv.slice(2));
   console.log(`${ANSI.bold}👻 Ghostboard Ecosystem Infrastructure Healthcheck${ANSI.reset}`);
   console.log(`${ANSI.gray}Timestamp: ${new Date().toISOString()}${ANSI.reset}`);
 
@@ -85,11 +145,11 @@ async function runHealthcheck() {
     logItem('Cargo Package Manager', 'warn', 'cargo not found in PATH');
   }
 
-  const tauri = checkCmd('npx @tauri-apps/cli --version');
+  const tauri = checkCmd('./desktop/node_modules/.bin/tauri --version');
   if (tauri.ok) {
     logItem('Tauri v2 CLI', 'ok', tauri.output);
   } else {
-    logItem('Tauri v2 CLI', 'warn', 'Tauri CLI available via package.json dependencies');
+    logItem('Tauri v2 CLI', 'warn', 'Tauri CLI available via desktop/package.json dependencies');
   }
 
   // 2. Linux Wayland / WebKitGTK Compatibility Guard
@@ -139,26 +199,48 @@ async function runHealthcheck() {
 
   // 4. Local Web Server / Health Probing
   logHeader('4. Local Services & API Endpoints');
-  const port3001Res = await probeHttp('http://localhost:3001/api/health');
-  const port3000Res = await probeHttp('http://localhost:3000/api/health');
-
-  if (port3001Res.ok) {
-    logItem('Ghostboard Server (3001)', 'ok', 'http://localhost:3001 responded HTTP 200');
-  } else if (port3000Res.ok) {
-    logItem('Ghostboard Server (3000)', 'ok', 'http://localhost:3000 responded HTTP 200');
+  if (targetUrl) {
+    const customRes = await probeHttp(targetUrl);
+    if (customRes.ok) {
+      logItem('Target Health Endpoint', 'ok', `${targetUrl} responded HTTP ${customRes.statusCode}`);
+    } else {
+      logItem('Target Health Endpoint', 'fail', `${targetUrl} failed (${customRes.error || `HTTP ${customRes.statusCode}`})`);
+      overallPassed = false;
+    }
   } else {
-    logItem('Ghostboard Web Server', 'warn', 'Server not running yet (start with "npm run dev")');
+    const port3001Res = await probeHttp('http://localhost:3001/api/health');
+    const port3000Res = await probeHttp('http://localhost:3000/api/health');
+
+    if (port3001Res.ok) {
+      logItem('Ghostboard Server (3001)', 'ok', `http://localhost:3001 responded HTTP ${port3001Res.statusCode}`);
+    } else if (port3000Res.ok) {
+      logItem('Ghostboard Server (3000)', 'ok', `http://localhost:3000 responded HTTP ${port3000Res.statusCode}`);
+    } else {
+      logItem(
+        'Ghostboard Web Server',
+        'fail',
+        `No healthy server on localhost:3001 (${port3001Res.error || port3001Res.statusCode}) or localhost:3000 (${port3000Res.error || port3000Res.statusCode})`
+      );
+      overallPassed = false;
+    }
   }
 
   const cloudRes = await probeHttp('https://ghostboard.ai', 3000);
   if (cloudRes.ok) {
     logItem('Ghostboard Cloud Gateway', 'ok', 'https://ghostboard.ai accessible');
+  } else if (requireCloud) {
+    logItem('Ghostboard Cloud Gateway', 'fail', `https://ghostboard.ai failed (${cloudRes.error || cloudRes.statusCode})`);
+    overallPassed = false;
   } else {
-    logItem('Ghostboard Cloud Gateway', 'warn', 'Cloud gateway ping timed out or offline');
+    logItem('Ghostboard Cloud Gateway', 'warn', `Cloud gateway ping failed (${cloudRes.error || cloudRes.statusCode})`);
   }
 
   // Summary
-  console.log(`\n${ANSI.bold}${ANSI.green}✓ Ghostboard Ecosystem Healthcheck Completed Successfully.${ANSI.reset}\n`);
+  if (overallPassed) {
+    console.log(`\n${ANSI.bold}${ANSI.green}✓ Ghostboard Ecosystem Healthcheck Passed.${ANSI.reset}\n`);
+  } else {
+    console.log(`\n${ANSI.bold}${ANSI.red}✗ Ghostboard Ecosystem Healthcheck Failed.${ANSI.reset}\n`);
+  }
   process.exit(overallPassed ? 0 : 1);
 }
 

@@ -210,7 +210,14 @@ export async function POST(req: NextRequest) {
       req.headers.get('x-ghostboard-demo') === 'true';
 
     const realUser = token ? await getSessionUser(token) : null;
-    const isUnauthenticatedDemo = !realUser && isDemo;
+    if (!realUser && isDemo && !isDev) {
+      return NextResponse.json(
+        { error: 'Unauthorized. Demo mode requires authentication in production.', code: 'AUTH_REQUIRED' },
+        { status: 401, headers: corsHeaders }
+      );
+    }
+
+    const isUnauthenticatedDemo = !realUser && isDemo && isDev;
     if (isUnauthenticatedDemo && !validateStrictSameOrigin(req)) {
       return NextResponse.json(
         { error: 'Demo requests must originate from the Ghostboard app', code: 'ORIGIN_MISMATCH' },
@@ -219,11 +226,11 @@ export async function POST(req: NextRequest) {
     }
 
     let user: FastUser | null = realUser;
-    if (!user && (isDemo || isStudioOrHudDev)) {
+    if (!user && isDev && (isUnauthenticatedDemo || isStudioOrHudDev)) {
       user = {
-        id: isDemo ? 'demo-guest-user' : 'studio-dev-user',
-        email: isDemo ? 'guest@ghostboard.local' : 'studio@ghostboard.local',
-        plan: isDemo ? 'free' : 'pro',
+        id: isUnauthenticatedDemo ? 'demo-guest-user' : 'studio-dev-user',
+        email: isUnauthenticatedDemo ? 'guest@ghostboard.local' : 'studio@ghostboard.local',
+        plan: isUnauthenticatedDemo ? 'free' : 'pro',
         createdAt: new Date(),
       };
     }
@@ -462,8 +469,11 @@ export async function POST(req: NextRequest) {
 
     pushTurn('user', userQuestionText);
 
-    if (!isPro && user.id !== 'demo-guest-user' && isFullOrRestSlot) {
-      incrementUserTrialQuestions(user.id).catch((err) => {
+    // Enforce Free plan trial question consumption across ALL patchSlot modes
+    // (including speculative_hook, deep_dive, hook_and_pillars, trap, rest_after_hook, full).
+    if (!isPro && user.id !== 'demo-guest-user') {
+      if (token) sessionUserCache.delete(token);
+      await incrementUserTrialQuestions(user.id).catch((err) => {
         console.warn('[dual-stream] Failed to increment trial questions:', err);
       });
     }

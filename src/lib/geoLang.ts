@@ -54,8 +54,9 @@ export function detectInitialLang(): SupportedLocale {
 
   // 1. Explicit user choice previously saved
   try {
-    const saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(UI_STORAGE_KEY);
-    if (saved && saved in LANG_PREFIX_MAP || saved === 'ua') {
+    const rawSaved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(UI_STORAGE_KEY);
+    const saved = rawSaved === 'uk' ? 'ua' : rawSaved;
+    if (saved && (saved in LANG_PREFIX_MAP || saved === 'ua')) {
       const allLocales: SupportedLocale[] = ['ua', 'en', 'pl', 'de', 'fr', 'es', 'pt', 'it', 'cs', 'nl'];
       if (allLocales.includes(saved as SupportedLocale)) return saved as SupportedLocale;
     }
@@ -92,7 +93,8 @@ export async function detectGeoCountryLang(
 
   // If user explicitly saved language, do not override
   try {
-    const saved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(UI_STORAGE_KEY);
+    const rawSaved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(UI_STORAGE_KEY);
+    const saved = rawSaved === 'uk' ? 'ua' : rawSaved;
     const allLocales: SupportedLocale[] = ['ua', 'en', 'pl', 'de', 'fr', 'es', 'pt', 'it', 'cs', 'nl'];
     if (saved && allLocales.includes(saved as SupportedLocale)) {
       return saved as SupportedLocale;

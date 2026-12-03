@@ -9,11 +9,6 @@ import { GhostFx } from '@/components/ui/GhostFx';
 import { LocaleProvider } from '@/contexts/LocaleContext';
 import { ServiceWorkerRegister } from '@/components/pwa/ServiceWorkerRegister';
 import { DeveloperDockLoader } from '@/components/dev/DeveloperDockLoader';
-import {
-  getServerDeveloperUser,
-  hasDeveloperAccess,
-  resolveEffectivePlan,
-} from '@/lib/devGuard';
 import dynamic from 'next/dynamic';
 
 const QaTestDock = dynamic(
@@ -24,7 +19,11 @@ export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
   maximumScale: 5,
-  themeColor: '#000000',
+  colorScheme: 'dark light',
+  themeColor: [
+    { media: '(prefers-color-scheme: dark)', color: '#000000' },
+    { media: '(prefers-color-scheme: light)', color: '#f5f5f7' },
+  ],
   viewportFit: 'cover',
 };
 
@@ -72,20 +71,11 @@ export const metadata: Metadata = {
 };
 
 
-export default async function RootLayout({
+export default function RootLayout({
   children,
 }: Readonly<{
   children: React.ReactNode;
 }>) {
-  let devUser = null;
-  try {
-    devUser = await getServerDeveloperUser();
-  } catch {
-    devUser = null;
-  }
-  const canRenderDevDock = hasDeveloperAccess(devUser);
-  const initialEffectivePlan = canRenderDevDock ? resolveEffectivePlan(devUser) : null;
-
   return (
     <html
       lang="en"
@@ -96,11 +86,11 @@ export default async function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `try{var t=localStorage.getItem("gb-theme");if(!t){t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"}var d=document.documentElement;d.dataset.theme=t;d.classList.toggle("dark",t!=="light");var m=document.querySelector('meta[name="theme-color"]');if(m)m.setAttribute("content",t==="light"?"#f5f5f7":"#040508")}catch(e){}`,
+            __html: `(function(){try{var t=localStorage.getItem("gb-theme");if(t!=="light"&&t!=="dark"){t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"}var d=document.documentElement;d.dataset.theme=t;d.classList.toggle("dark",t!=="light");var sync=function(){var cur=d.dataset.theme==="light"?"light":"dark";var c=cur==="light"?"#f5f5f7":"#000000";var csVal=cur==="light"?"light dark":"dark light";document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){if(m.getAttribute("content")!==c)m.setAttribute("content",c)});document.querySelectorAll('meta[name="color-scheme"]').forEach(function(m){if(m.getAttribute("content")!==csVal)m.setAttribute("content",csVal)})};sync();if(typeof MutationObserver!=="undefined"&&document.head&&!window.__gbHeadThemeObs){window.__gbHeadThemeObs=true;new MutationObserver(sync).observe(document.head,{childList:true,subtree:true,attributes:true,attributeFilter:["content"]})}}catch(e){}})()`,
           }}
         />
       </head>
-      <body className="min-h-screen w-full overflow-x-hidden antialiased bg-[#040508] text-zinc-100 font-sans">
+      <body className="gb-void-theme min-h-screen w-full overflow-x-clip antialiased bg-black text-[#FAFAFA] font-sans">
         <LocaleProvider>
           <BlackHoleCanvas />
           <CommandPalette />
@@ -110,12 +100,7 @@ export default async function RootLayout({
         </LocaleProvider>
         <ServiceWorkerRegister />
         <ThemedToaster />
-        {canRenderDevDock && (
-          <DeveloperDockLoader
-            initialRole={devUser?.role ?? 'developer'}
-            initialEffectivePlan={initialEffectivePlan}
-          />
-        )}
+        <DeveloperDockLoader />
         {process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_QA_MODE === 'true' && <QaTestDock />}
       </body>
     </html>

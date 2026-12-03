@@ -200,18 +200,18 @@ export function BattleCheatSheetTab({
   return (
     <div className="space-y-6">
       {/* ── Top Header & Generation Strip ── */}
-      <div className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-gradient-to-r from-zinc-950 via-[#101118] to-zinc-950 p-6 sm:p-8 backdrop-blur-2xl shadow-xl space-y-6">
+      <div className="relative overflow-hidden rounded-3xl surface-specular bg-gradient-to-r from-[#08080b] via-[#0F090C] to-[#08080b] p-6 sm:p-8 backdrop-blur-2xl shadow-xl space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
-              <div className="p-2 rounded-xl bg-amber-400/10 border border-amber-400/20 text-amber-300">
+              <div className="p-2 rounded-xl bg-red-500/15 border border-red-500/25 text-red-400">
                 <Flame className="w-4 h-4" />
               </div>
-              <h2 className="text-base sm:text-lg font-bold text-white tracking-tight font-mono">
+              <h2 className="text-base sm:text-lg font-bold gb-crimson-display tracking-tight font-mono">
                 {isUa ? "Шпаргалка перед боєм (Battle Cheat-Sheet)" : "Pre-Interview Battle Cheat-Sheet"}
               </h2>
               {cheatSheet && (
-                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 uppercase font-bold">
+                <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-red-500/15 text-red-200 border border-red-500/30 uppercase font-bold">
                   {cheatSheet.readinessScore}% {isUa ? "Готовий" : "Ready"}
                 </span>
               )}
@@ -373,14 +373,14 @@ export function BattleCheatSheetTab({
                   }
                   className="inline-flex items-center gap-1.5 text-xs font-mono text-zinc-400 hover:text-white px-2.5 py-1 rounded-lg bg-white/[0.04] border border-white/5 cursor-pointer transition-all"
                 >
-                  {copiedKey === "pitch" ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  {copiedKey === "pitch" ? <Check className="w-3 h-3 text-red-400" /> : <Copy className="w-3 h-3" />}
                   <span>{copiedKey === "pitch" ? "Скопійовано" : "Копіювати"}</span>
                 </button>
               </div>
 
               {/* Lead Hook */}
-              <div className="p-3.5 rounded-2xl bg-amber-400/10 border border-amber-400/20 text-white font-medium text-sm leading-relaxed">
-                <span className="text-[10px] font-mono uppercase text-amber-300 font-bold block mb-1">
+              <div className="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/25 text-white font-medium text-sm leading-relaxed">
+                <span className="text-[10px] font-mono uppercase text-red-300 font-bold block mb-1">
                   ⚡ Перші 5 секунд (Punch Hook):
                 </span>
                 {cheatSheet.elevatorPitch.hook}
@@ -581,7 +581,7 @@ export function BattleCheatSheetTab({
                       <span className="font-bold">❌</span>
                       <span>{rf.mistake}</span>
                     </div>
-                    <div className="text-emerald-300 flex items-start gap-1.5 leading-snug pl-5 pt-0.5 border-l border-emerald-500/20">
+                    <div className="text-white flex items-start gap-1.5 leading-snug pl-5 pt-0.5 border-l border-white/30">
                       <span className="font-bold">✅</span>
                       <span>{rf.fix}</span>
                     </div>
@@ -593,12 +593,12 @@ export function BattleCheatSheetTab({
 
           {/* ── Section: Reverse Questions ── */}
           {(activeSection === "all" || activeSection === "reverse_questions") && (
-            <div className="p-6 rounded-3xl bg-zinc-950/70 border border-white/[0.08] backdrop-blur-xl space-y-4 shadow-lg">
+            <div className="p-6 rounded-3xl surface-specular bg-[#0A0A0D]/80 backdrop-blur-xl space-y-4 shadow-lg">
               <div className="flex items-center gap-2 pb-3 border-b border-white/[0.08]">
-                <div className="p-1.5 rounded-lg bg-emerald-500/10 text-emerald-400">
+                <div className="p-1.5 rounded-lg bg-red-500/15 text-red-400">
                   <HelpCircle className="w-4 h-4" />
                 </div>
-                <h3 className="text-sm font-bold text-white font-mono uppercase tracking-wider">
+                <h3 className="text-sm font-bold gb-crimson-display font-mono uppercase tracking-wider">
                   {isUa ? "5. Сильні запитання кандидату для інтерв'юера" : "5. High-Signal Reverse Questions"}
                 </h3>
               </div>
@@ -610,7 +610,7 @@ export function BattleCheatSheetTab({
                     className="p-3.5 rounded-2xl bg-white/[0.03] border border-white/[0.06] flex items-center justify-between gap-3 text-xs"
                   >
                     <div className="flex items-start gap-2.5">
-                      <span className="font-mono text-emerald-400 font-bold">#{i + 1}</span>
+                      <span className="font-mono text-red-400 font-bold">#{i + 1}</span>
                       <p className="text-zinc-200 font-medium leading-relaxed">{rq}</p>
                     </div>
                     <button
@@ -620,7 +620,7 @@ export function BattleCheatSheetTab({
                       title="Копіювати запитання"
                     >
                       {copiedKey === `rq_${i}` ? (
-                        <Check className="w-3.5 h-3.5 text-emerald-400" />
+                        <Check className="w-3.5 h-3.5 text-red-400" />
                       ) : (
                         <Copy className="w-3.5 h-3.5" />
                       )}

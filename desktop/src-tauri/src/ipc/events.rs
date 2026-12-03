@@ -109,13 +109,6 @@ pub enum HudEvent {
         plan: String,
     },
 
-    #[serde(rename = "deviceCodePending")]
-    DeviceCodePending {
-        user_code: String,
-        verification_uri: String,
-        expires_in_sec: u64,
-    },
-
     #[serde(rename = "planUpdated")]
     PlanUpdated {
         plan: String,

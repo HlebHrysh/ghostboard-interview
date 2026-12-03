@@ -119,8 +119,8 @@ Ghostboard зберігає історію сесій, користувачів 
 | Name | Значення (Value) |
 | :--- | :--- |
 | `NODE_ENV` | `production` |
-| `GEMINI_API_KEY` | `AQ.Ab8RN6IUQ96-0uWfiQRf7qFK2S_VHy5VeG50Iy7P3jtrKeVUAw` |
-| `DEEPGRAM_API_KEY` | `e7707fca2f8024ce2acbf7795b972ae389cf710b` |
+| `GEMINI_API_KEY` | `<YOUR_GEMINI_API_KEY>` |
+| `DEEPGRAM_API_KEY` | `<YOUR_DEEPGRAM_API_KEY>` |
 | `DATABASE_URL` | Ваше посилання на базу PostgreSQL (з Кроку 2) |
 | `NEXT_PUBLIC_APP_URL` | URL вашого сервісу в Cloud Run або власний домен |
 

@@ -3,6 +3,10 @@
   "version": "1.2.0",
   "description": "Ghostboard Stealth Desktop HUD - Autonomous AI Interview Copilot with Screen Share Invisibility",
   "homepage": "https://ghostboard.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/HlebHrysh/ghostboard-interview.git"
+  },
   "type": "module",
   "scripts": {
     "dev": "tauri dev",
@@ -32,14 +36,12 @@
     "@fontsource/inter": "^5.3.0",
     "@fontsource/jetbrains-mono": "^5.3.0",
     "@fontsource/manrope": "^5.3.0",
-    "@tauri-apps/api": "^2.0.0",
-    "qrcode": "^1.5.4"
+    "@tauri-apps/api": "^2.0.0"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.0.0",
     "@tauri-apps/cli": "^2.0.0",
     "@types/node": "^20.0.0",
-    "@types/qrcode": "^1.5.6",
     "@types/react": "^19.0.10",
     "@types/react-dom": "^19.0.4",
     "@vitejs/plugin-react": "^5.2.0",

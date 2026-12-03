@@ -2,6 +2,7 @@
  * Shared Gemini API Client with model fallback and robust error handling.
  */
 import { logger } from './logger';
+import { BoundedCache } from './boundedCache';
 
 const log = logger.child({ component: 'geminiApi' });
 
@@ -9,21 +10,15 @@ export const FLASH_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
-  'gemini-3.5-flash',
-  'gemini-3-flash-preview',
-  'gemini-flash-lite-latest',
   'gemini-3.1-flash-lite',
+  'gemini-flash-lite-latest',
   'gemini-flash-latest',
 ];
 
 export const PRO_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.6-flash',
-  'gemini-3.5-flash-lite',
-  'gemini-3.5-flash',
-  'gemini-3-flash-preview',
-  'gemini-flash-lite-latest',
-  'gemini-3.1-flash-lite',
+  'gemini-3.1-pro-preview',
   'gemini-flash-latest',
 ];
 
@@ -57,7 +52,10 @@ interface ModelHealth {
   demotedUntil: number;
   lastLatencyMs?: number;
 }
-const modelHealthMap = new Map<string, ModelHealth>();
+const modelHealthMap = new BoundedCache<string, ModelHealth>({
+  maxEntries: 128,
+  ttlMs: 10 * 60 * 1000,
+});
 let preferredFastModel: string | null = null;
 
 export const MODEL_DEMOTION_TTL_MS = 60 * 1000; // 1-minute demotion on repeated errors
@@ -66,7 +64,10 @@ export const MODEL_DEMOTION_TTL_MS = 60 * 1000; // 1-minute demotion on repeated
 export const CIRCUIT_BREAKER_429_503_TTL_MS = 8_000;
 export const CIRCUIT_BREAKER_404_TTL_MS = 120_000;
 export const CIRCUIT_BREAKER_TTL_MS = 8_000;
-const circuitBreakerMap = new Map<string, number>();
+const circuitBreakerMap = new BoundedCache<string, number>({
+  maxEntries: 128,
+  ttlMs: 10 * 60 * 1000,
+});
 
 export function isModelCircuitBroken(model: string): boolean {
   const deadUntil = circuitBreakerMap.get(model);
@@ -109,6 +110,7 @@ export function recordModelFailure(model: string): void {
 export function resetModelHealth(): void {
   modelHealthMap.clear();
   circuitBreakerMap.clear();
+  modelsRejectingThinking.clear();
   preferredFastModel = null;
 }
 
@@ -185,6 +187,43 @@ export interface GeminiCallOptions {
   signal?: AbortSignal;
 }
 
+export function doesModelSupportThinkingBudget(model: string): boolean {
+  if (!model) return false;
+  const lower = model.toLowerCase();
+  if (modelsRejectingThinking.has(model)) return false;
+  if (lower.includes('lite') || lower.includes('-pro') || lower.includes('pro-')) return false;
+  return true;
+}
+
+function sanitizeGenerationConfigForModel(
+  model: string,
+  rawConfig: Record<string, unknown>,
+  options?: { zeroThinkingBudget?: boolean; simplified?: boolean }
+): Record<string, unknown> {
+  const cfg: Record<string, unknown> = { ...rawConfig };
+
+  if (
+    cfg.thinkingConfig &&
+    typeof cfg.thinkingConfig === 'object' &&
+    (cfg.thinkingConfig as Record<string, unknown>).thinkingLevel === 'minimal'
+  ) {
+    const { thinkingLevel: _ignored, ...restThinking } = cfg.thinkingConfig as Record<string, unknown>;
+    if (Object.keys(restThinking).length > 0) {
+      cfg.thinkingConfig = restThinking;
+    } else {
+      delete cfg.thinkingConfig;
+    }
+  }
+
+  if (options?.simplified || !doesModelSupportThinkingBudget(model)) {
+    delete cfg.thinkingConfig;
+  } else if (options?.zeroThinkingBudget !== false && !cfg.thinkingConfig) {
+    cfg.thinkingConfig = { thinkingBudget: 0 };
+  }
+
+  return cfg;
+}
+
 export function getFastStreamingGenerationConfig(
   modelOrTokens: string | number = 'gemini-3.8-flash',
   maybeTokens?: number
@@ -194,10 +233,9 @@ export function getFastStreamingGenerationConfig(
   const maxTokens = isLegacyNumber ? modelOrTokens : (maybeTokens ?? 850);
   const cfg: Record<string, unknown> = {
     temperature: isLegacyNumber ? 0.25 : 0.3,
-    topP: 0.9,
     maxOutputTokens: maxTokens,
   };
-  if (typeof model === 'string' && !modelsRejectingThinking.has(model) && !model.includes('flash-lite')) {
+  if (typeof model === 'string' && doesModelSupportThinkingBudget(model)) {
     cfg.thinkingConfig = {
       thinkingBudget: 0,
     };
@@ -280,17 +318,15 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
     options.signal?.addEventListener('abort', onExternalAbort, { once: true });
 
     try {
-      const genConfig: Record<string, unknown> = {
-        temperature: 0.25,
-        maxOutputTokens: 1024,
-        ...(options.generationConfig || {}),
-      };
-
-      if (modelsRejectingThinking.has(model) || model.includes('flash-lite')) {
-        delete genConfig.thinkingConfig;
-      } else if (options.zeroThinkingBudget !== false && !genConfig.thinkingConfig) {
-        genConfig.thinkingConfig = { thinkingBudget: 0 };
-      }
+      const genConfig = sanitizeGenerationConfigForModel(
+        model,
+        {
+          temperature: 0.25,
+          maxOutputTokens: 1024,
+          ...(options.generationConfig || {}),
+        },
+        { zeroThinkingBudget: options.zeroThinkingBudget }
+      );
 
       const contentsPayload =
         options.contents || (options.prompt ? [{ role: 'user', parts: [{ text: options.prompt }] }] : []);
@@ -308,15 +344,23 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
         signal: controller.signal,
       });
 
-      if (!res.ok && res.status === 400 && genConfig.thinkingConfig) {
+      if (
+        !res.ok &&
+        res.status === 400 &&
+        (genConfig.thinkingConfig || genConfig.topP !== undefined || genConfig.topK !== undefined)
+      ) {
         let errBody = '';
         try {
           errBody = await res.text();
         } catch {}
         const isDeadKey = errBody.includes('API_KEY_INVALID') || errBody.includes('API key not valid');
         if (!isDeadKey) {
-          modelsRejectingThinking.add(model);
+          if (genConfig.thinkingConfig) {
+            modelsRejectingThinking.add(model);
+          }
           delete genConfig.thinkingConfig;
+          delete genConfig.topP;
+          delete genConfig.topK;
           res = await fetch(url, {
             method: 'POST',
             headers: {
@@ -418,8 +462,26 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
         break;
       }
 
-      // P1-4: On HTTP 400 (invalid client payload), abort cascade immediately instead of retrying all models
+      // P1-4: On HTTP 400 caused by model-specific parameter rejection, trip cooldown & fall back; otherwise abort cascade
       if (res.status === 400) {
+        const lowerErr = errMsg.toLowerCase();
+        const isModelParamMismatch =
+          lowerErr.includes('thinking') ||
+          lowerErr.includes('top_p') ||
+          lowerErr.includes('topp') ||
+          lowerErr.includes('top_k') ||
+          lowerErr.includes('topk') ||
+          lowerErr.includes('unsupported') ||
+          lowerErr.includes('not supported') ||
+          lowerErr.includes('unknown name');
+        if (isModelParamMismatch) {
+          log.warn(`Model ${model} rejected generation parameter (HTTP 400). Tripping circuit breaker and trying fallback model...`, {
+            model,
+            errMsg,
+          });
+          tripModelCircuitBreaker(model, CIRCUIT_BREAKER_429_503_TTL_MS);
+          continue;
+        }
         log.warn(`Model ${model} returned HTTP 400 Bad Request. Aborting cascade for invalid request.`, { errMsg });
         break;
       }
@@ -553,6 +615,7 @@ export async function runHedgedStreamRace(
 
   const activeControllers = new Map<string, AbortController>();
   let activeContendersCount = 0;
+  let activeGeminiContendersCount = 0;
   let onContenderFinished: (() => void) | null = null;
   let wakeScheduler: (() => void) | null = null;
   let geminiAuthDead = false;
@@ -731,6 +794,7 @@ export async function runHedgedStreamRace(
     const ac = new AbortController();
     activeControllers.set(model, ac);
     activeContendersCount++;
+    activeGeminiContendersCount++;
     const contenderTimeoutId = setTimeout(() => {
       if (!winnerDeclared) {
         try {
@@ -743,18 +807,15 @@ export async function runHedgedStreamRace(
 
     try {
       const url = `https://generativelanguage.googleapis.com/v1beta/models/${model}:streamGenerateContent?alt=sse`;
-      const genConfig: Record<string, unknown> = {
-        temperature,
-        topP: 0.9,
-        maxOutputTokens: maxTokens,
-        ...(options.generationConfig || {}),
-      };
-
-      if (simplified || modelsRejectingThinking.has(model) || model.includes('flash-lite')) {
-        delete genConfig.thinkingConfig;
-      } else {
-        genConfig.thinkingConfig = { thinkingBudget: 0 };
-      }
+      const genConfig = sanitizeGenerationConfigForModel(
+        model,
+        {
+          temperature,
+          maxOutputTokens: maxTokens,
+          ...(options.generationConfig || {}),
+        },
+        { simplified }
+      );
 
       const headers = {
         'Content-Type': 'application/json',
@@ -792,9 +853,16 @@ export async function runHedgedStreamRace(
           geminiAuthDead = true;
           return;
         }
-        if (res.status === 400 && genConfig.thinkingConfig) {
-          modelsRejectingThinking.add(model);
+        if (
+          res.status === 400 &&
+          (genConfig.thinkingConfig || genConfig.topP !== undefined || genConfig.topK !== undefined)
+        ) {
+          if (genConfig.thinkingConfig) {
+            modelsRejectingThinking.add(model);
+          }
           delete genConfig.thinkingConfig;
+          delete genConfig.topP;
+          delete genConfig.topK;
           res = await fetch(url, {
             method: 'POST',
             headers,
@@ -802,6 +870,10 @@ export async function runHedgedStreamRace(
             cache: 'no-store',
             signal: ac.signal,
           });
+        }
+        if (!res.ok && res.status === 400) {
+          tripModelCircuitBreaker(model, CIRCUIT_BREAKER_429_503_TTL_MS);
+          return;
         }
       }
 
@@ -872,8 +944,12 @@ export async function runHedgedStreamRace(
         reader.cancel().catch(() => {});
       }
       activeControllers.delete(model);
+      activeGeminiContendersCount = Math.max(0, activeGeminiContendersCount - 1);
       activeContendersCount--;
       checkContendersDone();
+      if (!won && !winnerDeclared && !geminiAuthDead && activeGeminiContendersCount === 0) {
+        wakeScheduler?.();
+      }
     }
   };
 
@@ -898,7 +974,7 @@ export async function runHedgedStreamRace(
   }
 
   const pickNextStaggeredModel = (): string | null => {
-    for (const fastCandidate of ['gemini-3.5-flash-lite', 'gemini-3-flash-preview', 'gemini-flash-lite-latest']) {
+    for (const fastCandidate of ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest']) {
       if (prioritizedGemini.includes(fastCandidate) && !launchedGemini.has(fastCandidate)) {
         return fastCandidate;
       }

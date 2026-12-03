@@ -58,7 +58,16 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
   }, [query]);
 
   useEffect(() => {
-    listRef.current?.querySelector<HTMLElement>(`[data-index="${cursor}"]`)?.scrollIntoView({ block: 'nearest' });
+    const container = listRef.current;
+    const item = container?.querySelector<HTMLElement>(`[data-index="${cursor}"]`);
+    if (!container || !item) return;
+    const itemTop = item.offsetTop;
+    const itemBottom = itemTop + item.offsetHeight;
+    if (itemTop < container.scrollTop) {
+      container.scrollTop = itemTop;
+    } else if (itemBottom > container.scrollTop + container.clientHeight) {
+      container.scrollTop = itemBottom - container.clientHeight;
+    }
   }, [cursor]);
 
   if (!isOpen) return null;
@@ -101,7 +110,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
         aria-label="Command palette"
         onMouseDown={(e) => e.stopPropagation()}
         onKeyDown={onKeyDown}
-        className="w-full min-w-0 max-w-[520px] overflow-hidden rounded-2xl border border-white/[0.08] bg-[#111113] shadow-[0_24px_60px_rgba(0,0,0,0.7)]"
+        className="gb-iridescent-card gb-iridescent-beam w-full min-w-0 max-w-[520px] overflow-hidden rounded-2xl shadow-[0_28px_72px_rgba(0,0,0,0.85)]"
       >
         <div className="flex items-center gap-2.5 border-b border-white/[0.08] px-4 py-3">
           <Search className="h-4 w-4 shrink-0 text-zinc-400" aria-hidden />
@@ -119,7 +128,7 @@ export const CommandPalette: React.FC<CommandPaletteProps> = ({
           <kbd className="shrink-0 rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono text-xs text-zinc-400">Esc</kbd>
         </div>
 
-        <div id="gb-palette-list" ref={listRef} role="listbox" className="max-h-[60vh] overflow-y-auto overflow-x-hidden p-1.5">
+        <div id="gb-palette-list" ref={listRef} role="listbox" className="relative max-h-[60vh] overflow-y-auto overflow-x-hidden p-1.5">
           {filtered.length === 0 && <div className="px-3 py-6 text-center text-sm text-zinc-400">{emptyLabel}</div>}
           {filtered.map((cmd, i) => {
             const showGroup = cmd.group !== lastGroup;

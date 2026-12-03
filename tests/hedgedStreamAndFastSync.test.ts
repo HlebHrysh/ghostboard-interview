@@ -75,8 +75,8 @@ describe('AI Latency Optimization & Stability Suite', () => {
   });
 
   describe('Task 2: Prisma Circuit Breaker & Sub-1ms Session Caching', () => {
-    it('sets first check timeout to 250ms and dev TTL to 30 minutes', () => {
-      expect(DB_QUERY_TIMEOUT_MS).toBe(250);
+    it('sets query timeout default to 2500ms and dev TTL to 30 minutes', () => {
+      expect(DB_QUERY_TIMEOUT_MS).toBe(2500);
       expect(DB_CIRCUIT_BREAKER_DEV_TTL_MS).toBe(1800_000);
     });
 

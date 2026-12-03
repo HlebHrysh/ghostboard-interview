@@ -38,13 +38,13 @@ import {
   MessageCircle,
   RotateCcw,
   AlertTriangle,
-  EyeOff,
   Eye,
+  EyeOff,
 } from 'lucide-react';
 import { PaywallCard } from '@/components/ui/PaywallCard';
 import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
 
-import { useCopilotAI } from '@/hooks/useCopilotAI';
+import { useCopilotAI, stripControlTagsAndPartialDelimiters, isIgnoreControlResponse } from '@/hooks/useCopilotAI';
 import { evaluateSpeechIntent } from '@/lib/speechIntentGate';
 import { useAudioCapture } from '@/hooks/useAudioCapture';
 import { InterviewQAItem } from '@/types/interview';
@@ -75,8 +75,9 @@ import {
   stripRawMarkdownAsterisks,
   splitBilingualSegments,
   tokenizeInline,
-} from '../../../desktop/src/lib/answerParser';
-import { highlightCode, TOKEN_CLASS } from '../../../desktop/src/lib/highlight';
+  highlightCode,
+  TOKEN_CLASS,
+} from '@shared/answerParser';
 
 // Technical terms highlighted inside the live dialogue feed
 const TECH_TERMS_REGEX =
@@ -247,11 +248,38 @@ function renderInlineTokens(tokens: ReturnType<typeof tokenizeInline>, isBilingu
   });
 }
 
-type FeedItem =
-  | { kind: 'interviewer'; id: string; text: string; ts: number; qaId: string }
-  | { kind: 'candidate'; id: string; text: string; ts: number };
-
 export type DualStreamCopilotProps = Record<string, never>;
+
+const ReadLockProgressBar = React.memo(function ReadLockProgressBar({
+  activeKey,
+}: {
+  activeKey: string;
+}) {
+  const barRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    const el = barRef.current;
+    if (!el) return;
+    el.style.transition = 'none';
+    el.style.transform = 'scaleX(1)';
+    const rafId = requestAnimationFrame(() => {
+      void el.offsetWidth;
+      el.style.transition = 'transform 15000ms linear';
+      el.style.transform = 'scaleX(0)';
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [activeKey]);
+
+  return (
+    <div className="h-0.5 bg-white/[0.04] overflow-hidden">
+      <div
+        ref={barRef}
+        className="h-full w-full origin-left bg-gradient-to-r from-sky-400 via-violet-400 to-emerald-400"
+        style={{ transform: 'scaleX(1)' }}
+      />
+    </div>
+  );
+});
 
 const BRIDGE_PHRASES: Record<string, string[]> = {
   uk: [
@@ -303,18 +331,18 @@ const DialogueMessageBubble = React.memo<DialogueMessageBubbleProps>(({
       <div className="flex items-center gap-1.5 mb-1.5 px-1 flex-wrap">
         {isInterviewer ? (
           <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold text-zinc-100">
-            <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.85)]" />
+            <span className="w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.85)]" />
             <span>Інтерв&apos;юер</span>
           </span>
         ) : (
           <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-semibold text-zinc-200 ml-auto">
             <span>Ви</span>
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+            <span className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]" />
           </span>
         )}
         {item.statusText && (
           <span className="liquid-glass-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium text-zinc-200">
-            <span className="w-1 h-1 rounded-full bg-violet-400" />
+            <span className="w-1 h-1 rounded-full bg-red-400" />
             <span>{item.statusText}</span>
           </span>
         )}
@@ -332,10 +360,10 @@ const DialogueMessageBubble = React.memo<DialogueMessageBubbleProps>(({
               e.stopPropagation();
               onSelectQA(matchingQA.id);
             }}
-            className="liquid-glass-pill inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold text-emerald-200 hover:text-white hover:border-emerald-400/45 transition cursor-pointer"
+            className="liquid-glass-pill inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold text-red-200 hover:text-white hover:border-red-400/45 transition cursor-pointer"
             title="Перейти до відповіді ШІ"
           >
-            <Zap className="w-3 h-3 text-emerald-300" />
+            <Zap className="w-3 h-3 text-red-400" />
             <span>Відповідь #{qaNumber}</span>
           </button>
         )}
@@ -369,7 +397,7 @@ const DialogueMessageBubble = React.memo<DialogueMessageBubbleProps>(({
               }}
               className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-mono font-semibold bg-white/[0.09] text-white border border-white/[0.12] hover:bg-white/[0.16] transition cursor-pointer"
             >
-              <Zap className="w-3 h-3 text-emerald-300" />
+              <Zap className="w-3 h-3 text-red-400" />
               <span>Запитати ШІ</span>
             </button>
           </div>
@@ -417,7 +445,6 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   const [isSoundCheckOpen, setIsSoundCheckOpen] = useState(false);
   const [isPaletteOpen, setIsPaletteOpen] = useState(false);
   const [isCompanionQROpen, setIsCompanionQROpen] = useState(false);
-  const [isEyeLineActive, setIsEyeLineActive] = useState(false);
   const [isProfileOpen, setIsProfileOpen] = useState(false);
   const [isAudioWizardOpen, setIsAudioWizardOpen] = useState(false);
 
@@ -448,7 +475,6 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   const [isCodeExpanded, setIsCodeExpanded] = useState(true);
   const [mobileTab, setMobileTab] = useState<'hearing' | 'prompter'>('hearing');
   const [copiedId, setCopiedId] = useState<string | null>(null);
-  const [readLockProgress, setReadLockProgress] = useState(0);
   const prompterRef = useRef<HTMLDivElement | null>(null);
   const feedRef = useRef<HTMLDivElement | null>(null);
 
@@ -588,6 +614,20 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     trackVolumeInState: isSoundCheckOpen || isAudioWizardOpen,
   });
 
+  // Auto-throttle ambient gravitational canvas when live audio capture runs
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const root = document.documentElement;
+    if (isCapturing) {
+      root.dataset.gbCapturing = 'true';
+    } else {
+      delete root.dataset.gbCapturing;
+    }
+    return () => {
+      delete root.dataset.gbCapturing;
+    };
+  }, [isCapturing]);
+
   const handleStartCaptureRequest = (source?: 'mic' | 'tab') => {
     try {
       if (localStorage.getItem('ghostboard_audio_setup_done') !== 'true') {
@@ -667,6 +707,165 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   const manualInputRef = useRef<HTMLInputElement | null>(null);
 
 
+  const interviewQAsRef = useRef<InterviewQAItem[]>([]);
+  useEffect(() => {
+    interviewQAsRef.current = interviewQAs;
+  }, [interviewQAs]);
+
+  const applyCompanionSyncEvent = useCallback(
+    (rawEvent: unknown) => {
+      if (!rawEvent || typeof rawEvent !== 'object') return;
+      const data = rawEvent as {
+        type?: string;
+        action?: string;
+        isFrozen?: boolean;
+        activeId?: string;
+        payload?: Record<string, unknown>;
+      };
+      const eventType = data.type || data.action;
+
+      if (eventType === 'FREEZE_TOGGLE' || eventType === 'SET_FREEZE') {
+        const payloadFrozen = data.payload?.isFrozen;
+        const nextFrozen =
+          typeof payloadFrozen === 'boolean'
+            ? payloadFrozen
+            : typeof data.isFrozen === 'boolean'
+            ? data.isFrozen
+            : !isFrozenRef.current;
+        isFrozenRef.current = nextFrozen;
+        setIsFrozen(nextFrozen);
+        if (!nextFrozen) {
+          setPendingNewCount(0);
+          pendingNewCountRef.current = 0;
+          const latest = interviewQAsRef.current[0];
+          if (latest) {
+            setActiveQAId(latest.id);
+            activeQAIdRef.current = latest.id;
+          }
+        }
+        return;
+      }
+
+      if (eventType === 'SELECT_QA') {
+        const targetId =
+          (typeof data.payload?.activeId === 'string' && data.payload.activeId) ||
+          (typeof data.payload?.id === 'string' && data.payload.id) ||
+          (typeof data.activeId === 'string' && data.activeId) ||
+          '';
+        if (targetId) {
+          setActiveQAId(targetId);
+          activeQAIdRef.current = targetId;
+          if (prompterRef.current) {
+            prompterRef.current.scrollTop = 0;
+          }
+        }
+        return;
+      }
+
+      if (eventType === 'STATUS' && data.payload) {
+        if (typeof data.payload.isFrozen === 'boolean' && data.payload.isFrozen !== isFrozenRef.current) {
+          const nextFrozen = data.payload.isFrozen;
+          isFrozenRef.current = nextFrozen;
+          setIsFrozen(nextFrozen);
+          if (!nextFrozen) {
+            setPendingNewCount(0);
+            pendingNewCountRef.current = 0;
+          }
+        }
+        if (
+          typeof data.payload.activeId === 'string' &&
+          data.payload.activeId &&
+          interviewQAsRef.current.some((q) => q.id === data.payload!.activeId)
+        ) {
+          setActiveQAId(data.payload.activeId);
+          activeQAIdRef.current = data.payload.activeId;
+        }
+        return;
+      }
+
+      if (eventType === 'NEW_QA' && data.payload) {
+        const p = data.payload as Record<string, unknown>;
+        const rawAnswer = String(p.quickAnswer || p.shortAnswer || p.answer || '');
+        const rawHook = String(p.startHook || '');
+        if (isIgnoreControlResponse(rawAnswer, true) || isIgnoreControlResponse(rawHook, true)) {
+          return;
+        }
+        const cleanHook = stripControlTagsAndPartialDelimiters(cleanStreamText(rawHook)).trim();
+        const cleanQuick = stripControlTagsAndPartialDelimiters(cleanStreamText(rawAnswer)).trim();
+        const cleanHints = Array.isArray(p.hints) && p.hints.length > 0
+          ? p.hints
+          : Array.isArray(p.bullets)
+          ? p.bullets
+          : [];
+        const sanitizedHints = cleanHints
+          .map((h: unknown) => stripControlTagsAndPartialDelimiters(cleanStreamText(String(h ?? ''))).trim())
+          .filter(Boolean);
+        const rawCode = p.codeSnippet || p.code || '';
+        const cleanCode = rawCode
+          ? stripControlTagsAndPartialDelimiters(cleanStreamText(String(rawCode))).trim()
+          : '';
+        if (!cleanHook && !cleanQuick && sanitizedHints.length === 0 && !cleanCode) {
+          return;
+        }
+        const timestamp = typeof p.timestamp === 'number' ? p.timestamp : Date.now();
+        const newQA: InterviewQAItem = {
+          id: (typeof p.id === 'string' && p.id) || `qa-${Date.now()}`,
+          timecode:
+            (typeof p.timecode === 'string' && p.timecode) ||
+            new Date(timestamp).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+          question:
+            stripControlTagsAndPartialDelimiters(cleanStreamText(String(p.question || ''))).trim() ||
+            String(p.question || ''),
+          startHook: cleanHook || undefined,
+          quickAnswer: cleanQuick || cleanHook,
+          hints: sanitizedHints,
+          codeSnippet: cleanCode || undefined,
+          tag: (typeof p.tag === 'string' && p.tag) || 'DESKTOP-SYNC',
+          timestamp,
+        };
+
+        const alreadyExists = interviewQAsRef.current.some((q) => q.id === newQA.id);
+        setInterviewQAs((prev) => {
+          if (prev.some((q) => q.id === newQA.id)) {
+            return prev.map((q) => (q.id === newQA.id ? { ...q, ...newQA } : q));
+          }
+          return [newQA, ...prev];
+        });
+
+        if (alreadyExists) {
+          setActiveQAId(newQA.id);
+          activeQAIdRef.current = newQA.id;
+          if (prompterRef.current) {
+            prompterRef.current.scrollTop = 0;
+          }
+        } else if (!isFrozenRef.current) {
+          setActiveQAId(newQA.id);
+          activeQAIdRef.current = newQA.id;
+        } else {
+          setPendingNewCount((c) => {
+            const next = c + 1;
+            pendingNewCountRef.current = next;
+            return next;
+          });
+        }
+      }
+    },
+    [setInterviewQAs, setActiveQAId, setPendingNewCount, isFrozenRef, activeQAIdRef, pendingNewCountRef]
+  );
+
+  useEffect(() => {
+    const channel = hudBroadcastRef.current;
+    if (!channel) return;
+    channel.onmessage = (event) => {
+      if (event?.data) {
+        applyCompanionSyncEvent(event.data);
+      }
+    };
+    return () => {
+      channel.onmessage = null;
+    };
+  }, [applyCompanionSyncEvent]);
+
   // Cross-device SSE synchronization with Desktop HUD & Companion
   useEffect(() => {
     let sse: EventSource | null = null;
@@ -675,33 +874,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
       sse.onmessage = (event) => {
         try {
           const data = JSON.parse(event.data);
-          if (data.type === 'NEW_QA' && data.payload) {
-            const p = data.payload;
-            const newQA: InterviewQAItem = {
-              id: p.id || `qa-${Date.now()}`,
-              timecode: p.timecode || new Date(p.timestamp || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
-              question: p.question || '',
-              quickAnswer: p.quickAnswer || p.shortAnswer || p.answer || '',
-              hints: Array.isArray(p.hints) && p.hints.length > 0 ? p.hints : (Array.isArray(p.bullets) ? p.bullets : []),
-              codeSnippet: p.codeSnippet || p.code || undefined,
-              tag: p.tag || 'DESKTOP-SYNC',
-              timestamp: p.timestamp || Date.now(),
-            };
-
-            setInterviewQAs((prev) => {
-              if (prev.some((q) => q.id === newQA.id)) {
-                return prev.map((q) => (q.id === newQA.id ? { ...q, ...newQA } : q));
-              }
-              return [newQA, ...prev];
-            });
-
-            if (!isFrozenRef.current) {
-              setActiveQAId(newQA.id);
-              activeQAIdRef.current = newQA.id;
-            } else {
-              setPendingNewCount((c) => c + 1);
-            }
-          }
+          applyCompanionSyncEvent(data);
         } catch {}
       };
     } catch {}
@@ -709,23 +882,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     return () => {
       if (sse) sse.close();
     };
-  }, [setInterviewQAs, setActiveQAId, setPendingNewCount, isFrozenRef, activeQAIdRef]);
-
-  // Read-lock countdown for freshly delivered answer
-  useEffect(() => {
-    if (!activeQAId) {
-      setReadLockProgress(0);
-      return;
-    }
-    setReadLockProgress(1);
-    const start = Date.now();
-    const interval = setInterval(() => {
-      const progress = Math.max(0, 1 - (Date.now() - start) / 15000);
-      setReadLockProgress(progress);
-      if (progress <= 0) clearInterval(interval);
-    }, 150);
-    return () => clearInterval(interval);
-  }, [activeQAId]);
+  }, [applyCompanionSyncEvent]);
 
   // Init: profile, language prefs, auth, trigger mode
   useEffect(() => {
@@ -810,22 +967,22 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   const vuMeterRef = useRef<HTMLDivElement | null>(null);
   const hearingVuRef = useRef<HTMLDivElement | null>(null);
 
-  // Update VU meters directly via DOM refs + CSS custom properties (0 React tree re-renders)
+  // Update VU meters directly via DOM refs + CSS custom properties + transform (0 layout thrashing)
   useEffect(() => {
     const applyLevels = (combined: number, interviewer: number, candidate: number) => {
-      const v = isCapturing ? Math.max(6, Math.min(100, Math.round(combined || interviewer || 12))) : 6;
+      const v = isCapturing ? Math.max(0.15, Math.min(1, (combined || interviewer || 12) / 100)) : 0.14;
       if (vuMeterRef.current) {
-        vuMeterRef.current.style.setProperty('--vu-level', String(v / 100));
-        vuMeterRef.current.style.setProperty('--vu-1', `${Math.max(15, Math.min(100, v * 0.8))}%`);
-        vuMeterRef.current.style.setProperty('--vu-2', `${Math.max(20, Math.min(100, v))}%`);
-        vuMeterRef.current.style.setProperty('--vu-3', `${Math.max(15, Math.min(100, v * 0.9))}%`);
-        vuMeterRef.current.style.setProperty('--vu-4', `${Math.max(12, Math.min(100, v * 0.65))}%`);
+        vuMeterRef.current.style.setProperty('--vu-level', v.toFixed(3));
+        vuMeterRef.current.style.setProperty('--vu-1', Math.max(0.15, Math.min(1, v * 0.8)).toFixed(3));
+        vuMeterRef.current.style.setProperty('--vu-2', v.toFixed(3));
+        vuMeterRef.current.style.setProperty('--vu-3', Math.max(0.15, Math.min(1, v * 0.9)).toFixed(3));
+        vuMeterRef.current.style.setProperty('--vu-4', Math.max(0.12, Math.min(1, v * 0.65)).toFixed(3));
       }
       if (hearingVuRef.current) {
-        const intV = isCapturing ? Math.max(4, Math.min(100, Math.round(interviewer))) : 0;
-        const candV = isCapturing ? Math.max(4, Math.min(100, Math.round(candidate))) : 0;
-        hearingVuRef.current.style.setProperty('--vu-int', `${intV}%`);
-        hearingVuRef.current.style.setProperty('--vu-cand', `${candV}%`);
+        const intV = isCapturing ? Math.max(0.04, Math.min(1, interviewer / 100)) : 0;
+        const candV = isCapturing ? Math.max(0.04, Math.min(1, candidate / 100)) : 0;
+        hearingVuRef.current.style.setProperty('--vu-int', intV.toFixed(3));
+        hearingVuRef.current.style.setProperty('--vu-cand', candV.toFixed(3));
       }
     };
 
@@ -890,8 +1047,15 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         return;
       }
 
-      // Ctrl+K / Cmd+K or '/': Focus manual question input bar immediately
-      if (((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') || (e.key === '/' && !isInput)) {
+      // Ctrl+K / Cmd+K: Toggle Command Palette
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') {
+        e.preventDefault();
+        setIsPaletteOpen((prev) => !prev);
+        return;
+      }
+
+      // '/': Focus manual question input bar immediately when not typing
+      if (e.key === '/' && !isInput) {
         e.preventDefault();
         manualInputRef.current?.focus();
         return;
@@ -1074,9 +1238,20 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeQA?.id]);
 
+  const lastDialogueSyncSigRef = useRef<string>('');
+
   // Synchronize incoming AI QA questions with dialogue messages so all questions appear in the stream with bidirectional linking
   useEffect(() => {
-    if (interviewQAs.length === 0) return;
+    if (interviewQAs.length === 0) {
+      lastDialogueSyncSigRef.current = '';
+      return;
+    }
+    const sig = interviewQAs
+      .map((qa) => `${qa.id}:${qa.sourceMessageId ?? ''}:${qa.question}`)
+      .join('|');
+    if (sig === lastDialogueSyncSigRef.current) return;
+    lastDialogueSyncSigRef.current = sig;
+
     setDialogueMessages((prev) => {
       const updated = [...prev];
       let changed = false;
@@ -1138,10 +1313,14 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   }, []);
 
   useEffect(() => {
-    if (!isUserScrolledUp) {
-      scrollToBottom();
-    }
-  }, [dialogueMessages.length, liveTranscript, candidateLiveTranscript, isUserScrolledUp, scrollToBottom]);
+    if (isUserScrolledUp) return;
+    const rafId = requestAnimationFrame(() => {
+      if (feedRef.current) {
+        feedRef.current.scrollTop = feedRef.current.scrollHeight;
+      }
+    });
+    return () => cancelAnimationFrame(rafId);
+  }, [dialogueMessages.length, liveTranscript, candidateLiveTranscript, isUserScrolledUp]);
 
   // Memoized O(1) lookup table for matching dialogue messages to QA items
   const qaLookup = useMemo(() => {
@@ -1228,18 +1407,32 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     }
   };
 
-  const mainAnswer = activeQA ? activeQA.startHook || activeQA.quickAnswer || '' : '';
+  const cleanMainAnswer = activeQA
+    ? stripControlTagsAndPartialDelimiters(
+        cleanStreamText(activeQA.startHook || activeQA.quickAnswer || '')
+      ).trim()
+    : '';
+  const cleanedHints = useMemo(
+    () =>
+      (activeQA?.hints || [])
+        .map((h) => stripControlTagsAndPartialDelimiters(cleanStreamText(h)).trim())
+        .filter(Boolean),
+    [activeQA?.hints]
+  );
+  const cleanedDeepDive = activeQA?.codeSnippet
+    ? stripControlTagsAndPartialDelimiters(cleanStreamText(activeQA.codeSnippet)).trim()
+    : '';
 
   if (isAuthChecking) {
     return (
-      <div className="min-h-[100dvh] bg-[#08090a] px-3 sm:px-6 pt-16 pb-24">
+      <div className="min-h-[100dvh] bg-transparent px-3 sm:px-6 pt-16 pb-24">
         <div className="mx-auto max-w-[1560px] h-[calc(100dvh-7rem)] flex flex-col lg:flex-row gap-4">
-          <div className="hidden lg:flex w-[38%] min-w-[260px] h-full rounded-2xl border border-white/[0.08] bg-white/[0.02] p-4 flex-col gap-4 animate-pulse">
+          <div className="hidden lg:flex w-[38%] min-w-[260px] h-full rounded-2xl border border-white/[0.08] bg-[#0a0a0e]/75 p-4 flex-col gap-4 animate-pulse">
             <div className="h-8 w-40 rounded-lg bg-white/[0.06]" />
             <div className="h-24 w-full rounded-xl bg-white/[0.04]" />
             <div className="h-24 w-5/6 rounded-xl bg-white/[0.04]" />
           </div>
-          <div className="flex-1 h-full rounded-2xl border border-white/[0.08] bg-white/[0.02] p-6 flex flex-col gap-5 animate-pulse">
+          <div className="flex-1 h-full rounded-2xl border border-white/[0.08] bg-[#0a0a0e]/75 p-6 flex flex-col gap-5 animate-pulse">
             <div className="h-9 w-56 rounded-lg bg-white/[0.06]" />
             <div className="h-32 w-full rounded-2xl bg-white/[0.04]" />
             <div className="h-48 w-full rounded-2xl bg-white/[0.03]" />
@@ -1252,9 +1445,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   if (userPlan === 'free' && trialQuestionsUsed >= FREE_TRIAL_QUESTIONS) {
     return (
       <PaywallCard
-        title="Бесплатный лимит сессий исчерпан"
-        description="Вы использовали все бесплатные вопросы AI-телесуфлера. Перейдите на Pro или Lifetime для безлимитных интервью, Panic Shield и OCR-анализа экрана."
-        badge="TRIAL LIMIT REACHED"
+        variant="trial"
         isAuthenticated={true}
         usedCount={trialQuestionsUsed}
         limitCount={FREE_TRIAL_QUESTIONS}
@@ -1285,27 +1476,27 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
 
   // ───────────────────────── Panes ─────────────────────────
   const hearingPane = (
-    <section className="liquid-glass-panel flex flex-col min-h-0 h-full rounded-2xl overflow-hidden">
-      <header className="flex items-center justify-between px-4 py-3 border-b border-white/[0.12] bg-white/[0.03] backdrop-blur-xl">
+    <section className="gb-iridescent-card flex flex-col min-h-0 h-full rounded-2xl overflow-hidden">
+      <header className="flex items-center justify-between px-4 py-3 border-b border-white/[0.08] bg-[#09090b]/90">
         <div className="flex items-center gap-2.5">
-          <MessagesSquare className="w-4 h-4 text-cyan-300" />
-          <h2 className="text-xs font-mono font-bold uppercase tracking-[0.2em] text-zinc-200">Live Dialogue</h2>
-          <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono text-emerald-200">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.9)]" />
+          <MessagesSquare className="w-4 h-4 text-sky-400" />
+          <h2 className="text-xs font-mono font-bold uppercase tracking-[0.2em] text-zinc-100">Live Dialogue</h2>
+          <span className="gb-apple-pill inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-xs font-mono text-emerald-200 border-emerald-400/25">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(0,210,148,0.85)]" />
             <span>Intent Gate: Active</span>
           </span>
         </div>
         <div ref={hearingVuRef} className="flex items-center gap-3 text-xs font-mono text-zinc-400">
           <span className="flex items-center gap-1.5" title="Interviewer level">
-            <Headphones className="w-3 h-3" />
-            <span className="w-14 h-1 rounded-full bg-white/10 overflow-hidden">
-              <span className="block h-full bg-white transition-[width] duration-75" style={{ width: 'var(--vu-int, 0%)' }} />
+            <Headphones className="w-3 h-3 text-sky-400" />
+            <span className="w-14 h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <span className="block w-full h-full origin-left bg-gradient-to-r from-sky-400 to-violet-400 transition-transform duration-75" style={{ transform: 'scaleX(var(--vu-int, 0))' }} />
             </span>
           </span>
           <span className="flex items-center gap-1.5" title="Your mic level">
-            <Mic className="w-3 h-3" />
-            <span className="w-14 h-1 rounded-full bg-white/10 overflow-hidden">
-              <span className="block h-full bg-zinc-400 transition-[width] duration-75" style={{ width: 'var(--vu-cand, 0%)' }} />
+            <Mic className="w-3 h-3 text-zinc-400" />
+            <span className="w-14 h-1.5 rounded-full bg-white/10 overflow-hidden">
+              <span className="block w-full h-full origin-left bg-zinc-400 transition-transform duration-75" style={{ transform: 'scaleX(var(--vu-cand, 0))' }} />
             </span>
           </span>
         </div>
@@ -1313,10 +1504,10 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
 
       {/* Focus Mode Condensed Live Ticker */}
       {isFocusMode && (
-        <div className="px-4 py-2.5 bg-white/[0.08] border-b border-white/[0.12] flex items-center gap-2 text-xs">
-          <span className="w-2 h-2 rounded-full bg-white animate-pulse shrink-0" />
-          <span className="text-xs font-mono text-zinc-200 uppercase font-bold shrink-0">Фокус-ефір:</span>
-          <p className="text-zinc-200 text-xs truncate italic">
+        <div className="px-4 py-2.5 bg-white/[0.07] border-b border-white/[0.12] flex items-center gap-2 text-xs">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shrink-0" />
+          <span className="text-xs font-mono text-sky-300 uppercase font-bold shrink-0">Фокус-ефір:</span>
+          <p className="text-zinc-100 text-xs truncate italic">
             {liveTranscript || activeQA?.question || 'Очікування мовлення співрозмовника...'}
           </p>
         </div>
@@ -1325,18 +1516,22 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
       <div
         ref={feedRef}
         onScroll={handleFeedScroll}
-        className="flex-1 overflow-y-auto px-4 sm:px-5 py-5 space-y-4 scroll-smooth relative"
+        className="gb-hud-scroll-region flex-1 overflow-y-auto px-4 sm:px-5 py-5 space-y-4 relative custom-scrollbar"
       >
         {!hasAnything && dialogueMessages.length === 0 && (
           <div className="h-full min-h-[290px] flex flex-col items-center justify-center text-center gap-5 px-4">
             <div>
+              <span className="gb-apple-pill px-2.5 py-0.5 rounded-full text-[11px] font-mono text-emerald-200 border-emerald-400/25 mb-2 gap-1.5">
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                <span>PRE-FLIGHT READY</span>
+              </span>
               <p className="text-base font-semibold text-white">Готові за 3 кроки</p>
-              <p className="text-sm text-zinc-400 mt-1 max-w-sm">
+              <p className="text-sm text-zinc-300 mt-1 max-w-sm">
                 Кожна репліка інтерв&apos;юера та готова відповідь з&apos;являться тут у реальному часі.
               </p>
             </div>
 
-            <ol className="w-full max-w-sm space-y-2 text-left">
+            <ol className="w-full max-w-sm space-y-2.5 text-left">
               {[
                 {
                   n: 1,
@@ -1355,7 +1550,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                 {
                   n: 3,
                   title: 'Почніть запис',
-                  desc: 'Space — старт, далі все автоматично',
+                  desc: 'Ctrl+M або кнопка Start у нижньому доку',
                   done: false,
                   action: () => handleStartCaptureRequest(),
                   primary: true,
@@ -1365,43 +1560,58 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                   <button
                     type="button"
                     onClick={step.action}
-                    className={`flex w-full items-center gap-3 rounded-xl border px-3.5 py-2.5 text-left transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-white/60 ${
+                    className={`flex w-full items-center gap-3 rounded-2xl px-3.5 py-3 text-left transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-sky-400/80 ${
                       step.primary
-                        ? 'border-white/30 bg-white text-zinc-950 hover:bg-zinc-100 shadow-[0_0_24px_rgba(255,255,255,0.16)]'
-                        : 'liquid-glass-card hover:border-white/25 text-white'
+                        ? 'gb-iridescent-card gb-iridescent-beam text-white hover:scale-[1.01] active:scale-[0.98]'
+                        : 'gb-apple-pill !justify-start w-full text-white'
                     }`}
                   >
                     <span
-                      className={`flex h-6 w-6 shrink-0 items-center justify-center rounded-md font-mono text-xs font-semibold ${
-                        step.primary ? 'bg-black/10 text-zinc-950' : step.done ? 'bg-emerald-400 text-zinc-950' : 'bg-white/10 text-zinc-200'
+                      className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg font-mono text-xs font-bold ${
+                        step.primary
+                          ? 'bg-white text-zinc-950 shadow-[inset_0_1px_0_rgba(255,255,255,0.9)]'
+                          : step.done
+                          ? 'bg-emerald-500 text-zinc-950'
+                          : 'bg-white/10 text-zinc-200 border border-white/10'
                       }`}
                     >
                       {step.done ? <Check className="w-3.5 h-3.5 stroke-[2.5]" /> : step.n}
                     </span>
-                    <span className="min-w-0">
-                      <span className="block text-sm font-semibold">{step.title}</span>
-                      <span className={`block truncate text-xs ${step.primary ? 'text-zinc-700' : 'text-zinc-400'}`}>{step.desc}</span>
+                    <span className="min-w-0 flex-1">
+                      <span className="block text-sm font-semibold text-white">{step.title}</span>
+                      <span className="block truncate text-xs text-zinc-400">{step.desc}</span>
                     </span>
+                    {step.primary && (
+                      <span className="px-2 py-0.5 rounded-full bg-white/[0.08] border border-white/15 text-[10px] font-mono text-sky-200 shrink-0">
+                        Start
+                      </span>
+                    )}
                   </button>
                 </li>
               ))}
             </ol>
 
-            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 text-xs text-zinc-400">
-              <button type="button" onClick={handleSampleQuestionClick} className="inline-flex items-center gap-1.5 hover:text-white transition-colors cursor-pointer">
-                <Sparkles className="w-3.5 h-3.5" /> {hudT.sampleQuestionBtn}
+            <div className="flex flex-wrap items-center justify-center gap-2 text-xs text-zinc-300">
+              <button type="button" onClick={handleSampleQuestionClick} className="gb-apple-pill px-3 py-1.5 rounded-full gap-1.5 text-xs">
+                <Sparkles className="w-3.5 h-3.5 text-sky-400" /> {hudT.sampleQuestionBtn}
               </button>
               <button
                 type="button"
                 onClick={handleSampleStoryClick}
                 title="Перевірити як класифікатор буферизує довгу розповідь співрозмовника"
-                className="hover:text-white transition-colors cursor-pointer"
+                className="gb-apple-pill px-3 py-1.5 rounded-full text-xs"
               >
                 Тест монологу (WAIT)
               </button>
-              <span className="inline-flex items-center gap-1.5">
-                <kbd className="rounded border border-white/10 bg-white/[0.04] px-1.5 py-0.5 font-mono">Ctrl/⌘ K</kbd> команди
-              </span>
+              <button
+                type="button"
+                onClick={() => setIsPaletteOpen(true)}
+                className="gb-apple-pill px-3 py-1.5 rounded-full inline-flex items-center gap-1.5 text-xs"
+                title="Відкрити палітру команд (Ctrl+K)"
+              >
+                <kbd className="gb-kbd">Ctrl/⌘ K</kbd>
+                <span>команди</span>
+              </button>
             </div>
           </div>
         )}
@@ -1444,8 +1654,8 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
           return (
             <div className="flex flex-col items-start animate-in fade-in duration-150">
               <div className="flex items-center gap-1.5 mb-1 px-1">
-                <span className="liquid-glass-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold text-cyan-200">
-                  <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
+                <span className="liquid-glass-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold text-rose-200 border-red-500/25">
+                  <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping" />
                   Інтерв&apos;юер (наживо...)
                 </span>
                 {liveIntent.decision === 'WAIT_FOR_COMPLETION' && (
@@ -1455,8 +1665,8 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                   </span>
                 )}
                 {liveIntent.decision === 'TRIGGER_NOW' && (
-                  <span className="liquid-glass-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium text-emerald-200 animate-pulse">
-                    <Zap className="w-3 h-3 text-emerald-300" />
+                  <span className="liquid-glass-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-medium text-rose-200 border-red-500/35 animate-pulse">
+                    <Zap className="w-3 h-3 text-red-400" />
                     <span>Питання (0ms trigger)</span>
                   </span>
                 )}
@@ -1468,7 +1678,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               </div>
               <div className="liquid-glass-card max-w-[88%] px-4 py-3 rounded-2xl rounded-tl-sm border-dashed text-sm italic text-zinc-300">
                 {highlightTech(liveTranscript)}
-                <span className="inline-block w-1.5 h-4 bg-cyan-300 ml-1.5 align-middle animate-pulse" />
+                <span className="inline-block w-1.5 h-4 bg-white ml-1.5 align-middle animate-pulse" />
               </div>
             </div>
           );
@@ -1477,21 +1687,21 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         {candidateLiveTranscript && (
           <div className="flex flex-col items-end animate-in fade-in duration-150">
             <div className="flex items-center gap-1.5 mb-1 px-1">
-              <span className="liquid-glass-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold text-emerald-200">
+              <span className="liquid-glass-pill inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-xs font-semibold text-red-200">
                 Ви (наживо...)
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-ping" />
+                <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping" />
               </span>
             </div>
             <div className="liquid-glass-card max-w-[88%] px-4 py-3 rounded-2xl rounded-tr-sm border-dashed text-sm italic text-zinc-300 ml-auto">
               {candidateLiveTranscript}
-              <span className="inline-block w-1.5 h-4 bg-emerald-300 ml-1.5 align-middle animate-pulse" />
+              <span className="inline-block w-1.5 h-4 bg-red-400 ml-1.5 align-middle animate-pulse" />
             </div>
           </div>
         )}
 
         {isCapturing && !liveTranscript && !candidateLiveTranscript && dialogueMessages.length === 0 && (
           <div className="text-center text-xs font-mono text-zinc-400 py-10 flex flex-col items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-cyan-400 animate-pulse shadow-[0_0_8px_rgba(34,211,238,0.9)]" />
+            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.85)]" />
             {hudT.listeningPlaceholder}
             {!hasTabAudio && audioSource === 'tab' && (
               <button
@@ -1513,13 +1723,13 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
             onClick={() => scrollToBottom()}
             className="liquid-glass-dock absolute bottom-4 left-1/2 -translate-x-1/2 px-3.5 py-1.5 rounded-full text-zinc-100 text-xs font-mono font-semibold flex items-center gap-1.5 hover:bg-white/[0.12] transition cursor-pointer z-20 animate-in fade-in"
           >
-            <ChevronDown className="w-3.5 h-3.5 animate-bounce text-cyan-300" />
+            <ChevronDown className="w-3.5 h-3.5 animate-bounce text-red-400" />
             <span>Нові репліки</span>
           </button>
         )}
       </div>
 
-      <div className="px-4 py-3 border-t border-white/[0.12] bg-white/[0.03] backdrop-blur-xl">
+      <div className="px-4 py-3 border-t border-white/[0.10] bg-[#0a0a0e]/80">
         {triggerMode === 'enter' && liveTranscript && (
           <button
             type="button"
@@ -1552,17 +1762,11 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               }
             }}
             placeholder="Запитати ШІ вручну… (Ctrl+K або /)"
-            className="flex-1 bg-white/[0.05] border border-white/[0.12] rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-400 focus:outline-none focus:border-cyan-400/45 focus:bg-white/[0.08] font-mono transition-all backdrop-blur-md"
+            className="flex-1 bg-white/[0.05] border border-white/[0.12] rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-400 focus:outline-none focus:border-red-400/55 focus:bg-white/[0.08] font-mono transition-colors"
           />
           <button
-            type="button"
-            onClick={() => {
-              if (manualInputRef.current && manualInputRef.current.value.trim()) {
-                processAggregatedQuestion(manualInputRef.current.value.trim(), true);
-                manualInputRef.current.value = '';
-              }
-            }}
-            className="liquid-glass-pill px-3 py-2 rounded-xl hover:bg-white/[0.14] text-zinc-100 text-xs font-mono font-semibold transition cursor-pointer shrink-0"
+            type="submit"
+            className="gb-apple-pill px-3.5 py-2 rounded-xl text-zinc-100 text-xs font-mono font-semibold shrink-0"
           >
             Enter ↵
           </button>
@@ -1574,28 +1778,28 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   const isAnswerActiveOrStreaming = Boolean(isCopilotGenerating || activeQA?.isStreaming || activeQA || isFocusMode);
 
   const prompterPane = (
-    <section className="liquid-glass-panel flex flex-col min-h-0 h-full rounded-2xl overflow-hidden relative">
-      <header className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.10] bg-white/[0.025] backdrop-blur-xl">
+    <section className="gb-iridescent-card flex flex-col min-h-0 h-full rounded-2xl overflow-hidden relative">
+      <header className="flex items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.08] bg-[#09090b]/90">
         <div className="flex items-center gap-2.5 min-w-0">
-          <ScrollText className="w-4 h-4 text-emerald-300 shrink-0" />
+          <ScrollText className="w-4 h-4 text-sky-400 shrink-0" />
           <h2 className="font-display text-xs font-bold uppercase tracking-[0.16em] text-white">AI TELEPROMPTER</h2>
           {isCopilotGenerating && (
-            <span className="liquid-glass-pill px-2 py-0.5 rounded-full inline-flex items-center gap-1.5 text-xs font-mono text-cyan-200">
-              <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse shadow-[0_0_8px_rgba(34,211,238,0.85)]" />
+            <span className="gb-apple-pill px-2 py-0.5 rounded-full gap-1.5 text-xs font-mono text-sky-200 border-sky-400/30">
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-400 animate-pulse shadow-[0_0_8px_rgba(56,189,248,0.85)]" />
               <span>generating…</span>
             </span>
           )}
         </div>
-        <div className="flex items-center gap-1.5 text-zinc-400">
+        <div className="flex items-center gap-1.5 text-zinc-300">
           {interviewQAs.length > 1 && (
             <>
-              <button type="button" onClick={() => goToQA(1)} disabled={activeIndex >= interviewQAs.length - 1} className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30 cursor-pointer" title="Previous answer">
+              <button type="button" onClick={() => goToQA(1)} disabled={activeIndex >= interviewQAs.length - 1} className="gb-apple-pill p-1.5 rounded-lg" title="Previous answer">
                 <ChevronLeft className="w-4 h-4" />
               </button>
               <span className="text-xs font-mono tabular-nums text-zinc-300">
                 {interviewQAs.length - activeIndex}/{interviewQAs.length}
               </span>
-              <button type="button" onClick={() => goToQA(-1)} disabled={activeIndex <= 0} className="p-1.5 rounded-lg hover:bg-white/10 disabled:opacity-30 cursor-pointer" title="Next answer">
+              <button type="button" onClick={() => goToQA(-1)} disabled={activeIndex <= 0} className="gb-apple-pill p-1.5 rounded-lg" title="Next answer">
                 <ChevronRight className="w-4 h-4" />
               </button>
               <span className="w-px h-4 bg-white/10 mx-1" />
@@ -1604,17 +1808,15 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
           <button
             type="button"
             onClick={handleToggleFreeze}
-            className={`px-2.5 py-1 rounded-lg cursor-pointer transition-all flex items-center gap-1.5 text-xs font-mono border ${
-              isFrozen
-                ? 'bg-cyan-500/20 text-cyan-100 border-cyan-300/35 shadow-[0_0_16px_rgba(34,211,238,0.2)]'
-                : 'liquid-glass-pill hover:bg-white/[0.14] text-zinc-200'
+            className={`px-2.5 py-1 rounded-lg text-xs font-sans font-medium flex items-center gap-1.5 ${
+              isFrozen ? 'gb-apple-primary' : 'gb-apple-pill'
             }`}
             title="Freeze / Unfreeze Teleprompter (Space)"
           >
-            <Snowflake className="w-3.5 h-3.5" />
+            <Snowflake className={`w-3.5 h-3.5 ${isFrozen ? 'text-sky-600' : 'text-sky-300'}`} />
             <span className="hidden sm:inline">{isFrozen ? 'Frozen' : 'Freeze'}</span>
             {pendingNewCount > 0 && (
-              <span className="ml-1 px-1.5 py-0.5 rounded bg-cyan-300 text-zinc-950 font-bold text-xs tabular-nums">
+              <span className="ml-1 px-1.5 py-0.5 rounded bg-sky-400 text-zinc-950 font-bold text-xs tabular-nums">
                 +{pendingNewCount}
               </span>
             )}
@@ -1623,50 +1825,44 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
             <button
               type="button"
               onClick={togglePiP}
-              className={`px-2 py-1 rounded-lg cursor-pointer transition-all flex items-center gap-1 border ${
-                isPiPOpen
-                  ? 'bg-white/15 text-white border-white/30'
-                  : 'liquid-glass-pill hover:bg-white/[0.14] text-zinc-200'
+              className={`px-2.5 py-1 rounded-lg flex items-center gap-1.5 ${
+                isPiPOpen ? 'gb-apple-primary' : 'gb-apple-pill'
               }`}
               title="Always-on-Top Window (Document Picture-in-Picture)"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span className="text-xs font-mono hidden md:inline">PiP</span>
+              <span className="text-xs font-sans font-semibold tracking-wide hidden md:inline">PiP</span>
             </button>
           )}
         </div>
       </header>
 
-      {readLockProgress > 0 && activeQA && (
-        <div className="h-0.5 bg-white/[0.04]">
-          <div className="h-full bg-white/80 transition-all duration-150 ease-linear" style={{ width: `${Math.round(readLockProgress * 100)}%` }} />
-        </div>
-      )}
+      {activeQA && <ReadLockProgressBar activeKey={activeQA.id} />}
 
       {isFrozen && (
-        <div className="px-4 py-2 bg-cyan-950/35 border-b border-cyan-400/20 flex items-center justify-between text-xs font-mono text-cyan-100">
+        <div className="px-4 py-2 bg-sky-950/35 border-b border-sky-400/25 flex items-center justify-between text-xs font-mono text-sky-100">
           <span className="flex items-center gap-2 font-semibold uppercase tracking-wider">
-            <Snowflake className="w-3.5 h-3.5 text-cyan-300 animate-pulse" />
+            <Snowflake className="w-3.5 h-3.5 text-sky-300 animate-pulse" />
             <span>{hudAnswer.frozenBanner}</span>
           </span>
           {pendingNewCount > 0 && (
-            <span className="px-2 py-0.5 rounded-full bg-cyan-300 text-zinc-950 font-bold text-xs tabular-nums">
+            <span className="px-2 py-0.5 rounded-full bg-sky-300 text-zinc-950 font-bold text-xs tabular-nums">
               +{pendingNewCount} в черзі
             </span>
           )}
         </div>
       )}
 
-      <div ref={prompterRef} className="flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 pb-12">
+      <div ref={prompterRef} className="gb-hud-scroll-region flex-1 min-h-0 overflow-y-auto p-4 sm:p-6 pb-12 custom-scrollbar">
         {/* Emergency Bridge Banner */}
         {isBridgeActive && bridgePhrase && (
-          <div className="liquid-glass-card mb-4 p-4 rounded-2xl border-cyan-400/30 text-zinc-100 flex items-start gap-3">
-            <MessageCircle className="w-4 h-4 text-cyan-300 shrink-0 mt-1" />
+          <div className={`liquid-glass-card mb-4 p-4 rounded-2xl border-amber-400/35 bg-amber-500/[0.06] text-zinc-100 flex items-start gap-3 ${isFullTeleprompter ? 'max-w-4xl mx-auto' : ''}`}>
+            <MessageCircle className="w-4 h-4 text-amber-300 shrink-0 mt-1" />
             <div className="space-y-1.5 flex-1">
-              <span className="text-xs font-mono uppercase tracking-widest text-cyan-300 font-bold block">
+              <span className="text-xs font-mono uppercase tracking-widest text-amber-200 font-bold block">
                 Тягнути час · Bridge Phrase [5]
               </span>
-              <p className="text-[calc(var(--hud-font,16px)*1.1)] leading-[1.58] font-medium text-white border-l-2 border-cyan-300 pl-3 font-sans">
+              <p className="text-[calc(var(--hud-font,16px)*1.1)] leading-[1.58] font-medium text-white border-l-2 border-amber-400 pl-3 font-sans">
                 {bridgePhrase}
               </p>
             </div>
@@ -1681,7 +1877,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               animate={{ opacity: 1, y: 0 }}
               exit={{ opacity: 0 }}
               transition={{ type: 'spring', stiffness: 350, damping: 28, mass: 0.6 }}
-              className="space-y-4"
+              className={`space-y-4 ${isFullTeleprompter ? 'max-w-4xl mx-auto' : ''}`}
               style={{ ['--hud-font' as string]: `${fontSize}px` }}
             >
               <div className="flex items-start justify-between gap-2">
@@ -1689,8 +1885,8 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                   Q · {stripRawMarkdownAsterisks(cleanStreamText(activeQA.question))}
                 </p>
                 {activeQA.isContinuationMerged && (
-                  <span className="liquid-glass-pill shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold text-cyan-200">
-                    <Zap className="w-3 h-3 text-cyan-300" />
+                  <span className="liquid-glass-pill shrink-0 inline-flex items-center gap-1 px-2.5 py-0.5 rounded-full text-xs font-mono font-semibold text-rose-200 border-red-500/30">
+                    <Zap className="w-3 h-3 text-red-400" />
                     <span>Уточнено</span>
                   </span>
                 )}
@@ -1700,7 +1896,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               <div className="flex items-center gap-2 flex-wrap">
                 {activeQA.meta && (
                   <div className="liquid-glass-pill inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono text-zinc-200">
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 shadow-[0_0_8px_rgba(34,211,238,0.8)]" />
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)]" />
                     <span className="font-semibold text-white">{activeQA.meta.domain}</span>
                     <span className="text-zinc-500">•</span>
                     <span className="text-zinc-300">{activeQA.meta.level}</span>
@@ -1709,24 +1905,24 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                   </div>
                 )}
                 {isActiveSpeculativeHit ? (
-                  <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-semibold text-emerald-200 border-emerald-400/35 tabular-nums">
-                    <Zap className="w-3 h-3 text-emerald-300" />
+                  <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-semibold text-red-200 border-red-500/35 tabular-nums">
+                    <Zap className="w-3 h-3 text-red-400" />
                     <span>0ms Speculative Hit</span>
                   </span>
                 ) : activeQA.ttftMs !== undefined ? (
-                  <span className="liquid-glass-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-mono font-semibold text-emerald-200 tabular-nums">
-                    <Zap className="w-3 h-3 text-emerald-300" />
+                  <span className="liquid-glass-pill inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-xs font-mono font-semibold text-red-200 border-red-500/30 tabular-nums">
+                    <Zap className="w-3 h-3 text-red-400" />
                     <span>TTFT {activeQA.ttftMs}ms</span>
                   </span>
                 ) : activeQA.isStreaming ? (
-                  <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-semibold text-cyan-200">
-                    <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-ping" />
+                  <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-semibold text-red-200">
+                    <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-ping" />
                     STREAMING...
                   </span>
                 ) : null}
                 {activePatchSlot && (
-                  <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-semibold text-violet-200">
-                    <Sparkles className="w-3 h-3 text-violet-300" />
+                  <span className="liquid-glass-pill inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-xs font-mono font-semibold text-zinc-200 border-red-500/25">
+                    <Sparkles className="w-3 h-3 text-red-300" />
                     {activePatchSlot === 'deep_dive'
                       ? 'Patching Phase 3 · Hook & Pillars Frozen'
                       : activePatchSlot === 'hook_and_pillars'
@@ -1746,12 +1942,12 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               )}
 
               {/* Phase 1: HOOK (dynamically scales via --hud-font) */}
-              {mainAnswer && (
-                <div className="liquid-glass-card liquid-glass-card-active rounded-2xl p-4 sm:p-5 relative group">
+              {cleanMainAnswer && (
+                <div className="gb-iridescent-card gb-iridescent-beam rounded-2xl p-4 sm:p-5 relative group">
                   <div className="flex items-center justify-between mb-2.5">
                     <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono uppercase tracking-widest text-emerald-300/95 font-bold flex items-center gap-1.5">
-                        <Zap className="w-3.5 h-3.5 text-emerald-300" /> PHASE 1 · Скажіть вголос
+                      <span className="text-xs font-mono uppercase tracking-widest text-sky-300 font-bold flex items-center gap-1.5">
+                        <Zap className="w-3.5 h-3.5 text-sky-400" /> PHASE 1 · Скажіть вголос
                       </span>
                       {activePatchSlot === 'deep_dive' && (
                         <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.12] text-xs font-mono text-zinc-300">
@@ -1766,28 +1962,28 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                     </div>
                     <button
                       type="button"
-                      onClick={() => handleCopy(cleanStreamText(mainAnswer), 'main')}
-                      className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+                      onClick={() => handleCopy(cleanMainAnswer, 'main')}
+                      className="gb-apple-pill p-1.5 rounded-lg text-zinc-300"
                       title="Копіювати"
                     >
-                      {copiedId === 'main' ? <Check className="w-3.5 h-3.5 text-emerald-300" /> : <Copy className="w-3.5 h-3.5" />}
+                      {copiedId === 'main' ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
                   </div>
-                  <div className="border-l-2 border-emerald-400/80 pl-3.5 text-[calc(var(--hud-font,16px)*1.12)] leading-[1.58] font-medium text-white font-sans">
-                    {renderBilingualPhrase(mainAnswer, isBilingualOutput)}
-                    {activeQA.isStreaming && (!activeQA.hints || activeQA.hints.length === 0) && (
-                      <span className="inline-block w-1.5 h-4 ml-1 rounded-sm bg-emerald-300 animate-pulse align-middle" />
+                  <div className="border-l-2 border-sky-400/80 pl-3.5 text-[calc(var(--hud-font,16px)*1.12)] leading-[1.58] font-medium text-white font-sans">
+                    {renderBilingualPhrase(cleanMainAnswer, isBilingualOutput)}
+                    {activeQA.isStreaming && cleanedHints.length === 0 && (
+                      <span className="inline-block w-1.5 h-4 ml-1 rounded-sm bg-sky-400 animate-pulse align-middle" />
                     )}
                   </div>
                 </div>
               )}
 
               {/* Phase 2: PILLARS (scales via --hud-font, optical glass cards) */}
-              {activeQA.hints && activeQA.hints.length > 0 && (
-                <div className="liquid-glass-card rounded-2xl p-4 sm:p-5 space-y-3">
+              {cleanedHints.length > 0 && (
+                <div className="gb-iridescent-card rounded-2xl p-4 sm:p-5 space-y-3">
                   <div className="flex items-center gap-2">
-                    <span className="text-xs font-mono uppercase tracking-widest text-cyan-300/95 font-bold flex items-center gap-1.5">
-                      <Layers className="w-3.5 h-3.5 text-cyan-300" /> PHASE 2 · Ключові тези
+                    <span className="text-xs font-mono uppercase tracking-widest text-zinc-200 font-bold flex items-center gap-1.5">
+                      <Layers className="w-3.5 h-3.5 text-violet-400" /> PHASE 2 · Ключові тези
                     </span>
                     {activePatchSlot === 'deep_dive' && (
                       <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded bg-white/[0.06] border border-white/[0.12] text-xs font-mono text-zinc-300">
@@ -1801,7 +1997,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                     )}
                   </div>
                   <ol className="space-y-2.5">
-                    {activeQA.hints.map((hint, i) => {
+                    {cleanedHints.map((hint, i) => {
                       const isCompleted = activeQA.completedPillarIndices?.includes(i);
                       const isActive = !isCompleted && activeQA.activePillarIndex === i;
                       return (
@@ -1812,16 +2008,16 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                             isCompleted
                               ? 'bg-white/[0.02] border-white/[0.06] text-zinc-400'
                               : isActive
-                              ? 'bg-white/[0.08] border-cyan-400/40 text-white shadow-[0_0_24px_-8px_rgba(34,211,238,0.28)]'
+                              ? 'bg-white/[0.07] border-sky-400/45 text-white shadow-[0_0_24px_-8px_rgba(56,189,248,0.28)]'
                               : 'bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/25 border-white/[0.10] text-zinc-200'
                           }`}
                         >
                           <span
                             className={`shrink-0 mt-0.5 w-5 h-5 rounded-md text-xs font-mono font-bold flex items-center justify-center transition-colors ${
                               isCompleted
-                                ? 'bg-emerald-400 text-zinc-950'
+                                ? 'bg-emerald-500 text-zinc-950 shadow-[0_0_10px_rgba(0,210,148,0.4)]'
                                 : isActive
-                                ? 'bg-cyan-400/20 border border-cyan-300/45 text-cyan-100'
+                                ? 'bg-sky-500/20 border border-sky-400/45 text-sky-100'
                                 : 'bg-white/[0.08] border border-white/[0.12] text-zinc-300'
                             }`}
                           >
@@ -1829,8 +2025,8 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                           </span>
                           <div className={`text-[var(--hud-font,16px)] leading-[1.55] text-zinc-100 flex-1 ${isCompleted ? 'line-through opacity-70' : ''}`}>
                             {formatPillarAnchor(hint, isBilingualOutput)}
-                            {activeQA.isStreaming && i === activeQA.hints.length - 1 && !activeQA.codeSnippet && (
-                              <span className="inline-block w-1.5 h-4 ml-1 rounded-sm bg-cyan-300 animate-pulse align-middle" />
+                            {activeQA.isStreaming && i === cleanedHints.length - 1 && !cleanedDeepDive && (
+                              <span className="inline-block w-1.5 h-4 ml-1 rounded-sm bg-sky-400 animate-pulse align-middle" />
                             )}
                           </div>
                         </li>
@@ -1841,8 +2037,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               )}
 
               {/* Phase 3: DEEP DIVE (Prose + Dedicated Syntax-Highlighted Fenced Code Blocks) */}
-              {((activeQA.codeSnippet && activeQA.codeSnippet.trim()) || activePatchSlot === 'deep_dive') && (() => {
-                const cleanedDeepDive = activeQA.codeSnippet ? cleanStreamText(activeQA.codeSnippet).trim() : '';
+              {(cleanedDeepDive || activePatchSlot === 'deep_dive') && (() => {
                 const deepBlocks = cleanedDeepDive ? parseBlocks(cleanedDeepDive) : [];
                 const extractedCode = cleanedDeepDive ? extractCode(cleanedDeepDive) : '';
                 const copyPayload = extractedCode || cleanedDeepDive;
@@ -1856,7 +2051,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                           onClick={() => setIsCodeExpanded((prev) => !prev)}
                           className="flex items-center gap-2 text-xs font-mono font-semibold text-zinc-200 hover:text-white cursor-pointer"
                         >
-                          <Code2 className="w-3.5 h-3.5 text-sky-300" />
+                          <Code2 className="w-3.5 h-3.5 text-red-400" />
                           <span>PHASE 3 · Код / Реалізація</span>
                           {isCodeExpanded ? <ChevronUp className="w-3.5 h-3.5 text-zinc-400" /> : <ChevronDown className="w-3.5 h-3.5 text-zinc-400" />}
                         </button>
@@ -1878,7 +2073,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                             onClick={() => handleCopy(copyPayload, 'code')}
                             className="liquid-glass-pill text-xs font-mono text-zinc-200 hover:text-white px-2.5 py-1 rounded-lg flex items-center gap-1.5 cursor-pointer"
                           >
-                            {copiedId === 'code' ? <Check className="w-3 h-3 text-emerald-300" /> : <Copy className="w-3 h-3" />}
+                            {copiedId === 'code' ? <Check className="w-3 h-3 text-red-400" /> : <Copy className="w-3 h-3" />}
                             <span>{copiedId === 'code' ? 'Скопійовано ✓' : 'Копіювати'}</span>
                           </button>
                         )}
@@ -1897,9 +2092,9 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                                 >
                                   <div className="flex items-center justify-between px-3 py-1.5 bg-white/[0.03] border-b border-white/10">
                                     <div className="flex items-center gap-1.5">
-                                      <span className="w-2 h-2 rounded-full bg-rose-400/75" />
-                                      <span className="w-2 h-2 rounded-full bg-amber-400/75" />
-                                      <span className="w-2 h-2 rounded-full bg-emerald-400/75" />
+                                      <span className="w-2 h-2 rounded-full bg-red-500/80" />
+                                      <span className="w-2 h-2 rounded-full bg-white/70" />
+                                      <span className="w-2 h-2 rounded-full bg-zinc-600/85" />
                                       <span className="ml-2 text-[11px] font-mono uppercase tracking-wider text-zinc-400">
                                         {block.lang || 'code'} · клік на рядок = пояснення
                                       </span>
@@ -1910,7 +2105,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                                       className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-200 hover:bg-white/[0.12] hover:text-white transition-colors cursor-pointer"
                                     >
                                       {copiedId === `code-${bIdx}` ? (
-                                        <Check className="w-3 h-3 text-emerald-300" />
+                                        <Check className="w-3 h-3 text-red-400" />
                                       ) : (
                                         <Copy className="w-3 h-3" />
                                       )}
@@ -1929,7 +2124,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                                               className="flex items-start gap-3 py-0.5 px-1.5 rounded hover:bg-white/[0.06] cursor-pointer transition-colors"
                                               title="Клікніть для пояснення рядка (explain_line)"
                                             >
-                                              <span className="shrink-0 select-none text-xs font-mono tabular-nums text-zinc-500 group-hover:text-cyan-300 w-6 text-right">
+                                              <span className="shrink-0 select-none text-xs font-mono tabular-nums text-zinc-500 group-hover:text-rose-300 w-6 text-right">
                                                 {idx + 1}
                                               </span>
                                               <span className="flex-1 whitespace-pre font-mono">
@@ -1944,7 +2139,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                                             </div>
                                             {lineExplanation && (
                                               <div className="liquid-glass-pill my-1.5 ml-9 mr-2 p-2.5 rounded-xl text-xs text-zinc-100 leading-relaxed font-sans">
-                                                <span className="inline-flex items-center gap-1 font-mono text-xs text-cyan-300 font-bold mr-1.5 uppercase">
+                                                <span className="inline-flex items-center gap-1 font-mono text-xs text-rose-300 font-bold mr-1.5 uppercase">
                                                   <Zap className="w-3 h-3" /> Пояснення:
                                                 </span>
                                                 {lineExplanation}
@@ -1961,7 +2156,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                             if (block.type === 'li') {
                               return (
                                 <div key={bIdx} className="flex items-start gap-2.5 text-[var(--hud-font,16px)] leading-[1.58] text-zinc-200 font-sans">
-                                  <span className="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-sky-400/80" />
+                                  <span className="mt-[0.55em] h-1.5 w-1.5 shrink-0 rounded-full bg-red-400/85" />
                                   <p className="min-w-0 flex-1">{renderInlineTokens(block.tokens, isBilingualOutput)}</p>
                                 </div>
                               );
@@ -1987,13 +2182,21 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                           </div>
                         )}
                         {activeQA.isStreaming && (
-                          <span className="inline-block w-1.5 h-4 ml-1 rounded-sm bg-cyan-300 animate-pulse align-middle" />
+                          <span className="inline-block w-1.5 h-4 ml-1 rounded-sm bg-red-400 animate-pulse align-middle" />
                         )}
                       </div>
                     )}
                   </div>
                 );
               })()}
+
+              {activeQA.isStreaming && !cleanMainAnswer && cleanedHints.length === 0 && !cleanedDeepDive && (
+                <div className="liquid-glass-card rounded-2xl p-4 space-y-3 animate-pulse">
+                  <div className="h-5 rounded bg-white/[0.09] w-11/12" />
+                  <div className="h-5 rounded bg-white/[0.09] w-9/12" />
+                  <div className="h-5 rounded bg-white/[0.06] w-10/12" />
+                </div>
+              )}
 
               {/* Emergency Fallback 1-Click Retry Action */}
               {(activeQA.codeSnippet?.includes('Повторити запит') ||
@@ -2057,9 +2260,79 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               <div className="h-5 rounded bg-white/[0.06] w-10/12" />
             </div>
           ) : (
-            <div className="h-full min-h-[260px] flex flex-col items-center justify-center text-center text-zinc-400 gap-2">
-              <ScrollText className="w-8 h-8 text-cyan-300/70" />
-              <p className="text-sm text-zinc-300">Очікую запитання — відповідь з&apos;явиться тут у 3 фазах</p>
+            <div className="h-full min-h-[280px] flex flex-col items-center justify-center px-4 py-8">
+              <div className="gb-iridescent-card gb-iridescent-beam w-full max-w-2xl rounded-3xl p-6 sm:p-7 space-y-6">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <div className="space-y-1.5">
+                    <span className="gb-apple-pill px-2.5 py-0.5 rounded-full text-[11px] font-mono font-semibold text-emerald-200 border-emerald-400/25 gap-1.5">
+                      <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+                      <span>AI TELEPROMPTER · READY</span>
+                    </span>
+                    <h3 className="font-display text-lg sm:text-xl font-bold gb-display-heading tracking-tight">
+                      Очікую запитання — відповідь з&apos;явиться тут у 3 фазах
+                    </h3>
+                  </div>
+
+                  <button
+                    type="button"
+                    onClick={handleSampleQuestionClick}
+                    className="gb-apple-primary shrink-0 gap-2 px-4 py-2.5 rounded-xl text-xs font-sans font-semibold"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>Спробувати приклад</span>
+                  </button>
+                </div>
+
+                {/* 3-Phase Teleprompter Blueprint Strip */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 text-left">
+                  <div className="rounded-2xl border border-sky-400/25 bg-[#050507]/90 p-3.5 space-y-1">
+                    <div className="text-[11px] font-mono font-bold text-sky-300 flex items-center gap-1.5">
+                      <Zap className="w-3 h-3 text-sky-400" />
+                      <span>01 · HOOK</span>
+                    </div>
+                    <p className="text-xs text-zinc-300 leading-relaxed">
+                      Перша фраза за ~180ms, щоб почати відповідати без пауз.
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-violet-400/20 bg-[#050507]/90 p-3.5 space-y-1">
+                    <div className="text-[11px] font-mono font-bold text-violet-200 flex items-center gap-1.5">
+                      <Layers className="w-3 h-3 text-violet-400" />
+                      <span>02 · PILLARS</span>
+                    </div>
+                    <p className="text-xs text-zinc-300 leading-relaxed">
+                      3 структуровані тези з метриками під ваш стек.
+                    </p>
+                  </div>
+                  <div className="rounded-2xl border border-emerald-400/20 bg-[#050507]/90 p-3.5 space-y-1">
+                    <div className="text-[11px] font-mono font-bold text-emerald-200 flex items-center gap-1.5">
+                      <Code2 className="w-3 h-3 text-emerald-400" />
+                      <span>03 · DEEP DIVE</span>
+                    </div>
+                    <p className="text-xs text-zinc-300 leading-relaxed">
+                      Код із підсвіткою та поясненням по рядках і компромісами.
+                    </p>
+                  </div>
+                </div>
+
+                {/* Muscle-Memory Stealth Hotkey Legend */}
+                <div className="pt-4 border-t border-white/[0.08] flex flex-wrap items-center gap-x-4 gap-y-2 text-[11px] font-mono text-zinc-400">
+                  <span className="inline-flex items-center gap-1.5">
+                    <kbd className="gb-kbd">Space</kbd> Freeze
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <kbd className="gb-kbd">1–4</kbd> Refine
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <kbd className="gb-kbd">5</kbd> Bridge
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <kbd className="gb-kbd">Tab</kbd> Focus
+                  </span>
+                  <span className="inline-flex items-center gap-1.5">
+                    <kbd className="gb-kbd">Alt+H</kbd> Panic Shield
+                  </span>
+                </div>
+              </div>
             </div>
           )}
         </AnimatePresence>
@@ -2067,7 +2340,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
 
       {/* In 100% Focus mode, provide compact manual question bar without needing the left column */}
       {isFullTeleprompter && (
-        <div className="px-4 py-2.5 border-t border-white/[0.10] bg-white/[0.025] backdrop-blur-xl">
+        <div className="px-4 py-2.5 border-t border-white/[0.10] bg-[#0a0a0e]/80">
           <form
             onSubmit={(e) => {
               e.preventDefault();
@@ -2083,7 +2356,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               name="focusPrompt"
               type="text"
               placeholder="Запитати ШІ вручну у Фокус-режимі..."
-              className="flex-1 bg-white/[0.05] border border-white/[0.12] rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-400 focus:outline-none focus:border-cyan-400/45 font-mono"
+              className="flex-1 bg-white/[0.05] border border-white/[0.12] rounded-xl px-3 py-2 text-xs text-white placeholder-zinc-400 focus:outline-none focus:border-red-400/50 font-mono"
             />
             <button
               type="submit"
@@ -2105,9 +2378,9 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               prompterRef.current.scrollTop = 0;
             }
           }}
-          className="liquid-glass-dock absolute bottom-6 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full border-emerald-400/35 text-white text-xs font-mono font-semibold flex items-center gap-2 hover:bg-white/[0.14] transition-all cursor-pointer z-30"
+          className="liquid-glass-dock absolute bottom-6 left-1/2 -translate-x-1/2 px-4 py-2 rounded-full border-red-500/35 text-white text-xs font-mono font-semibold flex items-center gap-2 hover:bg-white/[0.14] transition-all cursor-pointer z-30"
         >
-          <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_8px_rgba(52,211,153,0.95)]" />
+          <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.95)]" />
           <span>Повернутися до поточної відповіді</span>
         </button>
       )}
@@ -2116,13 +2389,15 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
 
   return (
     <SubpageStripesContainer
-      pattern="horizon"
-      glowIntensity={0.08}
-      className="stealth-bg font-sans relative selection:bg-cyan-400/25 selection:text-white overflow-x-hidden"
+      pattern="blueprint"
+      glowIntensity={0.032}
+      interactive={!isCapturing}
+      className="stealth-bg font-sans relative selection:bg-red-500/25 selection:text-white overflow-x-hidden"
     >
-      {/* TOP DYNAMIC ISLAND CAPSULE — Apple Spatial Glass Bar */}
+      <div data-copilot-hud="true" className="relative w-full min-h-screen">
+      {/* TOP DYNAMIC ISLAND CAPSULE — Apple Liquid Glass Bar */}
       <header className="fixed top-2 inset-x-0 z-40 px-2 sm:px-4 pointer-events-none select-none">
-        <div className="pointer-events-auto max-w-[1520px] mx-auto px-3 sm:px-4 py-1.5 rounded-2xl bg-[#090b11]/82 backdrop-blur-2xl border border-white/12 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12),0_16px_44px_rgba(0,0,0,0.75)] flex items-center justify-between gap-2">
+        <div className="pointer-events-auto gb-apple-dock max-w-[1520px] mx-auto px-3 sm:px-4 py-1.5 rounded-2xl flex items-center justify-between gap-2">
           {/* LEFT: Logo Quick Exit + Stack/Profile Selector + Audio Equalizer */}
           <div className="flex items-center gap-2 min-w-0 shrink-0">
             <Link
@@ -2130,7 +2405,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               onClick={() => {
                 if (isCapturing) handleStop();
               }}
-              className="flex items-center gap-2 px-2 py-1 rounded-xl hover:bg-white/[0.08] transition-colors shrink-0"
+              className="flex items-center gap-2 px-2 py-1 rounded-xl hover:bg-white/[0.08] transition-colors shrink-0 cursor-pointer"
               title="На головну Ghostboard"
             >
               <GhostDetectiveLogo size="mini" />
@@ -2146,9 +2421,9 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               type="button"
               onClick={() => setIsProfileOpen(true)}
               title="Змінити стек / профіль кандидата"
-              className="liquid-glass-pill hidden sm:inline-flex items-center gap-1.5 py-1 px-2.5 rounded-xl hover:bg-white/[0.12] text-xs font-mono text-zinc-100 max-w-[180px] cursor-pointer transition-colors"
+              className="gb-apple-pill hidden sm:inline-flex items-center gap-1.5 py-1 px-2.5 rounded-xl text-xs font-sans font-medium text-zinc-100 max-w-[180px]"
             >
-              <User className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+              <User className="w-3.5 h-3.5 text-sky-400 shrink-0" />
               <span className="truncate">{candidateProfile?.role || 'Full-Stack'}</span>
             </button>
 
@@ -2157,10 +2432,10 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               className="flex items-end gap-0.5 h-4 px-1"
               title="Рівень аудіо"
             >
-              <span className="w-1 bg-emerald-400 rounded-full transition-all duration-75" style={{ height: 'var(--vu-1, 20%)' }} />
-              <span className="w-1 bg-cyan-400 rounded-full transition-all duration-75" style={{ height: 'var(--vu-2, 35%)' }} />
-              <span className="w-1 bg-cyan-300 rounded-full transition-all duration-75" style={{ height: 'var(--vu-3, 25%)' }} />
-              <span className="w-1 bg-white rounded-full transition-all duration-75" style={{ height: 'var(--vu-4, 15%)' }} />
+              <span className="w-1 h-full origin-bottom bg-sky-400 rounded-full transition-transform duration-75" style={{ transform: 'scaleY(var(--vu-1, 0.2))' }} />
+              <span className="w-1 h-full origin-bottom bg-violet-400 rounded-full transition-transform duration-75" style={{ transform: 'scaleY(var(--vu-2, 0.35))' }} />
+              <span className="w-1 h-full origin-bottom bg-emerald-400 rounded-full transition-transform duration-75" style={{ transform: 'scaleY(var(--vu-3, 0.25))' }} />
+              <span className="w-1 h-full origin-bottom bg-white rounded-full transition-transform duration-75" style={{ transform: 'scaleY(var(--vu-4, 0.15))' }} />
             </div>
 
             <button
@@ -2170,16 +2445,16 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                 setAudioSource(next);
               }}
               title="Перемкнути режим каналів (Інтерв'юер / 2 Канали)"
-              className="liquid-glass-pill min-h-7 py-1 px-2.5 rounded-xl hover:bg-white/[0.12] text-xs font-mono font-medium text-zinc-100 flex items-center gap-1.5 cursor-pointer transition-colors"
+              className="gb-apple-pill min-h-7 py-1 px-2.5 rounded-xl text-xs font-sans font-medium text-zinc-100 gap-1.5"
             >
               {audioSource === 'tab' ? (
                 <>
-                  <GitMerge className="w-3.5 h-3.5 text-sky-300 shrink-0" />
+                  <GitMerge className="w-3.5 h-3.5 text-sky-400 shrink-0" />
                   <span className="hidden lg:inline">2 Канали</span>
                 </>
               ) : (
                 <>
-                  <Crosshair className="w-3.5 h-3.5 text-emerald-300 shrink-0" />
+                  <Crosshair className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                   <span className="hidden lg:inline">Інтерв&apos;юер</span>
                 </>
               )}
@@ -2192,18 +2467,16 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               type="button"
               onClick={handleToggleFreeze}
               title="Клікніть або натисніть Space для заморозки / розморозки суфлера"
-              className={`min-h-7 py-1 px-3 rounded-full text-xs font-mono flex items-center gap-2 truncate cursor-pointer transition-all border ${
-                isFrozen
-                  ? 'bg-cyan-500/20 border-cyan-300/35 text-cyan-100 shadow-[0_0_20px_rgba(34,211,238,0.2)]'
-                  : 'liquid-glass-pill hover:border-white/30 text-zinc-100'
+              className={`min-h-7 py-1 px-3 rounded-full text-xs font-sans font-medium flex items-center gap-2 truncate transition-all ${
+                isFrozen ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-100'
               }`}
             >
               {isFrozen ? (
                 <>
-                  <Snowflake className="w-3.5 h-3.5 text-cyan-300 shrink-0" />
+                  <Snowflake className="w-3.5 h-3.5 text-sky-600 shrink-0" />
                   <span>Frozen (Space)</span>
                   {pendingNewCount > 0 && (
-                    <span className="px-1.5 py-0.2 rounded-full bg-cyan-300 text-zinc-950 font-bold text-xs tabular-nums">
+                    <span className="px-1.5 py-0.2 rounded-full bg-sky-500 text-white font-bold text-xs tabular-nums">
                       +{pendingNewCount}
                     </span>
                   )}
@@ -2211,15 +2484,19 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               ) : (
                 <span className="inline-flex items-center gap-2 tabular-nums">
                   <span className="relative flex h-2 w-2 shrink-0">
-                    <span className={`absolute inline-flex h-full w-full rounded-full ${isCapturing ? 'bg-emerald-400 animate-ping opacity-75' : 'bg-zinc-500 opacity-0'}`} />
-                    <span className={`relative inline-flex rounded-full h-2 w-2 ${isCapturing ? 'bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.9)]' : 'bg-emerald-400/75'}`} />
+                    <span className={`absolute inline-flex h-full w-full rounded-full ${isCapturing ? 'bg-red-500 animate-ping opacity-75' : 'bg-emerald-400 opacity-0'}`} />
+                    <span className={`relative inline-flex rounded-full h-2 w-2 ${isCapturing ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.9)]' : 'bg-emerald-400 shadow-[0_0_8px_rgba(0,210,148,0.8)]'}`} />
                   </span>
                   <span>{isCapturing ? 'Слухаю' : 'Готовий'}</span>
-                  <span className="text-zinc-500">·</span>
-                  <span className="inline-flex items-center gap-1 text-emerald-300 font-semibold">
-                    <Zap className="w-3 h-3" />
-                    {activeQA?.ttftMs ? `${activeQA.ttftMs}ms` : '180ms'}
-                  </span>
+                  {typeof activeQA?.ttftMs === 'number' && activeQA.ttftMs > 0 && (
+                    <>
+                      <span className="text-zinc-500">·</span>
+                      <span className="inline-flex items-center gap-1 text-sky-300 font-semibold font-mono">
+                        <Zap className="w-3 h-3 text-sky-400" />
+                        {activeQA.ttftMs}ms
+                      </span>
+                    </>
+                  )}
                 </span>
               )}
             </button>
@@ -2231,7 +2508,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               type="button"
               onClick={() => handleToggleTriggerModeRef.current()}
               title="Режим тригера відповіді (Авто / Enter) [M]"
-              className="liquid-glass-pill hidden xl:inline-flex min-h-7 py-1 px-2.5 rounded-xl hover:bg-white/[0.12] text-xs font-mono font-medium text-zinc-200 items-center gap-1.5 cursor-pointer transition-colors"
+              className="gb-apple-pill hidden xl:inline-flex min-h-7 py-1 px-2.5 rounded-xl text-xs font-sans font-medium text-zinc-200 items-center gap-1.5"
             >
               <span>{triggerMode === 'auto' ? 'Авто' : 'По Enter'}</span>
             </button>
@@ -2240,14 +2517,12 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               type="button"
               onClick={() => setIsFullTeleprompter((v) => !v)}
               title="Перемкнути 100% ширину суфлера (Tab)"
-              className={`min-h-7 py-1 px-2.5 rounded-xl border text-xs font-mono font-medium transition-all cursor-pointer inline-flex items-center gap-1.5 ${
-                isFullTeleprompter
-                  ? 'bg-white text-zinc-950 border-white font-semibold shadow-[0_0_18px_rgba(255,255,255,0.22)]'
-                  : 'liquid-glass-pill hover:bg-white/[0.12] text-zinc-100'
+              className={`min-h-7 py-1 px-2.5 rounded-xl text-xs font-sans font-medium inline-flex items-center gap-1.5 ${
+                isFullTeleprompter ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-100'
               }`}
             >
               {isFullTeleprompter ? (
-                <PanelLeftClose className="w-3.5 h-3.5 text-zinc-900" />
+                <PanelLeftClose className="w-3.5 h-3.5" />
               ) : (
                 <Maximize2 className="w-3.5 h-3.5 text-zinc-300" />
               )}
@@ -2260,18 +2535,16 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                 type="button"
                 onClick={() => setIsOptionsOpen((o) => !o)}
                 aria-expanded={isOptionsOpen}
-                className={`min-h-7 py-1 px-2.5 rounded-xl border text-xs font-mono font-medium transition-all cursor-pointer inline-flex items-center gap-1.5 ${
-                  isOptionsOpen
-                    ? 'bg-white/15 text-white border-white/30 backdrop-blur-xl'
-                    : 'liquid-glass-pill hover:bg-white/[0.12] text-zinc-100'
+                className={`min-h-7 py-1 px-2.5 rounded-xl text-xs font-sans font-medium inline-flex items-center gap-1.5 ${
+                  isOptionsOpen ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-100'
                 }`}
               >
-                <SlidersHorizontal className="w-3.5 h-3.5 text-zinc-300" />
+                <SlidersHorizontal className="w-3.5 h-3.5" />
                 <span className="hidden sm:inline">Опції</span>
               </button>
 
               {isOptionsOpen && (
-                <div className="liquid-glass-dock absolute right-0 top-11 w-80 sm:w-[340px] rounded-2xl p-4 space-y-3.5 z-50 border border-white/12 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12),0_28px_70px_rgba(0,0,0,0.9)]">
+                <div className="gb-apple-dock absolute right-0 top-11 w-[min(calc(100vw-1rem),340px)] rounded-2xl p-4 space-y-3.5 z-50">
                   {/* Stacked Header — Zero Collision with long Role names */}
                   <div className="border-b border-white/[0.10] pb-3 space-y-2">
                     <div className="flex items-center justify-between gap-2">
@@ -2288,12 +2561,12 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                         setIsProfileOpen(true);
                         setIsOptionsOpen(false);
                       }}
-                      className="w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl bg-cyan-500/10 hover:bg-cyan-500/15 border border-cyan-400/20 text-left transition-colors cursor-pointer"
+                      className="gb-apple-pill w-full !justify-between gap-2 px-2.5 py-1.5 rounded-xl text-left"
                     >
-                      <span className="text-xs font-mono text-cyan-300 truncate">
+                      <span className="text-xs font-mono text-sky-200 truncate">
                         {candidateProfile?.role || 'Full-Stack Developer'}
                       </span>
-                      <span className="text-[11px] font-mono text-zinc-300 shrink-0">Змінити →</span>
+                      <span className="text-[11px] font-mono text-zinc-200 shrink-0">Змінити →</span>
                     </button>
                   </div>
 
@@ -2311,10 +2584,8 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                           key={opt.id}
                           type="button"
                           onClick={() => handleAiLanguageChange(opt.id)}
-                          className={`py-1.5 px-2.5 rounded-xl border text-xs font-mono transition-all cursor-pointer ${
-                            aiLanguageMode === opt.id
-                              ? 'bg-white text-zinc-950 border-white font-semibold shadow-sm'
-                              : 'bg-white/[0.04] border-white/[0.10] text-zinc-200 hover:bg-white/[0.09]'
+                          className={`py-1.5 px-2.5 rounded-xl text-xs font-mono ${
+                            aiLanguageMode === opt.id ? 'gb-apple-primary' : 'gb-apple-pill'
                           }`}
                         >
                           {opt.label}
@@ -2329,7 +2600,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                     <button
                       type="button"
                       onClick={() => handleToggleTriggerModeRef.current()}
-                      className="px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-mono text-white cursor-pointer"
+                      className="gb-apple-pill px-2.5 py-1 rounded-lg text-xs font-mono text-white"
                     >
                       {triggerMode === 'auto' ? 'Авто (Silent)' : 'Вручну (Enter)'}
                     </button>
@@ -2347,7 +2618,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                       step={5}
                       value={hudOpacity}
                       onChange={(e) => setHudOpacity(Number(e.target.value))}
-                      className="w-full accent-cyan-300 cursor-pointer"
+                      className="w-full accent-sky-400 cursor-pointer"
                     />
                   </div>
 
@@ -2361,14 +2632,14 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                       <button
                         type="button"
                         onClick={() => setFontSize((s) => Math.max(14, s - 2))}
-                        className="flex-1 py-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] text-xs font-mono text-zinc-100 hover:bg-white/[0.12] transition-colors cursor-pointer"
+                        className="gb-apple-pill flex-1 py-1.5 rounded-xl text-xs font-mono"
                       >
                         A-
                       </button>
                       <button
                         type="button"
                         onClick={() => setFontSize((s) => Math.min(30, s + 2))}
-                        className="flex-1 py-1.5 rounded-xl border border-white/[0.12] bg-white/[0.05] text-xs font-mono text-zinc-100 hover:bg-white/[0.12] transition-colors cursor-pointer"
+                        className="gb-apple-pill flex-1 py-1.5 rounded-xl text-xs font-mono"
                       >
                         A+
                       </button>
@@ -2383,9 +2654,9 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                         handleTriggerScreenshot();
                         setIsOptionsOpen(false);
                       }}
-                      className="px-2.5 py-2 rounded-xl border border-white/[0.10] bg-white/[0.04] hover:bg-white/[0.10] text-xs text-zinc-100 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="gb-apple-pill px-2.5 py-2 rounded-xl text-xs gap-1.5"
                     >
-                      <Camera className="w-3.5 h-3.5 text-sky-300" />
+                      <Camera className="w-3.5 h-3.5 text-zinc-200" />
                       <span>Скріншот</span>
                     </button>
                     <button
@@ -2394,9 +2665,9 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                         setIsProfileOpen(true);
                         setIsOptionsOpen(false);
                       }}
-                      className="px-2.5 py-2 rounded-xl border border-white/[0.10] bg-white/[0.04] hover:bg-white/[0.10] text-xs text-zinc-100 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="gb-apple-pill px-2.5 py-2 rounded-xl text-xs gap-1.5"
                     >
-                      <User className="w-3.5 h-3.5 text-emerald-300" />
+                      <User className="w-3.5 h-3.5 text-sky-400" />
                       <span>Профіль</span>
                     </button>
                     <button
@@ -2405,9 +2676,9 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                         setIsSoundCheckOpen(true);
                         setIsOptionsOpen(false);
                       }}
-                      className="px-2.5 py-2 rounded-xl border border-white/[0.10] bg-white/[0.04] hover:bg-white/[0.10] text-xs text-zinc-100 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="gb-apple-pill px-2.5 py-2 rounded-xl text-xs gap-1.5"
                     >
-                      <Headphones className="w-3.5 h-3.5 text-cyan-300" />
+                      <Headphones className="w-3.5 h-3.5 text-emerald-400" />
                       <span>Звук</span>
                     </button>
                     <button
@@ -2416,7 +2687,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                         setIsHistoryOpen(true);
                         setIsOptionsOpen(false);
                       }}
-                      className="px-2.5 py-2 rounded-xl border border-white/[0.10] bg-white/[0.04] hover:bg-white/[0.10] text-xs text-zinc-100 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="gb-apple-pill px-2.5 py-2 rounded-xl text-xs gap-1.5"
                     >
                       <History className="w-3.5 h-3.5 text-violet-300" />
                       <span>Історія</span>
@@ -2427,7 +2698,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                         setIsCompanionQROpen(true);
                         setIsOptionsOpen(false);
                       }}
-                      className="px-2.5 py-2 rounded-xl border border-white/[0.10] bg-white/[0.04] hover:bg-white/[0.10] text-xs text-zinc-100 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="gb-apple-pill px-2.5 py-2 rounded-xl text-xs gap-1.5"
                     >
                       <QrCode className="w-3.5 h-3.5 text-amber-300" />
                       <span>Companion</span>
@@ -2435,13 +2706,25 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                     <button
                       type="button"
                       onClick={() => {
+                        setIsPanicHidden(true);
+                        setIsOptionsOpen(false);
+                      }}
+                      title="Миттєвий Standby екран (Alt+H)"
+                      className="gb-apple-pill px-2.5 py-2 rounded-xl border-red-500/30 text-xs text-rose-200 gap-1.5"
+                    >
+                      <EyeOff className="w-3.5 h-3.5 text-red-400" />
+                      <span>Panic (Alt+H)</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
                         if (isCapturing) handleStop();
                         router.push('/');
                       }}
-                      className="px-2.5 py-2 rounded-xl border border-white/[0.10] bg-white/[0.04] hover:bg-white/[0.10] text-xs text-zinc-200 inline-flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                      className="gb-apple-pill col-span-2 px-2.5 py-2 rounded-xl text-xs text-zinc-200 gap-1.5"
                     >
                       <ArrowLeft className="w-3.5 h-3.5" />
-                      <span>Вихід</span>
+                      <span>Вихід на головну</span>
                     </button>
                   </div>
                 </div>
@@ -2453,13 +2736,13 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
 
       {/* Mobile tab switcher */}
       <div className="lg:hidden relative z-10 px-4 pt-16">
-        <div className="liquid-glass-pill grid grid-cols-2 p-1 rounded-xl text-xs font-mono">
+        <div className="gb-apple-dock grid grid-cols-2 p-1 rounded-xl text-xs font-mono">
           {(['hearing', 'prompter'] as const).map((tab) => (
             <button
               key={tab}
               type="button"
               onClick={() => setMobileTab(tab)}
-              className={`py-2 rounded-lg transition cursor-pointer ${mobileTab === tab ? 'bg-white text-zinc-950 font-bold shadow' : 'text-zinc-300'}`}
+              className={`py-2 rounded-lg transition cursor-pointer ${mobileTab === tab ? 'gb-apple-primary' : 'text-zinc-300'}`}
             >
               {tab === 'hearing' ? 'Dialogue' : 'Teleprompter'}
             </button>
@@ -2468,7 +2751,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
       </div>
 
       <main
-        className="relative z-10 mx-auto w-full max-w-[1560px] px-3 sm:px-6 pt-4 lg:pt-16 pb-24 h-[calc(100vh-1rem)] min-h-[520px]"
+        className="relative z-10 mx-auto w-full max-w-[1560px] px-3 sm:px-6 pt-3 lg:pt-16 pb-36 sm:pb-28 h-[calc(100dvh-2rem)] lg:h-[calc(100dvh-0.5rem)] min-h-[460px]"
         style={{ opacity: hudOpacity / 100 }}
       >
         <div className="hidden lg:flex h-full gap-4">
@@ -2597,6 +2880,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
           bridgePhrase={bridgePhrase}
         />
       )}
+      </div>
     </SubpageStripesContainer>
   );
 };

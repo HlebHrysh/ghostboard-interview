@@ -5,15 +5,18 @@ import {
   createUser,
   createSession,
   updateUserPlan,
+  updateUserRole,
   resetUserTrialQuestions,
   logPayment,
   rawPrisma,
   isDbCircuitBroken,
+  type DbUser,
 } from '@/lib/serverDb';
 import { isMemoryDbAllowed } from '@/lib/envGuard';
 import { getCleanGeminiKey, FLASH_MODELS } from '@/lib/geminiApi';
 import { checkRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
-import { sanitizeAdminUser } from '@/lib/adminGuard';
+import { sanitizeAdminUser, verifyAdminToken } from '@/lib/adminGuard';
+import { extractSessionToken, hasDeveloperAccess } from '@/lib/devGuard';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -26,6 +29,40 @@ function isQaAllowed(): boolean {
     process.env.NEXT_PUBLIC_QA_MODE === 'true' ||
     process.env.ENABLE_PROD_SIMULATOR === 'true'
   );
+}
+
+type QaAuthResult =
+  | { ok: true; sessionUser: DbUser | null; token: string | null }
+  | { ok: false; response: NextResponse };
+
+async function authorizeQaRequest(req: NextRequest): Promise<QaAuthResult> {
+  const adminCookie = req.cookies.get('ghostboard_admin_session')?.value;
+  const isAdmin = adminCookie ? await verifyAdminToken(adminCookie) : false;
+
+  const token = extractSessionToken(req);
+  const sessionUser = token ? await getSessionUser(token) : null;
+  const isDevUser = hasDeveloperAccess(sessionUser);
+
+  if (!isAdmin && !isDevUser) {
+    if (!sessionUser) {
+      return {
+        ok: false,
+        response: NextResponse.json(
+          { error: 'Unauthorized: Admin or Developer authentication required', code: 'AUTH_REQUIRED' },
+          { status: 401, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+        ),
+      };
+    }
+    return {
+      ok: false,
+      response: NextResponse.json(
+        { error: 'Forbidden: Admin or Developer access required', code: 'FORBIDDEN' },
+        { status: 403, headers: { 'Cache-Control': 'no-store, max-age=0' } }
+      ),
+    };
+  }
+
+  return { ok: true, sessionUser, token };
 }
 
 export async function OPTIONS(req: NextRequest) {
@@ -46,6 +83,9 @@ export async function GET(req: NextRequest) {
       { status: 403 }
     );
   }
+
+  const auth = await authorizeQaRequest(req);
+  if (!auth.ok) return auth.response;
 
   // Execute User session probe, DB latency probe, and Redis probe concurrently
   const [currentUser, dbProbe, redisProbe] = await Promise.all([
@@ -207,17 +247,15 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  const auth = await authorizeQaRequest(req);
+  if (!auth.ok) return auth.response;
+
   try {
     const body = await req.json().catch(() => ({}));
     const { action } = body;
 
-    let token = req.cookies.get('ghostboard_session')?.value;
-    const authHeader = req.headers.get('authorization');
-    if (!token && authHeader?.startsWith('Bearer ')) {
-      token = authHeader.substring(7).trim();
-    }
-
-    let activeUser = token ? await getSessionUser(token) : null;
+    const token = auth.token;
+    let activeUser = auth.sessionUser;
 
     switch (action) {
       case 'seed_test_user': {
@@ -225,6 +263,9 @@ export async function POST(req: NextRequest) {
         let user = await getUserByEmail(testEmail);
         if (!user) {
           user = await createUser(testEmail, 'QA Lead Engineer', 'pro');
+        }
+        if (user.role !== 'developer' && user.role !== 'admin') {
+          user = (await updateUserRole(user.id, 'developer')) || user;
         }
         const session = await createSession(user.id);
 

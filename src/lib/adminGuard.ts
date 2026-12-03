@@ -1,7 +1,101 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, validateStrictSameOrigin } from '@/lib/rateLimit';
+import { getOrCreateGlobalBoundedCache } from '@/lib/boundedCache';
+import { hydrateDesktopFleetFromRedis } from '@/lib/desktopFleetStore';
 const ADMIN_TOKEN_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const encoder = new TextEncoder();
+
+// ── Admin session revocation (logout invalidation) ─────────────────────
+// Admin tokens are stateless HMAC tokens, so logout must add the token to a
+// denylist for the remainder of its lifetime. L1 = bounded globalThis cache (per instance),
+// L2 = Upstash Redis REST (shared across instances) when configured.
+const REVOKED_ADMIN_PREFIX = 'ghostboard:admin:revoked:';
+const revokedAdminTokens = getOrCreateGlobalBoundedCache<string, number>(
+  '__ghostboardRevokedAdminTokens',
+  {
+    maxEntries: 5_000,
+    ttlMs: ADMIN_TOKEN_MAX_AGE_MS,
+  }
+);
+
+function isRevocationRedisConfigured(): boolean {
+  return Boolean(
+    process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN && !process.env.VITEST
+  );
+}
+
+async function redisRestCommand(command: (string | number)[]): Promise<unknown> {
+  const res = await fetch(process.env.UPSTASH_REDIS_REST_URL as string, {
+    method: 'POST',
+    headers: {
+      Authorization: `Bearer ${process.env.UPSTASH_REDIS_REST_TOKEN}`,
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(command),
+    cache: 'no-store',
+  });
+  if (!res.ok) throw new Error(`Redis REST ${res.status}`);
+  const data = (await res.json()) as { result?: unknown };
+  return data.result;
+}
+
+async function hashAdminToken(token: string): Promise<string> {
+  const digest = await crypto.subtle.digest('SHA-256', encoder.encode(token));
+  return Array.from(new Uint8Array(digest))
+    .map((b) => b.toString(16).padStart(2, '0'))
+    .join('');
+}
+
+function adminTokenExpiry(token: string): number {
+  const ts = parseInt(token.split('.')[1] ?? '', 10);
+  return Number.isFinite(ts) ? ts + ADMIN_TOKEN_MAX_AGE_MS : Date.now() + ADMIN_TOKEN_MAX_AGE_MS;
+}
+
+/**
+ * Revokes an admin session token for the rest of its lifetime (used on admin logout).
+ */
+export async function revokeAdminToken(token?: string | null): Promise<boolean> {
+  if (!token || typeof token !== 'string') return false;
+  const expiresAt = adminTokenExpiry(token);
+  const ttlSec = Math.max(1, Math.ceil((expiresAt - Date.now()) / 1000));
+  const hash = await hashAdminToken(token);
+  revokedAdminTokens.set(hash, expiresAt);
+  // Opportunistic GC of expired denylist entries
+  const now = Date.now();
+  for (const [k, exp] of revokedAdminTokens) if (exp <= now) revokedAdminTokens.delete(k);
+  if (isRevocationRedisConfigured()) {
+    try {
+      await redisRestCommand(['SET', `${REVOKED_ADMIN_PREFIX}${hash}`, '1', 'EX', ttlSec]);
+    } catch (err) {
+      console.error('[adminGuard] Failed to persist admin token revocation:', err);
+    }
+  }
+  return true;
+}
+
+/** Returns true if the admin token has been revoked (logged out). */
+export async function isAdminTokenRevoked(token: string): Promise<boolean> {
+  const hash = await hashAdminToken(token);
+  const local = revokedAdminTokens.get(hash);
+  if (local !== undefined) {
+    if (local > Date.now()) return true;
+    revokedAdminTokens.delete(hash);
+  }
+  if (isRevocationRedisConfigured()) {
+    try {
+      const result = await redisRestCommand(['EXISTS', `${REVOKED_ADMIN_PREFIX}${hash}`]);
+      if (Number(result) > 0) {
+        revokedAdminTokens.set(hash, adminTokenExpiry(token));
+        return true;
+      }
+    } catch (err) {
+      console.error('[adminGuard] Revocation lookup failed:', err);
+      // Fail closed in production: if we cannot verify revocation state, deny.
+      if (process.env.NODE_ENV === 'production') return true;
+    }
+  }
+  return false;
+}
 
 export function getAdminSecret(): string {
   const secret = (process.env.ADMIN_PASSWORD || process.env.ADMIN_SECRET || '').trim();
@@ -77,7 +171,10 @@ export async function verifyAdminToken(token?: string | null): Promise<boolean> 
 
     const secret = getAdminSecret();
     const key = await getHmacKey(secret, ['verify']);
-    return await crypto.subtle.verify('HMAC', key, sigBytes, encoder.encode(`admin:${timestampStr}`));
+    const validSig = await crypto.subtle.verify('HMAC', key, sigBytes, encoder.encode(`admin:${timestampStr}`));
+    if (!validSig) return false;
+    // Logged-out admin sessions are rejected even if the signature is still valid.
+    return !(await isAdminTokenRevoked(token));
   } catch {
     return false;
   }
@@ -131,6 +228,10 @@ export async function requireAdmin(req: NextRequest): Promise<NextResponse | nul
       { error: 'Unauthorized: Admin access required.' },
       { status: 401, headers: { 'Cache-Control': 'no-store' } }
     );
+  }
+
+  if (req.nextUrl?.pathname?.startsWith('/api/admin/desktop')) {
+    await hydrateDesktopFleetFromRedis();
   }
 
   return null; // Authorized — proceed

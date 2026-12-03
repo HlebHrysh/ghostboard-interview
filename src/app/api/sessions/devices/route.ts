@@ -6,22 +6,28 @@ export const dynamic = 'force-dynamic';
 
 const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store' };
 
-function parseUserAgent(ua: string | null) {
-  if (!ua) return { os: 'Unknown OS', browser: 'Web Browser' };
-  let os = 'Unknown OS';
+function parseUserAgent(ua: string | null): { os: string; browser: string } {
+  if (!ua || !ua.trim()) return { os: 'Unknown', browser: 'Unknown' };
+  let os = 'Unknown';
   if (/Macintosh|Mac OS X/i.test(ua)) os = 'macOS';
-  else if (/Windows NT/i.test(ua)) os = 'Windows 11';
+  else if (/Windows NT/i.test(ua)) os = 'Windows';
   else if (/iPhone|iPad|iPod/i.test(ua)) os = 'iOS';
   else if (/Android/i.test(ua)) os = 'Android';
   else if (/Linux/i.test(ua)) os = 'Linux';
 
-  let browser = 'Web Browser';
+  let browser = 'Unknown';
   if (/Edg\//i.test(ua)) browser = 'Edge';
   else if (/Chrome\//i.test(ua)) browser = 'Chrome';
   else if (/Safari\//i.test(ua)) browser = 'Safari';
   else if (/Firefox\//i.test(ua)) browser = 'Firefox';
 
   return { os, browser };
+}
+
+function getHonestDeviceLabel(deviceType: string): string {
+  if (deviceType === 'desktop') return 'Ghostboard Desktop';
+  if (deviceType === 'phone' || deviceType === 'companion') return 'Mobile Companion';
+  return 'Web Session';
 }
 
 export async function GET(req: NextRequest) {
@@ -44,40 +50,49 @@ export async function GET(req: NextRequest) {
     const currentUa = req.headers.get('user-agent') || '';
     const { os: currentOs, browser: currentBrowser } = parseUserAgent(currentUa);
     const rawIp = getClientIp(req);
-    const clientIp = rawIp.replace(/(:\d+$)/, '');
+    const normalizedIp = rawIp ? rawIp.replace(/(:\d+$)/, '').trim() : '';
+    const currentIp = normalizedIp && normalizedIp.toLowerCase() !== 'unknown' ? normalizedIp : 'Unknown';
+
+    const country = req.headers.get('x-vercel-ip-country') || req.headers.get('cf-ipcountry') || '';
+    const rawCity = req.headers.get('x-vercel-ip-city') || '';
+    let decodedCity = '';
+    if (rawCity) {
+      try {
+        decodedCity = decodeURIComponent(rawCity);
+      } catch {
+        decodedCity = rawCity;
+      }
+    }
+    const currentLocation =
+      decodedCity && country ? `${decodedCity}, ${country}` : country || 'Unknown';
 
     const rawSessions = await listUserSessions(user.id, token || undefined);
 
-    const sessions = rawSessions.map((s, index) => {
-      let clientName = 'Web Browser';
-      let os = 'macOS';
-      let ip = clientIp;
-
+    const sessions = rawSessions.map((s) => {
       if (s.isCurrent) {
-        clientName = `${currentBrowser} on ${currentOs}`;
-        os = currentOs;
-      } else if (s.deviceType === 'desktop') {
-        clientName = 'Ghostboard Desktop (HUD Client)';
-        os = 'Windows 11';
-        ip = '192.168.1.104';
-      } else if (s.deviceType === 'phone' || s.deviceType === 'companion') {
-        clientName = 'Safari on iOS (Companion)';
-        os = 'iOS';
-        ip = '10.0.0.42';
-      } else {
-        // Distinct fallbacks for multiple web sessions
-        const alternateBrowsers = ['Chrome on macOS', 'Firefox on Linux', 'Edge on Windows'];
-        clientName = alternateBrowsers[index % alternateBrowsers.length];
-        os = clientName.includes('macOS') ? 'macOS' : clientName.includes('Windows') ? 'Windows' : 'Linux';
-        ip = `172.16.${index + 1}.88`;
+        const clientName =
+          currentBrowser !== 'Unknown' && currentOs !== 'Unknown'
+            ? `${currentBrowser} on ${currentOs}`
+            : currentBrowser !== 'Unknown'
+              ? currentBrowser
+              : getHonestDeviceLabel(s.deviceType);
+
+        return {
+          ...s,
+          clientName,
+          os: currentOs,
+          ip: currentIp,
+          location: currentLocation,
+        };
       }
 
+      // Non-current sessions only have stored deviceType/timestamps in DB — never fabricate IP/OS/city
       return {
         ...s,
-        clientName,
-        os,
-        ip,
-        location: 'Kyiv, Ukraine',
+        clientName: getHonestDeviceLabel(s.deviceType),
+        os: 'Unknown',
+        ip: 'Unknown',
+        location: 'Unknown',
       };
     });
 

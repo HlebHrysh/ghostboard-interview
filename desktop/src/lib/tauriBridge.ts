@@ -139,6 +139,28 @@ export async function streamAiAnswer(
 }
 
 /**
+ * Explains a single clicked code line via the isolated `explain_line` Rust command.
+ */
+export async function explainCodeLine(params: {
+  lineText: string;
+  codeContext?: string;
+  codeLang?: string;
+  outputLanguage?: string;
+  helperLanguage?: string;
+}): Promise<string> {
+  if (!isTauriEnvironment()) {
+    return '';
+  }
+  return await invoke<string>('explain_line', {
+    lineText: params.lineText,
+    codeContext: params.codeContext ?? null,
+    codeLang: params.codeLang ?? null,
+    outputLanguage: params.outputLanguage ?? null,
+    helperLanguage: params.helperLanguage ?? null,
+  });
+}
+
+/**
  * Starts native audio capture via Tauri IPC with graceful fallback.
  * @param source Optional capture source ('dual' | 'loopback' | 'mic')
  */
@@ -193,7 +215,7 @@ export async function setListenMode(
  * Syncs AI preferences (language, depth, candidate context) into the native pipeline so that
  * auto-detected questions honor the same settings as manual asks.
  */
-export async function setAiPreferences(prefs: {
+type AiPrefs = {
   outputLanguage?: string | null;
   helperLanguage?: string | null;
   modifier?: string | null;
@@ -201,18 +223,29 @@ export async function setAiPreferences(prefs: {
   candidateProfile?: string | null;
   cascadeMode?: string | null;
   sttStack?: string | null;
-}): Promise<boolean> {
+};
+
+/** Last values pushed to Rust; partial updates merge into this so no field is silently wiped. */
+let lastAiPrefs: AiPrefs = {};
+
+export async function setAiPreferences(prefs: AiPrefs): Promise<boolean> {
   if (!isTauriEnvironment()) return false;
+  // `undefined` keeps the previous value, `null` explicitly clears it.
+  const merged: AiPrefs = { ...lastAiPrefs };
+  (Object.keys(prefs) as (keyof AiPrefs)[]).forEach((k) => {
+    if (prefs[k] !== undefined) (merged as Record<string, unknown>)[k] = prefs[k];
+  });
   try {
     await invoke('set_ai_preferences', {
-      outputLanguage: prefs.outputLanguage ?? null,
-      helperLanguage: prefs.helperLanguage ?? null,
-      modifier: prefs.modifier ?? null,
-      concise: prefs.concise ?? false,
-      candidateProfile: prefs.candidateProfile ?? null,
-      cascadeMode: prefs.cascadeMode ?? null,
-      sttStack: prefs.sttStack ?? null,
+      outputLanguage: merged.outputLanguage ?? null,
+      helperLanguage: merged.helperLanguage ?? null,
+      modifier: merged.modifier ?? null,
+      concise: merged.concise ?? false,
+      candidateProfile: merged.candidateProfile ?? null,
+      cascadeMode: merged.cascadeMode ?? null,
+      sttStack: merged.sttStack ?? null,
     });
+    lastAiPrefs = merged;
     return true;
   } catch (err) {
     console.warn('[tauriBridge] set_ai_preferences failed:', err);
@@ -421,73 +454,6 @@ export async function exportMarkdown(
   }
 
   return filename;
-}
-
-/**
- * Native auth functions for OAuth 2.0 PKCE, Deep Linking & Device Code Flow
- */
-function devLocalBase(): string | undefined {
-  const isDev = Boolean((import.meta as unknown as { env?: { DEV?: boolean } }).env?.DEV);
-  if (!isDev) return undefined;
-  try {
-    const cached = typeof localStorage !== 'undefined' ? localStorage.getItem('ghostboard_backend_url') : null;
-    if (cached && !cached.includes('ghostboard.ai')) {
-      // The Vite origin (5173) proxies /api only; browser pages live on the Next.js server.
-      return cached.includes(':5173') ? 'http://localhost:3001' : cached;
-    }
-  } catch {}
-  return 'http://localhost:3001';
-}
-
-export async function startPkceLogin(baseUrl?: string): Promise<{ auth_url: string; state: string } | null> {
-  if (!isTauriEnvironment()) {
-    console.log('[tauriBridge] Mock startPkceLogin in browser mode');
-    return { auth_url: 'https://ghostboard.ai/auth/authorize', state: 'mock_state' };
-  }
-  try {
-    const devBase = devLocalBase();
-    const resolved = baseUrl ?? (devBase ? `${devBase}/auth/authorize` : undefined);
-    return await invoke('start_pkce_login', { baseUrl: resolved });
-  } catch (err) {
-    console.warn('[tauriBridge] start_pkce_login error:', err);
-    return null;
-  }
-}
-
-export async function handleDeepLinkCode(code: string, state: string): Promise<Record<string, unknown> | null> {
-  if (!isTauriEnvironment()) return null;
-  try {
-    return await invoke<Record<string, unknown>>('handle_deep_link_code', { code, state });
-  } catch (err: unknown) {
-    console.warn('[tauriBridge] handle_deep_link_code error:', err);
-    return null;
-  }
-}
-
-export async function startDeviceCodeFlow(baseUrl?: string): Promise<{
-  device_code: string;
-  user_code: string;
-  verification_uri: string;
-  verification_uri_complete: string;
-  expires_in: number;
-  interval: number;
-} | null> {
-  if (!isTauriEnvironment()) {
-    return {
-      device_code: 'mock_dc_123',
-      user_code: 'GB8-492',
-      verification_uri: 'https://ghostboard.ai/activate',
-      verification_uri_complete: 'https://ghostboard.ai/activate?user_code=GB8-492',
-      expires_in: 600,
-      interval: 5,
-    };
-  }
-  try {
-    return await invoke('start_device_code_flow', { baseUrl: baseUrl ?? devLocalBase() });
-  } catch (err: unknown) {
-    console.warn('[tauriBridge] start_device_code_flow error:', err);
-    return null;
-  }
 }
 
 export async function getAuthState(): Promise<{ authenticated: boolean; user: UserProfile | null; plan: string }> {
@@ -716,20 +682,29 @@ export async function checkForUpdates(): Promise<UpdateCheckResult> {
 }
 
 /**
+ * Downloads and installs the pending update, returning detailed outcome/error info for the UI.
+ */
+export async function installUpdateDetailed(): Promise<{ ok: boolean; error?: string }> {
+  if (!isTauriEnvironment()) {
+    return { ok: false, error: 'Автооновлення доступне лише у нативному десктопному застосунку.' };
+  }
+  try {
+    await invoke('install_update');
+    return { ok: true };
+  } catch (err: unknown) {
+    const message = typeof err === 'string' ? err : err instanceof Error ? err.message : String(err);
+    console.warn('[tauriBridge] install_update error:', err);
+    return { ok: false, error: message };
+  }
+}
+
+/**
  * Downloads and installs the pending update, then prompts restart.
  * Gracefully handles non-Tauri or offline environments.
  */
 export async function quitAndInstallUpdate(): Promise<boolean> {
-  if (!isTauriEnvironment()) {
-    return false;
-  }
-  try {
-    await invoke('install_update');
-    return true;
-  } catch (err: unknown) {
-    console.warn('[tauriBridge] install_update error:', err);
-    return false;
-  }
+  const res = await installUpdateDetailed();
+  return res.ok;
 }
 
 // ============================================================================
@@ -750,6 +725,10 @@ export interface EnvironmentInfo {
   platform: string;
   wayland: boolean;
   hyprland: boolean;
+  stealthSupported: boolean;
+  stealthMethod: string;
+  stealthNote: string;
+  appVersion: string;
 }
 
 export interface AudioDevice {
@@ -812,12 +791,22 @@ export async function windowControl(action: 'minimize' | 'close' | 'toggle_maxim
   }
 }
 
+const BROWSER_ENV_INFO: EnvironmentInfo = {
+  platform: 'browser',
+  wayland: false,
+  hyprland: false,
+  stealthSupported: false,
+  stealthMethod: 'none',
+  stealthNote: 'Невидимість під час шарингу екрана потребує нативного десктопного застосунку.',
+  appVersion: '1.2.0',
+};
+
 export async function getEnvironmentInfo(): Promise<EnvironmentInfo> {
-  if (!isTauriEnvironment()) return { platform: 'browser', wayland: false, hyprland: false };
+  if (!isTauriEnvironment()) return BROWSER_ENV_INFO;
   try {
     return await invoke<EnvironmentInfo>('get_environment_info');
   } catch {
-    return { platform: 'unknown', wayland: false, hyprland: false };
+    return { ...BROWSER_ENV_INFO, platform: 'unknown' };
   }
 }
 
@@ -961,9 +950,6 @@ export function setupWindowCompatibilityShim(): void {
     toggleVisionRadar: (enabled: boolean) => toggleVisionRadar(enabled),
     startAudioCapture: (source?: string) => startAudioCapture(source),
     stopAudioCapture: () => stopAudioCapture(),
-    startPkceLogin: (baseUrl?: string) => startPkceLogin(baseUrl),
-    startBrowserLogin: (baseUrl?: string) => startPkceLogin(baseUrl),
-    startDeviceCodeFlow: (baseUrl?: string) => startDeviceCodeFlow(baseUrl),
     getAuthState: () => getAuthState(),
     getSavedSession: () => getAuthState(),
     setWindowMode: (mode: 'full' | 'chat' | 'notch' | 'ticker' | 'launcher' | 'stealth') => setWindowMode(mode),
@@ -973,7 +959,7 @@ export function setupWindowCompatibilityShim(): void {
     getSystemInfo: async () => ({
       platform: typeof navigator !== 'undefined' && navigator.userAgent?.includes('Mac') ? 'darwin' : 'linux',
       arch: 'x64',
-      version: '2.0.0-tauri',
+      version: '1.2.0',
     }),
     getSources: async () => [],
     minimize: () => windowControl('minimize'),

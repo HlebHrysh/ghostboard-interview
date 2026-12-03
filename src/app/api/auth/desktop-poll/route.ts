@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { pollDesktopHandshake } from '@/lib/desktopHandshakeStore';
+import { pollDesktopHandshake, consumeDesktopHandshake } from '@/lib/desktopHandshakeStore';
 import { checkRateLimit, getSafeCorsHeaders } from '@/lib/rateLimit';
 
 export const dynamic = 'force-dynamic';
@@ -53,12 +53,21 @@ export async function GET(req: NextRequest) {
     }
 
     if (record.status === 'ready' && record.token) {
+      // One-time atomic release: the handshake is deleted in the same step the token
+      // is read, so a second poll with this handshakeId can never obtain the token.
+      const consumed = await consumeDesktopHandshake(handshakeId);
+      if (!consumed || !consumed.token) {
+        return NextResponse.json(
+          { ready: false, error: 'Handshake already consumed', code: 'HANDSHAKE_CONSUMED' },
+          { status: 410, headers: corsHeaders }
+        );
+      }
       return NextResponse.json(
         {
           ready: true,
           status: 'ready',
-          token: record.token,
-          user: record.user,
+          token: consumed.token,
+          user: consumed.user,
         },
         { headers: corsHeaders }
       );

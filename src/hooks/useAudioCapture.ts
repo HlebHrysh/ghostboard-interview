@@ -5,6 +5,74 @@ import type { CandidateProfile } from '@/components/CandidateProfileModal';
 
 export type AudioCaptureMode = 'interviewer_only' | 'both_split' | 'mic_only';
 
+export const INTERIM_TRANSCRIPT_SYNC_DEBOUNCE_MS = 450;
+
+export interface TranscriptSyncDispatcher {
+  push: (text: string, isFinal: boolean, speechFinal: boolean) => void;
+  cancel: () => void;
+  reset: () => void;
+}
+
+export function createTranscriptSyncDispatcher(
+  sendFn: (text: string) => void,
+  debounceMs = INTERIM_TRANSCRIPT_SYNC_DEBOUNCE_MS
+): TranscriptSyncDispatcher {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let pendingText: string | null = null;
+  let lastSentText = '';
+
+  const clearPendingTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  return {
+    push(text: string, isFinal: boolean, speechFinal: boolean) {
+      const trimmed = (text || '').trim();
+      if (!trimmed) return;
+
+      if (isFinal || speechFinal) {
+        clearPendingTimer();
+        pendingText = null;
+        if (trimmed !== lastSentText) {
+          lastSentText = trimmed;
+          sendFn(trimmed);
+        }
+        return;
+      }
+
+      if (trimmed === lastSentText) {
+        clearPendingTimer();
+        pendingText = null;
+        return;
+      }
+
+      pendingText = trimmed;
+      clearPendingTimer();
+      timer = setTimeout(() => {
+        timer = null;
+        const nextToSend = pendingText;
+        pendingText = null;
+        if (nextToSend && nextToSend !== lastSentText) {
+          lastSentText = nextToSend;
+          sendFn(nextToSend);
+        }
+      }, debounceMs);
+    },
+    cancel() {
+      clearPendingTimer();
+      pendingText = null;
+    },
+    reset() {
+      clearPendingTimer();
+      pendingText = null;
+      lastSentText = '';
+    },
+  };
+}
+
 interface UseAudioCaptureOptions {
   speechLanguageRef: React.MutableRefObject<string>;
   triggerModeRef: React.MutableRefObject<'auto' | 'enter'>;
@@ -88,6 +156,18 @@ export function useAudioCapture({
   const sessionTimerRef = useRef<NodeJS.Timeout | null>(null);
   const warnedAboutLimitRef = useRef<boolean>(false);
   const lastVolUpdateRef = useRef<number>(0);
+
+  const transcriptSyncRef = useRef<TranscriptSyncDispatcher | null>(null);
+  if (!transcriptSyncRef.current) {
+    transcriptSyncRef.current = createTranscriptSyncDispatcher((trimmed) => {
+      if (!isCapturingRef.current) return;
+      fetch('/api/ai/interview-sync', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'LIVE_TRANSCRIPT', text: trimmed }),
+      }).catch(() => {});
+    }, INTERIM_TRANSCRIPT_SYNC_DEBOUNCE_MS);
+  }
 
   const getDynamicDeepgramKey = useCallback(async (): Promise<string> => {
     const now = Date.now();
@@ -185,6 +265,7 @@ export function useAudioCapture({
         void sentinel.release?.().catch(() => {});
       }
       isCapturingRef.current = false;
+      transcriptSyncRef.current?.reset();
       setIsCapturing(false);
       setSttStatus('disconnected');
       setLiveVolume(0);
@@ -240,6 +321,7 @@ export function useAudioCapture({
   const stopCapture = useCallback(() => {
     captureEpochRef.current++;
     isCapturingRef.current = false;
+    transcriptSyncRef.current?.reset();
     setIsCapturing(false);
     setLiveVolume(0);
     setInterviewerVolume(0);
@@ -338,7 +420,7 @@ export function useAudioCapture({
           ? deepgramTokenRef.current.key
           : '';
 
-      await localTabCapture.startCapture({
+      const captureResult = await localTabCapture.startCapture({
         source,
         includeMic: shouldIncludeMic,
         deepgramApiKey: freshCachedKey,
@@ -385,11 +467,7 @@ export function useAudioCapture({
               setLiveTranscript('');
             }, 6000);
 
-            fetch('/api/ai/interview-sync', {
-              method: 'POST',
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({ action: 'LIVE_TRANSCRIPT', text: trimmed }),
-            }).catch(() => {});
+            transcriptSyncRef.current?.push(trimmed, isFinal, speechFinal);
           }
 
           onLiveTranscript(trimmed, isFinal, speechFinal, speaker);
@@ -404,6 +482,8 @@ export function useAudioCapture({
         }
         return;
       }
+
+      setHasTabAudio(captureResult.hasTabAudio);
 
       fetch('/api/ai/interview-sync', {
         method: 'POST',

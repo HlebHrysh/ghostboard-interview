@@ -19,28 +19,20 @@
   },
   "permissions": [
     "storage",
-    "activeTab"
+    "activeTab",
+    "scripting"
   ],
   "host_permissions": [
     "*://leetcode.com/*",
     "*://*.leetcode.com/*",
-    "*://leetcode.cn/*",
-    "*://*.leetcode.cn/*",
     "*://hackerrank.com/*",
     "*://*.hackerrank.com/*",
     "*://codeforces.com/*",
     "*://*.codeforces.com/*",
     "*://app.codesignal.com/*",
-    "*://*.codesignal.com/*",
     "*://app.codility.com/*",
-    "*://*.codility.com/*",
-    "http://localhost:3000/*",
-    "http://localhost:3001/*",
-    "http://127.0.0.1:3000/*",
-    "http://127.0.0.1:3001/*",
     "https://ghostboard.ai/*",
-    "https://*.ghostboard.ai/*",
-    "<all_urls>"
+    "https://*.ghostboard.ai/*"
   ],
   "commands": {
     "send_to_ghostboard": {
@@ -59,24 +51,25 @@
       "matches": [
         "*://leetcode.com/problems/*",
         "*://*.leetcode.com/problems/*",
-        "*://leetcode.cn/problems/*",
-        "*://*.leetcode.cn/problems/*",
         "*://leetcode.com/*",
         "*://*.leetcode.com/*",
-        "*://leetcode.cn/*",
-        "*://*.leetcode.cn/*",
         "*://hackerrank.com/*",
         "*://*.hackerrank.com/*",
         "*://codeforces.com/*",
         "*://*.codeforces.com/*",
         "*://app.codesignal.com/*",
-        "*://*.codesignal.com/*",
-        "*://app.codility.com/*",
-        "*://*.codility.com/*",
-        "<all_urls>"
+        "*://app.codility.com/*"
       ],
-      "js": ["content.js"],
+      "js": [
+        "content.js"
+      ],
       "run_at": "document_idle"
     }
+  ],
+  "optional_host_permissions": [
+    "http://localhost:3001/*",
+    "http://localhost:3000/*",
+    "http://127.0.0.1:3001/*",
+    "http://127.0.0.1:3000/*"
   ]
 }

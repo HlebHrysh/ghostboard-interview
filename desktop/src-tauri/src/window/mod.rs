@@ -17,6 +17,7 @@ pub use screencast::{detect_desktop_portal_screencast, ScreencastStatus};
 pub use screenshot::ScreenCaptureResult;
 pub use stealth::{
     apply_linux_stealth, apply_macos_stealth, apply_stealth, apply_windows_stealth,
+    stealth_capability, StealthCapability,
 };
 
 /// Safely dispatches a window manipulation closure onto the main OS thread,

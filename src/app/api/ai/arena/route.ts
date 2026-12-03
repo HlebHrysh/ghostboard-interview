@@ -2,8 +2,87 @@ import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
-import { makeSessionPublic, saveInterviewSession } from '@/lib/serverDb';
+import {
+  getSessionUser,
+  incrementUserTrialQuestions,
+  makeSessionPublic,
+  saveInterviewSession,
+} from '@/lib/serverDb';
+import { resolveEffectivePlan } from '@/lib/devGuard';
+import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
+import { getSessionSecret } from '@/lib/server/session';
 import { generateArenaEvaluationFallback, normalizeEvaluationResult } from './evaluationHelper';
+
+interface ArenaLedgerRound {
+  score: number;
+  scores: {
+    technicalAccuracy: number;
+    architecturalVision: number;
+    communication: number;
+    stressResilience: number;
+    thinkingSpeed: number;
+  };
+}
+
+const arenaLedger = ((
+  globalThis as unknown as { __ghostboardArenaLedger?: Map<string, ArenaLedgerRound[]> }
+).__ghostboardArenaLedger ??= new Map<string, ArenaLedgerRound[]>());
+
+function clampScore(n: unknown, fallback = 75): number {
+  if (typeof n !== 'number' || !Number.isFinite(n)) return fallback;
+  return Math.max(10, Math.min(100, Math.round(n)));
+}
+
+function canonicalScoresPayload(scores: ArenaLedgerRound['scores'], score: number): string {
+  return `${score}:${scores.technicalAccuracy}:${scores.architecturalVision}:${scores.communication}:${scores.stressResilience}:${scores.thinkingSpeed}`;
+}
+
+function signArenaRoundEvaluation(
+  userId: string,
+  score: number,
+  scores: ArenaLedgerRound['scores']
+): string {
+  const secret = getSessionSecret();
+  return crypto
+    .createHmac('sha256', secret)
+    .update(`arena_eval:${userId}:${canonicalScoresPayload(scores, score)}`)
+    .digest('hex');
+}
+
+function verifyArenaRoundEvaluation(userId: string, round: unknown): ArenaLedgerRound | null {
+  if (!round || typeof round !== 'object') return null;
+  const r = round as {
+    score?: unknown;
+    scores?: Record<string, unknown>;
+    evalSignature?: unknown;
+  };
+  if (typeof r.evalSignature !== 'string' || !/^[a-f0-9]{64}$/i.test(r.evalSignature)) {
+    return null;
+  }
+  if (!r.scores || typeof r.scores !== 'object') return null;
+  const scores = {
+    technicalAccuracy: clampScore(r.scores.technicalAccuracy, -1),
+    architecturalVision: clampScore(r.scores.architecturalVision, -1),
+    communication: clampScore(r.scores.communication, -1),
+    stressResilience: clampScore(r.scores.stressResilience, -1),
+    thinkingSpeed: clampScore(r.scores.thinkingSpeed, -1),
+  };
+  if (Object.values(scores).some((v) => v < 10 || v > 100)) return null;
+  const score = clampScore(r.score, -1);
+  if (score < 10 || score > 100) return null;
+
+  const expectedSig = signArenaRoundEvaluation(userId, score, scores);
+  try {
+    const a = Buffer.from(r.evalSignature, 'hex');
+    const b = Buffer.from(expectedSig, 'hex');
+    if (a.length === b.length && crypto.timingSafeEqual(a, b)) {
+      return { score, scores };
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
 
 const TRACK_PROFILES: Record<string, { title: string; skills: string }> = {
   frontend: {
@@ -61,7 +140,6 @@ export async function POST(req: NextRequest) {
       req.cookies.get('ghostboard_session')?.value ||
       req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
 
-    const { getSessionUser } = await import('@/lib/serverDb');
     const user = token ? await getSessionUser(token) : null;
 
     if (!user) {
@@ -77,6 +155,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const effectivePlan = resolveEffectivePlan(user);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
+    const trialQuestionsUsed = Number(user.trialQuestionsUsed || 0);
+    if (!isPro && trialQuestionsUsed >= FREE_TRIAL_QUESTIONS) {
+      return NextResponse.json(
+        {
+          error: 'Trial limit reached (5 questions). Please upgrade to an Emergency Pass or Pro Plan.',
+          code: 'TRIAL_LIMIT_REACHED',
+        },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json();
     const { action, language = 'uk' } = body;
     const targetDirective = LANG_DIRECTIVES[language] || LANG_DIRECTIVES['en'];
@@ -87,6 +178,11 @@ export async function POST(req: NextRequest) {
       if (!vacancyText.trim()) {
         return NextResponse.json({ error: 'Текст вакансії порожній.' }, { status: 400 });
       }
+
+      if (!isPro) {
+        await incrementUserTrialQuestions(user.id).catch(() => {});
+      }
+      arenaLedger.set(user.id, []);
 
       const prompt = `You are an elite Principal Technical Recruiter & FAANG Staff Engineer designing a targeted technical interview arena for this job vacancy.
 
@@ -167,6 +263,10 @@ Return ONLY a valid JSON object matching this schema:
 
     // ── 1. START ARENA: Generate 5 blitz questions + 1 architectural case ────
     if (action === 'START_ARENA') {
+      if (!isPro) {
+        await incrementUserTrialQuestions(user.id).catch(() => {});
+      }
+      arenaLedger.set(user.id, []);
       const { track = 'frontend', level = 'Senior', candidateName = 'Developer' } = body;
       const profile = TRACK_PROFILES[track] || TRACK_PROFILES.frontend;
 
@@ -225,6 +325,9 @@ Return ONLY a valid JSON object matching this schema:
 
     // ── 2. EVALUATE ANSWER: Senior Rubric & Trap Simulator ──────────────────
     if (action === 'EVALUATE_ANSWER') {
+      if (!isPro) {
+        await incrementUserTrialQuestions(user.id).catch(() => {});
+      }
       const {
         question,
         candidateAnswer,
@@ -317,6 +420,7 @@ Return ONLY valid JSON matching this schema:
   "staffEngineerAnswer": "Benchmark Staff Engineer concise answer with zero fluff in target language."
 }`;
 
+      let evalResult = generateArenaEvaluationFallback(fallbackParams);
       try {
         const res = await callGeminiWithFallback({
           models: FLASH_MODELS,
@@ -330,18 +434,44 @@ Return ONLY valid JSON matching this schema:
           if (jsonStr.startsWith('```json')) jsonStr = jsonStr.replace(/^```json\s*/, '');
           if (jsonStr.endsWith('```')) jsonStr = jsonStr.replace(/\s*```$/, '');
           const parsed = JSON.parse(jsonStr);
-          return NextResponse.json(normalizeEvaluationResult(parsed, fallbackParams));
+          evalResult = normalizeEvaluationResult(parsed, fallbackParams);
         }
       } catch (err: unknown) {
         console.warn('AI evaluation failed, returning senior rubric fallback:', err);
       }
 
-      // Safe deterministic fallback
-      return NextResponse.json(generateArenaEvaluationFallback(fallbackParams));
+      const clampedScores = {
+        technicalAccuracy: clampScore(evalResult.scores.technicalAccuracy),
+        architecturalVision: clampScore(evalResult.scores.architecturalVision),
+        communication: clampScore(evalResult.scores.communication),
+        stressResilience: clampScore(evalResult.scores.stressResilience),
+        thinkingSpeed: clampScore(evalResult.scores.thinkingSpeed),
+      };
+      const serverOverall = Math.round(
+        (clampedScores.technicalAccuracy +
+          clampedScores.architecturalVision +
+          clampedScores.communication +
+          clampedScores.stressResilience +
+          clampedScores.thinkingSpeed) / 5
+      );
+      const finalizedEval = {
+        ...evalResult,
+        score: serverOverall,
+        scores: clampedScores,
+        evalSignature: signArenaRoundEvaluation(user.id, serverOverall, clampedScores),
+      };
+      const existingLedger = arenaLedger.get(user.id) || [];
+      existingLedger.push({ score: serverOverall, scores: clampedScores });
+      arenaLedger.set(user.id, existingLedger.slice(-12));
+
+      return NextResponse.json(finalizedEval);
     }
 
     // ── 2.5 TRAP DRILL EVALUATE: Instant Pressure Defense Check ─────────────
     if (action === 'TRAP_DRILL_EVALUATE') {
+      if (!isPro) {
+        await incrementUserTrialQuestions(user.id).catch(() => {});
+      }
       const {
         trapQuestion,
         candidateDefense = '',
@@ -420,7 +550,56 @@ Return ONLY valid JSON:
       const resolvedRole = vacancyProfile?.roleTitle || profile.title;
       const resolvedLevel = vacancyProfile?.seniority || level;
 
-      // Compute averages across rounds
+      // Compute averages strictly from server-verified or server-recomputed round scores
+      // (never trust raw client-supplied roundEvaluations to mint "Verified 100/100" badges).
+      const rawRounds = Array.isArray(roundEvaluations) ? roundEvaluations : [];
+      const verifiedClientRounds = rawRounds
+        .map((r: unknown) => verifyArenaRoundEvaluation(user.id, r))
+        .filter((r): r is ArenaLedgerRound => r !== null);
+      const serverLedgerRounds = arenaLedger.get(user.id) || [];
+
+      let authoritativeRounds: ArenaLedgerRound[] = [];
+      let isServerVerified = false;
+
+      if (rawRounds.length > 0 && verifiedClientRounds.length === rawRounds.length) {
+        authoritativeRounds = verifiedClientRounds;
+        isServerVerified = true;
+      } else if (serverLedgerRounds.length > 0) {
+        authoritativeRounds = serverLedgerRounds;
+        isServerVerified = true;
+      } else if (rawRounds.length > 0) {
+        authoritativeRounds = rawRounds.map((r: unknown) => {
+          const obj = (r && typeof r === 'object' ? r : {}) as {
+            question?: unknown;
+            candidateAnswer?: unknown;
+          };
+          const recomputed = generateArenaEvaluationFallback({
+            question: typeof obj.question === 'string' ? obj.question : undefined,
+            candidateAnswer: typeof obj.candidateAnswer === 'string' ? obj.candidateAnswer : '',
+            track,
+            level,
+            language,
+            calculatedSpeed: 75,
+          });
+          return {
+            score: recomputed.score,
+            scores: recomputed.scores,
+          };
+        });
+        isServerVerified = false;
+      } else {
+        const baseline = generateArenaEvaluationFallback({
+          track,
+          level,
+          language,
+          calculatedSpeed: 75,
+        });
+        authoritativeRounds = [{ score: baseline.score, scores: baseline.scores }];
+        isServerVerified = false;
+      }
+
+      arenaLedger.delete(user.id);
+
       let avgAcc = 0;
       let avgArch = 0;
       let avgComm = 0;
@@ -428,36 +607,27 @@ Return ONLY valid JSON:
       let avgSpeed = 0;
       let totalOverall = 0;
 
-      if (roundEvaluations.length > 0) {
-        roundEvaluations.forEach((r: { scores?: Record<string, number>; score?: number }) => {
-          avgAcc += r.scores?.technicalAccuracy || 75;
-          avgArch += r.scores?.architecturalVision || 75;
-          avgComm += r.scores?.communication || 75;
-          avgStress += r.scores?.stressResilience || 75;
-          avgSpeed += r.scores?.thinkingSpeed || 75;
-          totalOverall += r.score || 75;
-        });
+      authoritativeRounds.forEach((r) => {
+        avgAcc += r.scores.technicalAccuracy;
+        avgArch += r.scores.architecturalVision;
+        avgComm += r.scores.communication;
+        avgStress += r.scores.stressResilience;
+        avgSpeed += r.scores.thinkingSpeed;
+        totalOverall += r.score;
+      });
 
-        const n = roundEvaluations.length;
-        avgAcc = Math.round(avgAcc / n);
-        avgArch = Math.round(avgArch / n);
-        avgComm = Math.round(avgComm / n);
-        avgStress = Math.round(avgStress / n);
-        avgSpeed = Math.round(avgSpeed / n);
-        totalOverall = Math.round(totalOverall / n);
-      } else {
-        avgAcc = 88;
-        avgArch = 85;
-        avgComm = 90;
-        avgStress = 86;
-        avgSpeed = 89;
-        totalOverall = 88;
-      }
+      const n = authoritativeRounds.length;
+      avgAcc = Math.round(avgAcc / n);
+      avgArch = Math.round(avgArch / n);
+      avgComm = Math.round(avgComm / n);
+      avgStress = Math.round(avgStress / n);
+      avgSpeed = Math.round(avgSpeed / n);
+      totalOverall = Math.round(totalOverall / n);
 
-      // Generate verified badge
+      const badgePrefix = isServerVerified ? 'Verified' : 'Unverified';
       const badge = resolvedRole.toLowerCase().startsWith(resolvedLevel.toLowerCase())
-        ? `Verified ${resolvedRole}`
-        : `Verified ${resolvedLevel} ${resolvedRole}`;
+        ? `${badgePrefix} ${resolvedRole}`
+        : `${badgePrefix} ${resolvedLevel} ${resolvedRole}`;
 
       // Clean slug: e.g. "alex-senior-frontend-94a2"
       const cleanName = candidateName.toLowerCase().replace(/[^a-z0-9]/g, '').slice(0, 10) || 'dev';
@@ -525,15 +695,16 @@ ${targetDirective}`;
           day: 'numeric',
         }),
         durationSec,
-        totalQuestions: roundEvaluations.length || 6,
+        totalQuestions: authoritativeRounds.length || 6,
         summaryFeedback,
+        serverVerified: isServerVerified,
       };
 
       // Persist to serverDb / memPublicScorecards under authenticated user.id
       const savedSession = await saveInterviewSession(user.id, {
         title: `${badge} • ${totalOverall}/100`,
         durationSec,
-        items: roundEvaluations,
+        items: authoritativeRounds,
       });
 
       try {

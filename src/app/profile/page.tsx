@@ -330,9 +330,9 @@ export default function ProfilePage() {
 
   if (loading) {
     return (
-      <div className="min-h-screen bg-black flex flex-col items-center justify-center font-sans text-zinc-400 gap-4 selection:bg-white/20 selection:text-white">
+      <div className="min-h-screen gb-page-canvas flex flex-col items-center justify-center font-sans text-zinc-400 gap-4 selection:bg-red-500/30 selection:text-white">
         <div className="relative flex items-center justify-center">
-          <div className="w-10 h-10 rounded-full border-2 border-white/10 border-t-white animate-spin" />
+          <div className="w-10 h-10 rounded-full border-2 border-red-500/20 border-t-red-500 animate-spin shadow-[0_0_20px_rgba(239,68,68,0.3)]" />
         </div>
         <div className="flex flex-col items-center gap-1.5">
           <span className="text-xs font-semibold tracking-wider text-zinc-200 uppercase">
@@ -370,7 +370,7 @@ export default function ProfilePage() {
   ];
 
   return (
-    <div className="min-h-screen bg-black text-zinc-100 flex flex-col justify-between selection:bg-white/20 selection:text-white font-sans antialiased">
+    <div className="min-h-screen gb-page-canvas text-[#F7EFF1] flex flex-col justify-between selection:bg-red-500/30 selection:text-white font-sans antialiased">
       <UnifiedNavbar />
 
       <SubpageStripesContainer pattern="blueprint" className="flex-1 py-8 sm:py-12 px-4 sm:px-6">
@@ -380,7 +380,7 @@ export default function ProfilePage() {
             <div className="flex items-center gap-3">
               <Link
                 href="/interview"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-white/20 hover:bg-white/[0.08] hover:text-white cursor-pointer group"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-red-500/35 hover:bg-red-500/[0.06] hover:text-white cursor-pointer group"
                 title={t.backToCopilotTooltip}
               >
                 <ArrowLeft className="w-4 h-4 transition-transform group-hover:-translate-x-0.5" />
@@ -389,11 +389,11 @@ export default function ProfilePage() {
               <div>
                 <div className="flex items-center gap-2">
                   <GhostDetectiveLogo size="mini" />
-                  <h2 className="text-base font-semibold text-white tracking-tight flex items-center gap-2">
+                  <h2 className="text-base font-semibold tracking-tight flex items-center gap-2 gb-crimson-display">
                     {t.title}
                   </h2>
                 </div>
-                <p className="text-xs text-zinc-500 mt-0.5">
+                <p className="text-xs text-zinc-400 mt-0.5">
                   {locale === "ua"
                     ? "Керування обліковим записом, тарифом та спеціалізацією"
                     : "Account clearance, subscription tier & interview persona"}
@@ -403,9 +403,9 @@ export default function ProfilePage() {
 
             <Link
               href="/interview"
-              className="inline-flex items-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-zinc-950 shadow-[0_0_24px_rgba(255,255,255,0.18)] hover:bg-zinc-100 transition-all active:scale-[0.98]"
+              className="btn-resend-primary inline-flex items-center gap-2 !rounded-xl !px-4 !py-2 text-xs font-semibold"
             >
-              <Sparkles className="w-3.5 h-3.5 fill-black" />
+              <Sparkles className="w-3.5 h-3.5" />
               <span>{t.launchCopilot}</span>
             </Link>
           </div>
@@ -430,18 +430,18 @@ export default function ProfilePage() {
 
           {/* ── Zone 2.8: First-Screen Quick CV Context & Session History Strip ── */}
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="bento-card rounded-3xl p-5 sm:p-6 bg-white/[0.03] border border-white/[0.1] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)] flex flex-col justify-between gap-4">
+            <div className="surface-specular rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4">
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-2 text-xs font-mono text-zinc-300 font-semibold uppercase tracking-wider">
-                    <FileText className="w-4 h-4 text-sky-400" />
+                    <FileText className="w-4 h-4 text-red-400" />
                     <span>{locale === "ua" ? "Резюме та ШІ-контекст" : "CV & AI Context"}</span>
                   </span>
                   <span
                     className={`px-2.5 py-0.5 rounded-full text-xs font-mono border ${
                       resumeContext.trim() || candidateProfile?.cvContext
-                        ? "bg-emerald-500/15 border-emerald-400/30 text-emerald-300"
-                        : "bg-amber-500/15 border-amber-400/30 text-amber-300"
+                        ? "bg-red-500/15 border-red-400/35 text-red-200"
+                        : "bg-white/[0.05] border-white/15 text-zinc-300"
                     }`}
                   >
                     {resumeContext.trim() || candidateProfile?.cvContext
@@ -470,15 +470,15 @@ export default function ProfilePage() {
                 className="w-fit inline-flex items-center gap-1.5 text-xs font-mono text-zinc-200 hover:text-white cursor-pointer"
               >
                 <span>{locale === "ua" ? "Завантажити / Редагувати CV" : "Upload / Edit CV"}</span>
-                <ArrowRight className="w-3.5 h-3.5 text-sky-400" />
+                <ArrowRight className="w-3.5 h-3.5 text-red-400" />
               </button>
             </div>
 
-            <div className="bento-card rounded-3xl p-5 sm:p-6 bg-white/[0.03] border border-white/[0.1] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)] flex flex-col justify-between gap-4">
+            <div className="surface-specular rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4">
               <div className="space-y-2">
                 <div className="flex items-center justify-between gap-2">
                   <span className="inline-flex items-center gap-2 text-xs font-mono text-zinc-300 font-semibold uppercase tracking-wider">
-                    <Activity className="w-4 h-4 text-emerald-400" />
+                    <Activity className="w-4 h-4 text-red-400" />
                     <span>{locale === "ua" ? "Останні сесії та Скоркарди" : "Recent Sessions & Scorecards"}</span>
                   </span>
                   <span className="px-2.5 py-0.5 rounded-full text-xs font-mono bg-white/[0.06] border border-white/[0.1] text-zinc-200">
@@ -500,7 +500,7 @@ export default function ProfilePage() {
                 className="w-fit inline-flex items-center gap-1.5 text-xs font-mono text-zinc-200 hover:text-white cursor-pointer"
               >
                 <span>{locale === "ua" ? "Відкрити історію сесій" : "Open Session History"}</span>
-                <ArrowRight className="w-3.5 h-3.5 text-emerald-400" />
+                <ArrowRight className="w-3.5 h-3.5 text-red-400" />
               </button>
             </div>
           </div>
@@ -524,7 +524,7 @@ export default function ProfilePage() {
                     {isActive && (
                       <motion.div
                         layoutId="activeTabPill"
-                        className="absolute inset-0 rounded-xl bg-white/10 border border-white/15 shadow-[0_2px_12px_rgba(255,255,255,0.06)]"
+                        className="absolute inset-0 rounded-xl bg-red-500/15 border border-red-500/35 shadow-[0_2px_14px_rgba(239,68,68,0.18)]"
                         transition={{ type: "spring", stiffness: 300, damping: 26 }}
                       />
                     )}

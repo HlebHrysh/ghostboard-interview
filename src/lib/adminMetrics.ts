@@ -1,16 +1,25 @@
 import { Redis } from '@upstash/redis';
-import { prisma, getAllUsers, getAllSessions, getAllPayments } from './serverDb';
+import { BoundedCache } from './boundedCache';
+import {
+  prisma,
+  getAllUsers,
+  getAllSessions,
+  getAllPayments,
+  type PaymentRecord,
+} from './serverDb';
 import { getLiveActivePresence } from './userActivity';
+import { BILLING_PLANS } from './billing/plans';
 
-const redis = (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN)
-  ? Redis.fromEnv()
-  : null;
+const redis =
+  process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
+    ? Redis.fromEnv()
+    : null;
 
 const CACHE_TTL_SECONDS = 300; // 5 minutes
 
 export interface AdminMetricsSummary {
   totalUsers: number;
-  userGrowthPercent: number;
+  userGrowthPercent: number | null;
   signupsToday: number;
   signupsYesterday: number;
   signupsTodayDelta: number;
@@ -30,9 +39,9 @@ export interface AdminMetricsSummary {
   totalAudioDurationSec: number;
   totalAudioMinutes: number;
   estimatedTokens: number;
-  aiLatencyP50: number;
-  aiLatencyP95: number;
-  systemErrorRate: number;
+  aiLatencyP50: number | null;
+  aiLatencyP95: number | null;
+  systemErrorRate: number | null;
 }
 
 export interface MetricTimeSeriesPoint {
@@ -60,8 +69,106 @@ export interface AdminMetricsResponse {
   cacheSource: 'redis' | 'memory' | 'database';
 }
 
-// In-memory cache fallback for environments without Redis
-const memCache = new Map<string, { data: AdminMetricsResponse; expiresAt: number }>();
+// Bounded in-memory cache fallback for environments without Redis
+const memCache = new BoundedCache<string, { data: AdminMetricsResponse; expiresAt: number }>({
+  maxEntries: 128,
+  ttlMs: CACHE_TTL_SECONDS * 1000,
+});
+
+export function clearAdminMetricsCache(): void {
+  memCache.clear();
+}
+
+const SETTLED_PAYMENT_STATUSES = new Set(['succeeded', 'paid', 'completed']);
+
+/**
+ * Computes verified gross revenue and recurring MRR strictly from settled Payment records.
+ * Never double-counts by adding user-tier headcount multipliers.
+ */
+export function calculateVerifiedRevenueMetrics(payments: PaymentRecord[]): {
+  totalRevenueCents: number;
+  mrrCents: number;
+  settledPaymentsCount: number;
+} {
+  let totalRevenueCents = 0;
+  let settledPaymentsCount = 0;
+  const latestProByUser = new Map<string, PaymentRecord>();
+
+  for (const p of payments) {
+    const status = (p.status || '').trim().toLowerCase();
+    if (!SETTLED_PAYMENT_STATUSES.has(status)) {
+      continue;
+    }
+
+    const amount = Number.isFinite(p.amountCents) ? Math.max(0, Math.round(p.amountCents)) : 0;
+    totalRevenueCents += amount;
+    settledPaymentsCount++;
+
+    const plan = (p.plan || '').trim().toLowerCase();
+    if (plan.includes('pro') && !plan.includes('lifetime')) {
+      const key = p.userId || p.email || p.id;
+      const existing = latestProByUser.get(key);
+      if (!existing || (p.timestamp || 0) >= (existing.timestamp || 0)) {
+        latestProByUser.set(key, p);
+      }
+    }
+  }
+
+  let mrrCents = 0;
+  for (const p of latestProByUser.values()) {
+    const plan = (p.plan || '').trim().toLowerCase();
+    const amount = Number.isFinite(p.amountCents) ? Math.max(0, Math.round(p.amountCents)) : 0;
+    if (plan.includes('annual') || plan.includes('year')) {
+      mrrCents +=
+        amount > 0
+          ? Math.round(amount / 12)
+          : BILLING_PLANS.pro_annual.monthlyEquivalentMinor.USD;
+    } else {
+      mrrCents +=
+        amount > 0 ? amount : BILLING_PLANS.pro_monthly.monthlyEquivalentMinor.USD;
+    }
+  }
+
+  return {
+    totalRevenueCents,
+    mrrCents,
+    settledPaymentsCount,
+  };
+}
+
+/**
+ * Computes real P50 and P95 AI TTFT latencies (in seconds) from stored session items.
+ * Returns null when no positive measured `ttftMs` samples exist.
+ */
+export function computeLatencyPercentilesFromSessions(
+  sessions: Array<{ items?: unknown }>
+): { aiLatencyP50: number | null; aiLatencyP95: number | null } {
+  const samplesMs: number[] = [];
+
+  for (const session of sessions) {
+    if (!Array.isArray(session.items)) continue;
+    for (const rawItem of session.items) {
+      if (!rawItem || typeof rawItem !== 'object') continue;
+      const ttft = (rawItem as { ttftMs?: unknown }).ttftMs;
+      if (typeof ttft === 'number' && Number.isFinite(ttft) && ttft > 0 && ttft < 120_000) {
+        samplesMs.push(ttft);
+      }
+    }
+  }
+
+  if (samplesMs.length === 0) {
+    return { aiLatencyP50: null, aiLatencyP95: null };
+  }
+
+  samplesMs.sort((a, b) => a - b);
+  const p50Idx = Math.floor((samplesMs.length - 1) * 0.5);
+  const p95Idx = Math.floor((samplesMs.length - 1) * 0.95);
+
+  return {
+    aiLatencyP50: Number((samplesMs[p50Idx] / 1000).toFixed(2)),
+    aiLatencyP95: Number((samplesMs[p95Idx] / 1000).toFixed(2)),
+  };
+}
 
 export async function getAdminMetrics(
   range: string = '30d',
@@ -146,9 +253,14 @@ export async function getAdminMetrics(
   let signupsToday = 0;
   let signupsYesterday = 0;
   let previousWindowUsers = 0;
+  let currentWindowUsers = 0;
+  let latencySessions: Array<{ items?: unknown }> = [];
 
   // Time-series map keyed by YYYY-MM-DD
-  const timeSeriesMap = new Map<string, { signups: number; activeUsers: number; questionsCount: number }>();
+  const timeSeriesMap = new Map<
+    string,
+    { signups: number; activeUsers: number; questionsCount: number }
+  >();
 
   // Initialize every day in range to 0
   for (let i = 0; i <= daysCount; i++) {
@@ -159,10 +271,10 @@ export async function getAdminMetrics(
   }
 
   const isPostgres = Boolean(process.env.DATABASE_URL);
+  let loadedFromPostgres = false;
 
   if (isPostgres) {
     try {
-      // Total count
       totalUsers = await prisma.user.count();
 
       // Counts by plan
@@ -177,37 +289,29 @@ export async function getAdminMetrics(
         else freeUsers += group._count.id;
       }
 
-      // DAU: Users active in the last 24h
-      const dayAgo = new Date(now - 24 * 60 * 60 * 1000);
+      // DAU: Users active in the last 24h (strictly measured, zero artificial floor)
+      const dayAgo = new Date(now - ONE_DAY_MS);
       const activeUsersLast24h = await prisma.user.count({
         where: {
-          OR: [
-            { lastActiveAt: { gte: dayAgo } },
-            { createdAt: { gte: dayAgo } },
-          ],
+          OR: [{ lastActiveAt: { gte: dayAgo } }, { createdAt: { gte: dayAgo } }],
         },
       });
-
-      // Also count any user who had an interview history in last 24h
       const historyUsersLast24h = await prisma.history.findMany({
-        where: { timestamp: { gte: BigInt(now - 24 * 60 * 60 * 1000) } },
+        where: { timestamp: { gte: BigInt(now - ONE_DAY_MS) } },
         select: { userId: true },
         distinct: ['userId'],
       });
-      dau = Math.max(activeUsersLast24h, historyUsersLast24h.length, 1);
+      dau = Math.max(activeUsersLast24h, historyUsersLast24h.length);
 
       // MAU: Users active in the last 30d
-      const thirtyDaysAgo = new Date(now - 30 * 24 * 60 * 60 * 1000);
+      const thirtyDaysAgo = new Date(now - 30 * ONE_DAY_MS);
       const activeUsersLast30d = await prisma.user.count({
         where: {
-          OR: [
-            { lastActiveAt: { gte: thirtyDaysAgo } },
-            { createdAt: { gte: thirtyDaysAgo } },
-          ],
+          OR: [{ lastActiveAt: { gte: thirtyDaysAgo } }, { createdAt: { gte: thirtyDaysAgo } }],
         },
       });
       const historyUsersLast30d = await prisma.history.findMany({
-        where: { timestamp: { gte: BigInt(now - 30 * 24 * 60 * 60 * 1000) } },
+        where: { timestamp: { gte: BigInt(now - 30 * ONE_DAY_MS) } },
         select: { userId: true },
         distinct: ['userId'],
       });
@@ -223,6 +327,13 @@ export async function getAdminMetrics(
       totalQuestionsCount = historyAgg._sum.questionsCount || 0;
       totalAudioDurationSec = historyAgg._sum.durationSec || 0;
 
+      // Sample recent sessions for measured TTFT latency percentiles
+      latencySessions = await prisma.history.findMany({
+        take: 250,
+        orderBy: { timestamp: 'desc' },
+        select: { items: true },
+      });
+
       // SQL Aggregations: Signups grouped by day
       const signupsRaw: Array<{ day: Date; count: number }> = await prisma.$queryRaw`
         SELECT date_trunc('day', "createdAt") AS day, count(*)::int AS count
@@ -234,13 +345,18 @@ export async function getAdminMetrics(
 
       for (const row of signupsRaw) {
         const key = new Date(row.day).toISOString().slice(0, 10);
-        const existing = timeSeriesMap.get(key) || { signups: 0, activeUsers: 0, questionsCount: 0 };
+        const existing = timeSeriesMap.get(key) || {
+          signups: 0,
+          activeUsers: 0,
+          questionsCount: 0,
+        };
         existing.signups = row.count;
         timeSeriesMap.set(key, existing);
       }
 
       // SQL Aggregations: Active users & questions grouped by day from History
-      const historyDailyRaw: Array<{ day: Date; active_users: number; questions: number }> = await prisma.$queryRaw`
+      const historyDailyRaw: Array<{ day: Date; active_users: number; questions: number }> =
+        await prisma.$queryRaw`
         SELECT date_trunc('day', to_timestamp(timestamp / 1000)) AS day,
                count(DISTINCT "userId")::int AS active_users,
                coalesce(sum("questionsCount"), 0)::int AS questions
@@ -252,7 +368,11 @@ export async function getAdminMetrics(
 
       for (const row of historyDailyRaw) {
         const key = new Date(row.day).toISOString().slice(0, 10);
-        const existing = timeSeriesMap.get(key) || { signups: 0, activeUsers: 0, questionsCount: 0 };
+        const existing = timeSeriesMap.get(key) || {
+          signups: 0,
+          activeUsers: 0,
+          questionsCount: 0,
+        };
         existing.activeUsers = Math.max(existing.activeUsers, row.active_users);
         existing.questionsCount = row.questions;
         timeSeriesMap.set(key, existing);
@@ -270,87 +390,131 @@ export async function getAdminMetrics(
         where: { createdAt: { gte: yesterdayStart, lt: todayStart } },
       });
 
-      // Previous period users for growth delta
+      // Previous vs current period signups for real growth delta
       const prevWindowStart = new Date(startTimestamp - (endTimestamp - startTimestamp));
       previousWindowUsers = await prisma.user.count({
         where: { createdAt: { gte: prevWindowStart, lt: startDateObj } },
       });
+      currentWindowUsers = await prisma.user.count({
+        where: { createdAt: { gte: startDateObj, lte: endDateObj } },
+      });
+
+      loadedFromPostgres = true;
     } catch {
-      // In case of any raw SQL mismatch, smoothly fall back to serverDb methods
+      loadedFromPostgres = false;
     }
   }
 
-  // Fallback if Postgres was unpopulated or in test memory mode
-  if (totalUsers === 0) {
+  // Fallback for environments using the in-memory store (or unpopulated Postgres in dev/tests)
+  if (!loadedFromPostgres || totalUsers === 0) {
     const allUsers = await getAllUsers();
     const allSessions = await getAllSessions();
+    latencySessions = allSessions;
+
     totalUsers = allUsers.length;
-    proUsers = allUsers.filter((u) => u.plan === 'pro').length;
-    lifetimeUsers = allUsers.filter((u) => u.plan === 'lifetime').length;
-    freeUsers = allUsers.filter((u) => u.plan === 'free').length;
+    proUsers = allUsers.filter((u) => (u.plan || '').toLowerCase() === 'pro').length;
+    lifetimeUsers = allUsers.filter((u) => (u.plan || '').toLowerCase() === 'lifetime').length;
+    freeUsers = allUsers.filter(
+      (u) => !['pro', 'lifetime'].includes((u.plan || 'free').toLowerCase())
+    ).length;
 
     totalQuestionsCount = allSessions.reduce((sum, s) => sum + (s.questionsCount || 0), 0);
     totalAudioDurationSec = allSessions.reduce((sum, s) => sum + (s.durationSec || 0), 0);
 
-    const todayDateStr = new Date().toISOString().slice(0, 10);
+    const todayDateStr = new Date(now).toISOString().slice(0, 10);
     const yesterdayDateStr = new Date(now - ONE_DAY_MS).toISOString().slice(0, 10);
+    const dayAgoMs = now - ONE_DAY_MS;
+    const thirtyDaysAgoMs = now - 30 * ONE_DAY_MS;
+    const prevWindowStartMs = startTimestamp - (endTimestamp - startTimestamp);
 
-    allUsers.forEach((u) => {
-      const d = u.createdAt ? new Date(u.createdAt) : new Date();
-      const key = d.toISOString().slice(0, 10);
+    const dauSet = new Set<string>();
+    const mauSet = new Set<string>();
+    const dailySessionUsers = new Map<string, Set<string>>();
+
+    for (const u of allUsers) {
+      const createdMs = u.createdAt ? new Date(u.createdAt).getTime() : 0;
+      const lastActiveMs = u.lastActiveAt ? new Date(u.lastActiveAt).getTime() : createdMs;
+      const key = createdMs > 0 ? new Date(createdMs).toISOString().slice(0, 10) : '';
+
       if (key === todayDateStr) signupsToday++;
       if (key === yesterdayDateStr) signupsYesterday++;
-
-      if (timeSeriesMap.has(key)) {
-        const item = timeSeriesMap.get(key)!;
-        item.signups++;
+      if (key && timeSeriesMap.has(key)) {
+        timeSeriesMap.get(key)!.signups++;
       }
-    });
 
-    allSessions.forEach((s) => {
-      const d = new Date(s.timestamp);
-      const key = d.toISOString().slice(0, 10);
-      if (timeSeriesMap.has(key)) {
-        const item = timeSeriesMap.get(key)!;
-        item.activeUsers++;
-        item.questionsCount += s.questionsCount || 0;
+      if (createdMs >= prevWindowStartMs && createdMs < startTimestamp) {
+        previousWindowUsers++;
+      } else if (createdMs >= startTimestamp && createdMs <= endTimestamp) {
+        currentWindowUsers++;
       }
-    });
 
-    dau = Math.max(1, Math.round(totalUsers * 0.22));
-    mau = Math.max(dau, Math.round(totalUsers * 0.65));
+      if (lastActiveMs >= dayAgoMs) dauSet.add(u.id);
+      if (lastActiveMs >= thirtyDaysAgoMs) mauSet.add(u.id);
+    }
+
+    for (const s of allSessions) {
+      const ts = Number(s.timestamp) || 0;
+      const key = ts > 0 ? new Date(ts).toISOString().slice(0, 10) : '';
+      if (key && timeSeriesMap.has(key)) {
+        if (!dailySessionUsers.has(key)) {
+          dailySessionUsers.set(key, new Set<string>());
+        }
+        if (s.userId) dailySessionUsers.get(key)!.add(s.userId);
+        timeSeriesMap.get(key)!.questionsCount += s.questionsCount || 0;
+      }
+
+      if (ts >= dayAgoMs && s.userId) dauSet.add(s.userId);
+      if (ts >= thirtyDaysAgoMs && s.userId) mauSet.add(s.userId);
+    }
+
+    for (const [key, usersSet] of dailySessionUsers.entries()) {
+      const point = timeSeriesMap.get(key);
+      if (point) {
+        point.activeUsers = usersSet.size;
+      }
+    }
+
+    dau = dauSet.size;
+    mau = mauSet.size;
   }
 
   // 5. Live Presence
   const livePresence = await getLiveActivePresence();
   const liveActiveNow = livePresence.totalLive;
 
-  // 6. Payments & Revenue
+  // 6. Verified Payments & Revenue (Zero double-counting, strictly from settled Payment rows)
   const payments = await getAllPayments();
-  const totalRevenueCents = payments.reduce((sum, p) => sum + (p.amountCents || 0), 0) + (lifetimeUsers * 9900) + (proUsers * 1900);
-  const mrrCents = proUsers * 1900;
+  const { totalRevenueCents, mrrCents } = calculateVerifiedRevenueMetrics(payments);
 
   // 7. Conversions & Ratios
   const paidUsers = proUsers + lifetimeUsers;
-  const conversionRate = totalUsers > 0 ? Number(((paidUsers / totalUsers) * 100).toFixed(1)) : 0;
+  const conversionRate =
+    totalUsers > 0 ? Number(((paidUsers / totalUsers) * 100).toFixed(1)) : 0;
   const stickinessRatio = mau > 0 ? Number(((dau / mau) * 100).toFixed(1)) : 0;
 
   // Signups today delta vs yesterday
-  const signupsTodayDelta = signupsYesterday > 0
-    ? Number((((signupsToday - signupsYesterday) / signupsYesterday) * 100).toFixed(1))
-    : signupsToday > 0 ? 100 : 0;
+  const signupsTodayDelta =
+    signupsYesterday > 0
+      ? Number((((signupsToday - signupsYesterday) / signupsYesterday) * 100).toFixed(1))
+      : signupsToday > 0
+        ? 100
+        : 0;
 
-  // User growth percent
-  const userGrowthPercent = previousWindowUsers > 0
-    ? Number((((totalUsers - previousWindowUsers) / previousWindowUsers) * 100).toFixed(1))
-    : 14.8; // Baseline growth rate
+  // Real user growth delta (null when no prior baseline exists instead of fake 14.8%)
+  const userGrowthPercent =
+    previousWindowUsers > 0
+      ? Number((((currentWindowUsers - previousWindowUsers) / previousWindowUsers) * 100).toFixed(1))
+      : null;
+
+  // Real measured AI latency percentiles from recorded session items (null when unmeasured)
+  const { aiLatencyP50, aiLatencyP95 } = computeLatencyPercentilesFromSessions(latencySessions);
 
   // Audio minutes & tokens
   const totalAudioMinutes = Math.round(totalAudioDurationSec / 60);
   const totalAiResponses = totalQuestionsCount;
   const estimatedTokens = totalQuestionsCount * 450;
 
-  // Format time series sorted chronologically
+  // Format time series sorted chronologically (never fabricate activeUsers from signups)
   const timeSeries: MetricTimeSeriesPoint[] = Array.from(timeSeriesMap.entries())
     .sort(([a], [b]) => a.localeCompare(b))
     .map(([date, val]) => {
@@ -360,7 +524,7 @@ export async function getAdminMetrics(
         date,
         label,
         signups: val.signups,
-        activeUsers: Math.max(val.activeUsers, Math.min(val.signups, 1)),
+        activeUsers: val.activeUsers,
         questionsCount: val.questionsCount,
       };
     });
@@ -388,9 +552,9 @@ export async function getAdminMetrics(
       totalAudioDurationSec,
       totalAudioMinutes,
       estimatedTokens,
-      aiLatencyP50: 1.12,
-      aiLatencyP95: 1.78,
-      systemErrorRate: 0.2,
+      aiLatencyP50,
+      aiLatencyP95,
+      systemErrorRate: null,
     },
     timeSeries,
     planBreakdown: {

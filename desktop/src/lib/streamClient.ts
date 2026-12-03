@@ -16,7 +16,7 @@
  * - Multi-modifier heuristic fallback generator (shorter, more_technical, code_example, tradeoffs)
  */
 
-import { normalizeTechnicalSpeech } from './techSpeechNormalizer';
+import { normalizeTechnicalSpeech } from '@shared/techSpeechNormalizer';
 import { extractFencedCodeBlocks } from '../../../src/lib/aiPromptCore';
 
 export type DirectorModifier =

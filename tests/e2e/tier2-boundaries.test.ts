@@ -5,21 +5,18 @@ import {
 } from './fixtures/mockAudioGraph';
 import { MockDeepgramLiveClient } from './fixtures/mockDeepgramServer';
 import { MockSSEClient } from './fixtures/mockSseServer';
-import { MockElectronBridge } from './fixtures/mockElectronBridge';
 import { isFillerOrNoise } from '../../src/lib/techSpeechNormalizer';
 
 describe('Tier 2: Boundary & Corner Cases Suite', () => {
   let audioEngine: MockDualAudioCaptureEngine;
   let deepgram: MockDeepgramLiveClient;
   let sseClient: MockSSEClient;
-  let bridge: MockElectronBridge;
 
   beforeEach(() => {
     audioEngine = new MockDualAudioCaptureEngine();
     deepgram = new MockDeepgramLiveClient();
     deepgram.connect('test-key');
     sseClient = new MockSSEClient();
-    bridge = new MockElectronBridge();
   });
 
   it('Boundary 2.1: Empty, whitespace-only, and conversational filler noise transcripts are strictly dropped', () => {

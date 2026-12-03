@@ -1,8 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionUser, getUserSessions } from '@/lib/serverDb';
+import { getSessionUser, getUserSessions, incrementUserTrialQuestions } from '@/lib/serverDb';
 import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
 import { checkRateLimit } from '@/lib/rateLimit';
 import { resolveEffectivePlan } from '@/lib/devGuard';
+import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
 
 export const dynamic = 'force-dynamic';
 
@@ -25,6 +26,21 @@ export async function GET(req: NextRequest) {
       return NextResponse.json(
         { error: `Ліміт запитів перевищено. Зачекайте ${rateLimit.retryAfterSec} сек.` },
         { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+      );
+    }
+
+    // Enforce plan expiration & Free trial quota BEFORE calling Gemini
+    const effectivePlan = resolveEffectivePlan(user);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
+    const trialQuestionsUsed = Number(user.trialQuestionsUsed || 0);
+    if (!isPro && trialQuestionsUsed >= FREE_TRIAL_QUESTIONS) {
+      return NextResponse.json(
+        {
+          error: 'Trial limit reached (5 questions). Please upgrade to an Emergency Pass or Pro Plan.',
+          code: 'TRIAL_LIMIT_REACHED',
+          requiresPro: true,
+        },
+        { status: 403 }
       );
     }
 
@@ -87,6 +103,10 @@ ${qaContext}
   ]
 }`;
 
+    if (!isPro) {
+      await incrementUserTrialQuestions(user.id).catch(() => {});
+    }
+
     const result = await callGeminiWithFallback({
       models: FLASH_MODELS,
       contents: [{ parts: [{ text: systemPrompt }] }],
@@ -103,10 +123,7 @@ ${qaContext}
       throw new Error('Gemini failed to generate radar');
     }
 
-    // 3. Paywall Logic
-    const effectivePlan = resolveEffectivePlan(user);
-    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
-    
+    // 3. Paywall Logic (effectivePlan / isPro already computed above)
     if (!isPro) {
       // Free users get the summary, but scores and detailed tips are hidden
       radarData.skills = radarData.skills.map((skill: { name: string; [key: string]: unknown }) => ({

@@ -149,33 +149,33 @@ export function SubscriptionStatusCard({
       initial={false}
       animate={{ y: 0 }}
       transition={{ type: "spring", stiffness: 350, damping: 28, mass: 0.6 }}
-      className={`relative overflow-hidden rounded-3xl border border-white/[0.08] bg-white/[0.03] backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08),0_20px_50px_rgba(0,0,0,0.6)] ${
+      className={`relative overflow-hidden rounded-3xl surface-specular backdrop-blur-xl shadow-[0_24px_56px_rgba(0,0,0,0.75)] ${
         compact ? "p-5 sm:p-6" : "p-6 sm:p-7"
       }`}
     >
-      {/* Subtle luxury radial atmosphere */}
+      {/* Subtle Crimson Silk atmosphere */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -right-24 h-56 w-56 rounded-full bg-gradient-to-br from-emerald-500/10 via-cyan-500/5 to-transparent blur-2xl"
+        className="pointer-events-none absolute -top-24 -right-24 h-56 w-56 rounded-full bg-gradient-to-br from-red-500/15 via-white/[0.04] to-transparent blur-2xl"
       />
 
       {/* Top Row: Section label + Live Plan Pill */}
       <div className="relative flex flex-wrap items-start justify-between gap-3">
         <div className="space-y-1">
           <div className="flex items-center gap-2 text-[11px] font-mono uppercase tracking-widest text-zinc-400">
-            <CreditCard className="w-3.5 h-3.5 text-zinc-300" />
+            <CreditCard className="w-3.5 h-3.5 text-red-400" />
             <span>{isUa ? "Підписка та оплата" : "Subscription & Billing"}</span>
           </div>
 
-          <h3 className="text-lg sm:text-xl font-bold tracking-tight text-white flex items-center gap-2">
+          <h3 className="text-lg sm:text-xl font-bold tracking-tight flex items-center gap-2 gb-crimson-display">
             {isLifetime ? (
               <>
-                <Crown className="w-5 h-5 text-amber-300" />
+                <Crown className="w-5 h-5 text-red-300" />
                 <span>Ghostboard Lifetime Pass</span>
               </>
             ) : isPro ? (
               <>
-                <Sparkles className="w-5 h-5 text-emerald-300" />
+                <Sparkles className="w-5 h-5 text-red-400" />
                 <span>
                   Ghostboard Pro{" "}
                   {status?.billingCycle === "annual"
@@ -189,7 +189,7 @@ export function SubscriptionStatusCard({
               </>
             ) : (
               <>
-                <Zap className="w-5 h-5 text-zinc-300" />
+                <Zap className="w-5 h-5 text-red-300" />
                 <span>{isUa ? "Free Trial (Демо-тариф)" : "Free Trial Tier"}</span>
               </>
             )}
@@ -199,18 +199,18 @@ export function SubscriptionStatusCard({
         <span
           className={`inline-flex items-center gap-1.5 rounded-full px-3 py-1 text-[11px] font-mono font-bold uppercase tracking-wider border ${
             isLifetime
-              ? "bg-amber-400/15 text-amber-200 border-amber-400/35 shadow-[0_0_20px_rgba(251,191,36,0.18)]"
+              ? "bg-white/[0.1] text-white border-red-400/50 shadow-[0_0_24px_rgba(239,68,68,0.28)]"
               : isPro
-              ? "bg-emerald-500/15 text-emerald-300 border-emerald-400/35 shadow-[0_0_20px_rgba(16,185,129,0.18)]"
+              ? "bg-red-500/15 text-red-200 border-red-500/35 shadow-[0_0_20px_rgba(239,68,68,0.22)]"
               : "bg-white/[0.06] text-zinc-300 border-white/15"
           }`}
         >
           <span
             className={`w-1.5 h-1.5 rounded-full ${
               isLifetime
-                ? "bg-amber-300"
+                ? "bg-white shadow-[0_0_8px_#EF4444]"
                 : isPro
-                ? "bg-emerald-400 animate-pulse"
+                ? "bg-red-500 animate-pulse shadow-[0_0_8px_rgba(239,68,68,0.9)]"
                 : "bg-zinc-400"
             }`}
           />
@@ -220,7 +220,7 @@ export function SubscriptionStatusCard({
 
       {/* Metadata & Quotas Grid */}
       <dl className="relative mt-5 grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-        <div className="rounded-2xl border border-white/[0.07] bg-black/40 p-3.5 space-y-1">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#0A0A0D]/75 p-3.5 space-y-1">
           <dt className="font-mono text-[11px] uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
             <CalendarClock className="w-3.5 h-3.5 text-zinc-400" />
             <span>
@@ -239,8 +239,8 @@ export function SubscriptionStatusCard({
           </dt>
           <dd className="font-semibold text-zinc-100 text-sm">
             {isLifetime ? (
-              <span className="inline-flex items-center gap-1.5 text-amber-200">
-                <InfinityIcon className="w-4 h-4" />
+              <span className="inline-flex items-center gap-1.5 text-red-200">
+                <InfinityIcon className="w-4 h-4 text-red-400" />
                 <span>{isUa ? "Назавжди (безлімітно)" : "Lifetime Unlimited"}</span>
               </span>
             ) : isPro ? (
@@ -261,7 +261,7 @@ export function SubscriptionStatusCard({
           </dd>
         </div>
 
-        <div className="rounded-2xl border border-white/[0.07] bg-black/40 p-3.5 space-y-1">
+        <div className="rounded-2xl border border-white/[0.08] bg-[#0A0A0D]/75 p-3.5 space-y-1">
           <dt className="font-mono text-[11px] uppercase tracking-wider text-zinc-500 flex items-center gap-1.5">
             <ShieldCheck className="w-3.5 h-3.5 text-zinc-400" />
             <span>{isUa ? "Платіжний шлюз" : "Payment Gateway"}</span>
@@ -291,7 +291,7 @@ export function SubscriptionStatusCard({
         <li className="flex items-center gap-2">
           <CheckCircle2
             className={`w-3.5 h-3.5 shrink-0 ${
-              isPaid ? "text-emerald-400" : "text-zinc-400"
+              isPaid ? "text-red-400" : "text-zinc-400"
             }`}
           />
           <span>
@@ -307,7 +307,7 @@ export function SubscriptionStatusCard({
         <li className="flex items-center gap-2">
           <CheckCircle2
             className={`w-3.5 h-3.5 shrink-0 ${
-              isPaid ? "text-emerald-400" : "text-zinc-400"
+              isPaid ? "text-red-400" : "text-zinc-400"
             }`}
           />
           <span>

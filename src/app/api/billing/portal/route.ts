@@ -1,12 +1,16 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { checkRateLimit, validateStrictSameOrigin } from '@/lib/rateLimit';
+import { checkRateLimit, validateOrigin, validateStrictSameOrigin } from '@/lib/rateLimit';
+import { getAppBaseUrl } from '@/lib/oauth';
 import { getSessionUser } from '@/lib/serverDb';
 import { getUserBillingSummary, isStripeConfigured } from '@/lib/billing';
 
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
-  if (!validateStrictSameOrigin(req)) {
+  const authHeader = req.headers.get('authorization');
+  const bearerToken = authHeader?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
+  const isStrictSameOrigin = validateStrictSameOrigin(req);
+  if (!isStrictSameOrigin && (!bearerToken || !validateOrigin(req))) {
     return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
   }
 
@@ -18,9 +22,14 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const origin = req.nextUrl.origin;
-  const token = req.cookies.get('ghostboard_session')?.value;
-  const sessionUser = token ? await getSessionUser(token) : null;
+  const origin = getAppBaseUrl(req);
+  const cookieToken = isStrictSameOrigin
+    ? req.cookies.get('ghostboard_session')?.value?.trim()
+    : undefined;
+  let sessionUser = cookieToken ? await getSessionUser(cookieToken) : null;
+  if (!sessionUser && bearerToken && bearerToken !== cookieToken) {
+    sessionUser = await getSessionUser(bearerToken);
+  }
 
   if (!sessionUser) {
     return NextResponse.json({
@@ -46,13 +55,17 @@ export async function POST(req: NextRequest) {
     try {
       const Stripe = (await import('stripe')).default;
       const stripe = new Stripe(process.env.STRIPE_SECRET_KEY!.trim());
-      const customers = await stripe.customers.list({
-        email: sessionUser.email,
-        limit: 1,
-      });
-      if (customers.data.length > 0) {
+      let customerId = sessionUser.stripeCustomerId?.trim() || null;
+      if (!customerId) {
+        const customers = await stripe.customers.list({
+          email: sessionUser.email,
+          limit: 1,
+        });
+        customerId = customers.data[0]?.id || null;
+      }
+      if (customerId) {
         const portal = await stripe.billingPortal.sessions.create({
-          customer: customers.data[0].id,
+          customer: customerId,
           return_url: `${origin}/settings?billing_managed=true`,
         });
         return NextResponse.json({ url: portal.url, provider: 'stripe' });

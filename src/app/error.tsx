@@ -7,104 +7,130 @@ import { AlertTriangle, RotateCcw, Home, ArrowLeft, Copy, Check } from "lucide-r
 import { toast } from "sonner";
 import { SubpageStripesContainer } from "@/components/ui/SubpageStripesContainer";
 import { GhostDetectiveLogo } from "@/components/ui/GhostDetectiveLogo";
+import { useLocale } from "@/contexts/LocaleContext";
+import { getSystemPagesI18n } from "@/lib/systemPagesI18n";
 
 export default function ErrorPage({
   error,
   reset,
+  retry,
 }: {
   error: Error & { digest?: string };
   reset: () => void;
+  retry?: () => void;
 }) {
   const router = useRouter();
+  const { locale } = useLocale();
+  const copy = getSystemPagesI18n(locale).errorPage;
   const [copied, setCopied] = React.useState(false);
 
   useEffect(() => {
     console.error("Ghostboard Application Error:", error);
   }, [error]);
 
-  const copyErrorDetails = () => {
+  const handleRetry = () => {
+    if (typeof retry === "function") {
+      retry();
+    } else {
+      reset();
+    }
+  };
+
+  const copyErrorDetails = async () => {
     const details = `Ghostboard Error: ${error.message}\nDigest: ${error.digest || "N/A"}\nTime: ${new Date().toISOString()}`;
-    navigator.clipboard.writeText(details);
-    setCopied(true);
-    toast.success("Код ошибки скопирован в буфер обмена");
-    setTimeout(() => setCopied(false), 2000);
+    try {
+      if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
+        await navigator.clipboard.writeText(details);
+        setCopied(true);
+        toast.success(copy.copiedToast);
+        window.setTimeout(() => setCopied(false), 2000);
+      }
+    } catch {
+      // Fallback safely when clipboard permissions are unavailable
+    }
   };
 
   return (
-    <SubpageStripesContainer pattern="fracture" className="flex flex-col justify-between py-12 px-4 sm:px-6">
+    <SubpageStripesContainer pattern="fracture" className="flex flex-col justify-between py-10 sm:py-12 px-4 sm:px-6">
       {/* Top bar */}
-      <div className="max-w-4xl mx-auto w-full flex items-center justify-between border-b border-white/[0.08] pb-4">
-        <Link href="/" className="inline-flex items-center gap-2.5">
+      <div className="max-w-4xl mx-auto w-full flex items-center justify-between border-b border-[rgba(176,199,217,0.14)] pb-4">
+        <Link href="/" className="inline-flex items-center gap-2.5 cursor-pointer rounded-full focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white/85">
           <GhostDetectiveLogo size="mini" />
-          <span className="font-mono text-xs font-bold tracking-widest text-zinc-300 uppercase">
+          <span className="font-mono text-xs font-bold tracking-widest text-zinc-200 uppercase">
             GHOSTBOARD
           </span>
         </Link>
-        <div className="flex items-center gap-2 text-[10px] font-mono text-zinc-500 uppercase">
-          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
-          <span>STATUS: FAILSAFE_QUARANTINE (500)</span>
+        <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-400 uppercase">
+          <span className="w-1.5 h-1.5 rounded-full bg-[#f99c00] shadow-[0_0_8px_rgba(249,156,0,0.65)]" aria-hidden="true" />
+          <span>{copy.statusText}</span>
         </div>
       </div>
 
       {/* Main error block */}
-      <main className="max-w-xl mx-auto w-full my-auto text-center space-y-6 py-12">
-        <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-white/10 text-xs font-mono text-zinc-400">
-          <AlertTriangle className="w-3.5 h-3.5 text-white" />
-          <span>ENGINE_FAILSAFE_TRIGGERED</span>
-        </div>
+      <main className="max-w-xl mx-auto w-full my-auto py-10">
+        <div className="gb-iridescent-card gb-iridescent-beam rounded-3xl p-7 sm:p-10 text-center space-y-6">
+          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/[0.04] border border-[rgba(176,199,217,0.18)] text-xs font-mono text-zinc-300">
+            <AlertTriangle className="w-3.5 h-3.5 text-[#f99c00]" aria-hidden="true" />
+            <span>{copy.badgeText}</span>
+          </div>
 
-        <h1 className="text-5xl sm:text-7xl font-black font-mono tracking-tighter text-white">
-          500
-        </h1>
+          <h1 className="text-5xl sm:text-7xl font-black font-mono tracking-tighter gb-display-heading">
+            500
+          </h1>
 
-        <div className="space-y-2">
-          <h2 className="text-xl sm:text-2xl font-bold font-sans text-white">
-            Внутренний сбой изолирован
-          </h2>
-          <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed font-sans max-w-md mx-auto">
-            Произошла непредвиденная ошибка во время работы интерфейса. Ваши локальные настройки сохранены. Попробуйте перезапустить процесс.
-          </p>
-        </div>
+          <div className="space-y-2">
+            <h2 className="text-xl sm:text-2xl font-bold font-sans text-[#FAFAFA]">
+              {copy.title}
+            </h2>
+            <p className="text-xs sm:text-sm text-zinc-400 leading-relaxed font-sans max-w-md mx-auto">
+              {copy.description}
+            </p>
+          </div>
 
-        {/* Action buttons */}
-        <div className="pt-4 flex flex-wrap items-center justify-center gap-3">
-          <button
-            type="button"
-            onClick={() => reset()}
-            className="btn-resend-primary !py-3 !px-6 text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_25px_rgba(255,255,255,0.15)]"
-          >
-            <RotateCcw className="w-3.5 h-3.5" />
-            <span>Попробовать снова</span>
-          </button>
-          <button
-            type="button"
-            onClick={() => router.back()}
-            className="btn-resend-glass !py-3 !px-5 text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <ArrowLeft className="w-3.5 h-3.5 text-zinc-400" />
-            <span>Вернуться назад</span>
-          </button>
-          <Link
-            href="/"
-            className="btn-resend-glass !py-3 !px-5 text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            <Home className="w-3.5 h-3.5 text-zinc-400" />
-            <span>На главную</span>
-          </Link>
-          <button
-            type="button"
-            onClick={copyErrorDetails}
-            className="btn-resend-glass !py-3 !px-5 text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-1.5 cursor-pointer"
-          >
-            {copied ? <Check className="w-3.5 h-3.5 text-white" /> : <Copy className="w-3.5 h-3.5 text-zinc-400" />}
-            <span>{copied ? "Скопировано" : "Скопировать ошибку"}</span>
-          </button>
+          {/* Action buttons */}
+          <div className="pt-3 flex flex-wrap items-center justify-center gap-3">
+            <button
+              type="button"
+              onClick={handleRetry}
+              className="gb-apple-primary rounded-xl py-2.5 px-6 min-h-[44px] text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-2 cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" aria-hidden="true" />
+              <span>{copy.tryAgain}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => router.back()}
+              className="gb-apple-pill rounded-xl py-2.5 px-5 min-h-[44px] text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <ArrowLeft className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+              <span>{copy.goBack}</span>
+            </button>
+            <Link
+              href="/"
+              className="gb-apple-pill rounded-xl py-2.5 px-5 min-h-[44px] text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              <Home className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+              <span>{copy.goHome}</span>
+            </Link>
+            <button
+              type="button"
+              onClick={copyErrorDetails}
+              className="gb-apple-pill rounded-xl py-2.5 px-5 min-h-[44px] text-xs font-mono w-full sm:w-auto flex items-center justify-center gap-1.5 cursor-pointer"
+            >
+              {copied ? (
+                <Check className="w-3.5 h-3.5 text-[#00d294]" aria-hidden="true" />
+              ) : (
+                <Copy className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
+              )}
+              <span>{copied ? copy.copied : copy.copyError}</span>
+            </button>
+          </div>
         </div>
       </main>
 
       {/* Bottom footer */}
-      <footer className="max-w-4xl mx-auto w-full text-center text-[10px] font-mono text-zinc-600 border-t border-white/[0.08] pt-4">
-        © 2026 Ghostboard · Autonomous In-Flight Resilience
+      <footer className="max-w-4xl mx-auto w-full text-center text-[11px] font-mono text-zinc-500 border-t border-[rgba(176,199,217,0.14)] pt-4">
+        {copy.footer}
       </footer>
     </SubpageStripesContainer>
   );

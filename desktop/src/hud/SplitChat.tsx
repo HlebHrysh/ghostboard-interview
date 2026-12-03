@@ -1,4 +1,4 @@
-import React, { memo, useEffect, useId, useRef, useState } from 'react';
+import React, { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
 import {
   ArrowDownCircle,
   Code,
@@ -39,7 +39,13 @@ export interface SplitChatProps {
   onActivateMessage: (message: ChatMessage) => void;
   onAsk: (text: string, options?: { modifier?: DirectorModifier; messageId?: string | null }) => void;
   onTogglePillar?: (answerId: string, pillarIndex: number) => void;
-  onExplainLine?: (answerId: string, lineIndex: number, lineText: string) => void;
+  onExplainLine?: (
+    answerId: string,
+    lineKey: string,
+    lineText: string,
+    codeContext: string,
+    codeLang: string
+  ) => void;
   fontSizePx: number;
   outputLanguage?: string;
   focusMode?: boolean;
@@ -119,7 +125,10 @@ export const SplitChat = memo(function SplitChat({
   const [localFocusMode, setLocalFocusMode] = useState(false);
 
   const isFullFocus = focusMode ?? localFocusMode;
-  const toggleFocus = onToggleFocusMode ?? (() => setLocalFocusMode((prev) => !prev));
+  const toggleFocus = useCallback(
+    () => (onToggleFocusMode ? onToggleFocusMode() : setLocalFocusMode((prev) => !prev)),
+    [onToggleFocusMode]
+  );
 
   const transcriptScrollRef = useRef<HTMLDivElement>(null);
   const answerScrollRef = useRef<HTMLDivElement>(null);

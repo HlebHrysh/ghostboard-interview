@@ -23,6 +23,182 @@ import {
 
 const SPECULATIVE_DEBOUNCE_MS = 280;
 const SPECULATIVE_CACHE_TTL_MS = 20000;
+const STREAM_UI_BATCH_MS = 50;
+
+export function isIgnoreControlResponse(raw: string, isFinal = false): boolean {
+  if (!raw) return false;
+  if (/<<<\s*IGNORE\s*>>>/i.test(raw)) return true;
+  if (isFinal && /^\s*<<<\s*IGNORE\b/i.test(raw)) return true;
+  return false;
+}
+
+export function stripControlTagsAndPartialDelimiters(text: string): string {
+  if (!text) return '';
+  return text
+    .replace(/<<<\s*META:[^>]*>>>/gi, '')
+    .replace(/<<<\s*PHASE[-_]?[1-4](?:\s*:\s*[A-Za-z0-9_\- ]*)?\s*>>>/gi, '')
+    .replace(/<<<\s*IGNORE\s*>>>/gi, '')
+    .replace(/<<<\s*END\s*>>>/gi, '')
+    .replace(/\[DONE\]/gi, '')
+    .replace(/<<<[^>\n]{1,120}>>>/g, '')
+    // Strip trailing partial control-tag prefixes (including '/' in domains like Data/ML | Lead/Staff)
+    .replace(/(?:\r?\n|\s)*<{3,}[^>\n]*>{0,2}$/, '')
+    .replace(
+      /(?:\r?\n|\s)*<{1,2}\s*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)?$/i,
+      ''
+    )
+    .replace(/(?:\r?\n|\s)*\[(?:D(?:O(?:N(?:E\]?)?)?)?)?$/i, '')
+    .replace(/(?:\r?\n|\s)*>{3,}\s*$/g, '')
+    .trim();
+}
+
+export interface ParsedCopilotStreamChunk {
+  ignored: boolean;
+  hasVisibleContent: boolean;
+  meta: ReturnType<typeof parseStructuredGhostboardOutput>['meta'];
+  hook: string;
+  pillars: string[];
+  deepDive: string;
+  followUpTrap?: { question: string; answer: string };
+}
+
+export function parseCopilotStreamChunk(
+  raw: string,
+  isFinal = false
+): ParsedCopilotStreamChunk {
+  if (!raw) {
+    return {
+      ignored: false,
+      hasVisibleContent: false,
+      meta: undefined,
+      hook: '',
+      pillars: [],
+      deepDive: '',
+      followUpTrap: undefined,
+    };
+  }
+
+  if (isIgnoreControlResponse(raw, isFinal)) {
+    return {
+      ignored: true,
+      hasVisibleContent: false,
+      meta: undefined,
+      hook: '',
+      pillars: [],
+      deepDive: '',
+      followUpTrap: undefined,
+    };
+  }
+
+  // Strip trailing unclosed control-tag prefixes before structured parsing so partial tags never leak into hook/pillars
+  const rawForParser = raw
+    .replace(/(?:\r?\n|\s)*<{3,}[^>\n]*>{0,2}$/, '')
+    .replace(
+      /(?:\r?\n|\s)*<{1,2}\s*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)?$/i,
+      ''
+    )
+    .replace(/<<<\s*PHASE[-_]?1\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_1:HOOK>>>')
+    .replace(/<<<\s*PHASE[-_]?2\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_2:PILLARS>>>')
+    .replace(/<<<\s*PHASE[-_]?3\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_3:DEEP_DIVE>>>')
+    .replace(/<<<\s*PHASE[-_]?4\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_4:TRAP>>>');
+
+  const structured = parseStructuredGhostboardOutput(rawForParser);
+  let hook = stripControlTagsAndPartialDelimiters(structured.hook);
+  const pillars = structured.pillars
+    .map((p) => stripControlTagsAndPartialDelimiters(p))
+    .filter((p) => p.length > 0);
+  const deepDive = stripControlTagsAndPartialDelimiters(structured.deepDive);
+  const followUpTrap = structured.followUpTrap
+    ? {
+        question: stripControlTagsAndPartialDelimiters(structured.followUpTrap.question),
+        answer: stripControlTagsAndPartialDelimiters(structured.followUpTrap.answer),
+      }
+    : undefined;
+
+  if (!hook && !raw.trimStart().startsWith('<') && !/<<<\s*PHASE/i.test(raw)) {
+    hook = stripControlTagsAndPartialDelimiters(raw);
+  }
+
+  const hasVisibleContent = Boolean(
+    hook ||
+      pillars.length > 0 ||
+      deepDive ||
+      (followUpTrap && (followUpTrap.question || followUpTrap.answer))
+  );
+
+  return {
+    ignored: false,
+    hasVisibleContent,
+    meta: structured.meta,
+    hook,
+    pillars,
+    deepDive,
+    followUpTrap:
+      followUpTrap && (followUpTrap.question || followUpTrap.answer)
+        ? followUpTrap
+        : undefined,
+  };
+}
+
+export interface StreamUiBatcher {
+  schedule: (immediate?: boolean) => void;
+  flushNow: () => void;
+  cancel: () => void;
+}
+
+export function createStreamUiBatcher(
+  onFlush: () => void,
+  intervalMs = STREAM_UI_BATCH_MS
+): StreamUiBatcher {
+  let timer: ReturnType<typeof setTimeout> | null = null;
+  let dirty = false;
+  let lastFlushAt = 0;
+
+  const clearTimer = () => {
+    if (timer !== null) {
+      clearTimeout(timer);
+      timer = null;
+    }
+  };
+
+  const runFlush = () => {
+    clearTimer();
+    dirty = false;
+    lastFlushAt = Date.now();
+    onFlush();
+  };
+
+  return {
+    schedule(immediate = false) {
+      if (immediate) {
+        runFlush();
+        return;
+      }
+      dirty = true;
+      if (timer !== null) return;
+      const elapsed = lastFlushAt > 0 ? Date.now() - lastFlushAt : intervalMs;
+      const delay = Math.max(0, intervalMs - elapsed);
+      timer = setTimeout(() => {
+        timer = null;
+        if (!dirty) return;
+        dirty = false;
+        lastFlushAt = Date.now();
+        onFlush();
+      }, delay);
+    },
+    flushNow() {
+      clearTimer();
+      if (!dirty) return;
+      dirty = false;
+      lastFlushAt = Date.now();
+      onFlush();
+    },
+    cancel() {
+      clearTimer();
+      dirty = false;
+    },
+  };
+}
 
 async function consumeDualStreamSSE(
   body: ReadableStream<Uint8Array>,
@@ -176,6 +352,40 @@ function getMsg(lang: string | undefined): CopilotMessages {
   return MESSAGES[lang || ''] || MESSAGES.en;
 }
 
+export function readStoredCopilotSettings(fallbackConcise = true): {
+  aiMode: 'fast' | 'deep';
+  isConcise: boolean;
+} {
+  if (typeof window === 'undefined') {
+    return { aiMode: 'fast', isConcise: fallbackConcise };
+  }
+  try {
+    const rawAiMode = window.localStorage.getItem('ghostboard_ai_mode');
+    const rawConcise = window.localStorage.getItem('ghostboard_concise_mode');
+    return {
+      aiMode: rawAiMode === 'deep' ? 'deep' : 'fast',
+      isConcise:
+        rawConcise === 'true'
+          ? true
+          : rawConcise === 'false'
+            ? false
+            : fallbackConcise,
+    };
+  } catch {
+    return { aiMode: 'fast', isConcise: fallbackConcise };
+  }
+}
+
+export function getExplainLineErrorMessage(lang?: string): string {
+  if (lang === 'uk' || lang === 'ua' || lang === 'bilingual' || lang === 'bilingual_uk') {
+    return 'Не вдалося отримати пояснення рядка від ШІ. Спробуйте натиснути ще раз.';
+  }
+  if (lang === 'ru' || lang === 'bilingual_ru') {
+    return 'Не удалось получить объяснение строки от ИИ. Попробуйте нажать ещё раз.';
+  }
+  return 'Unable to generate line explanation right now. Please try again.';
+}
+
 export type ListenIsolationMode = 'interviewer_only' | 'both' | 'mic_only';
 
 /**
@@ -255,9 +465,69 @@ export function useCopilotAI({
   const refineAbortRef = useRef<AbortController | null>(null);
   const mainStreamAbortRef = useRef<AbortController | null>(null);
   const followUpRetryTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const aiModeRef = useRef<'fast' | 'deep'>('fast');
 
   useEffect(() => {
+    const applyStoredPrefs = () => {
+      const prefs = readStoredCopilotSettings(isConciseRef.current);
+      aiModeRef.current = prefs.aiMode;
+      isConciseRef.current = prefs.isConcise;
+    };
+    applyStoredPrefs();
+
+    const onSettingsChanged = (e: Event) => {
+      const detail = (e as CustomEvent<{ aiMode?: 'fast' | 'deep'; conciseMode?: boolean }>)?.detail;
+      if (detail?.aiMode === 'fast' || detail?.aiMode === 'deep') {
+        aiModeRef.current = detail.aiMode;
+      }
+      if (typeof detail?.conciseMode === 'boolean') {
+        isConciseRef.current = detail.conciseMode;
+      }
+    };
+
+    window.addEventListener('storage', applyStoredPrefs);
+    window.addEventListener('ghostboard:settings-changed', onSettingsChanged);
+
+    const profileController = new AbortController();
+    fetch('/api/profile/context', { cache: 'no-store', signal: profileController.signal })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data) => {
+        if (!data || profileController.signal.aborted) return;
+        const serverProfile =
+          data.candidateProfile && typeof data.candidateProfile === 'object'
+            ? (data.candidateProfile as Partial<CandidateProfile> & {
+                copilotSettings?: { aiMode?: 'fast' | 'deep'; conciseMode?: boolean };
+              })
+            : null;
+        if (serverProfile) {
+          candidateProfileRef.current = {
+            ...candidateProfileRef.current,
+            ...serverProfile,
+            ...(typeof data.resumeContext === 'string' &&
+            data.resumeContext.trim() &&
+            !serverProfile.cvContext
+              ? { cvContext: data.resumeContext }
+              : {}),
+          };
+          if (serverProfile.copilotSettings) {
+            if (
+              serverProfile.copilotSettings.aiMode === 'fast' ||
+              serverProfile.copilotSettings.aiMode === 'deep'
+            ) {
+              aiModeRef.current = serverProfile.copilotSettings.aiMode;
+            }
+            if (typeof serverProfile.copilotSettings.conciseMode === 'boolean') {
+              isConciseRef.current = serverProfile.copilotSettings.conciseMode;
+            }
+          }
+        }
+      })
+      .catch(() => {});
+
     return () => {
+      window.removeEventListener('storage', applyStoredPrefs);
+      window.removeEventListener('ghostboard:settings-changed', onSettingsChanged);
+      profileController.abort();
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       if (speculativeDebounceRef.current) clearTimeout(speculativeDebounceRef.current);
       if (followUpRetryTimerRef.current) clearTimeout(followUpRetryTimerRef.current);
@@ -266,7 +536,7 @@ export function useCopilotAI({
       refineAbortRef.current?.abort();
       isCopilotGeneratingRef.current = false;
     };
-  }, []);
+  }, [candidateProfileRef, isConciseRef]);
 
   const abortInFlight = useCallback(() => {
     if (followUpRetryTimerRef.current) {
@@ -364,7 +634,7 @@ export function useCopilotAI({
             helperLanguage: outputLanguageRef.current === 'bilingual_ru' ? 'ru' : 'uk',
             candidateProfile: candidateProfileRef.current,
             isConcise: isConciseRef.current,
-            directorModifier: 'normal',
+            directorModifier: aiModeRef.current === 'deep' ? 'more_technical' : 'normal',
             patchSlot: 'speculative_hook',
             maxOutputTokens: 90,
           }),
@@ -376,18 +646,22 @@ export function useCopilotAI({
           onChunk: (chunkText) => {
             if (controller.signal.aborted) return 'stop';
             rawHookStream += chunkText;
-            if (rawHookStream.trim().startsWith('<<<IGNORE>>>')) {
+            if (isIgnoreControlResponse(rawHookStream, false)) {
               speculativeHookCacheRef.current = null;
               return 'stop';
             }
-            const structured = parseStructuredGhostboardOutput(rawHookStream);
-            if (structured.hook.trim().length > 0) {
+            const parsed = parseCopilotStreamChunk(rawHookStream, false);
+            if (parsed.ignored) {
+              speculativeHookCacheRef.current = null;
+              return 'stop';
+            }
+            if (parsed.hook.length > 0) {
               speculativeHookCacheRef.current = {
                 interimQuestion: cleanQ,
                 normalizedTokens: tokenizeSignificantWords(cleanQ),
                 rawHookStream,
-                meta: structured.meta?.raw || '',
-                hook: structured.hook,
+                meta: parsed.meta?.raw || '',
+                hook: parsed.hook,
                 createdAt: Date.now(),
               };
             }
@@ -496,6 +770,12 @@ export function useCopilotAI({
       }
     }
 
+    const previousLastQATimestamp = lastQATimestampRef.current;
+    const previousLastQAText = lastQATextRef.current;
+    const replacedPrematureQA = replacedPrematureId
+      ? interviewQAsRef.current.find((q) => q.id === replacedPrematureId) || null
+      : null;
+
     pendingFragmentsRef.current = [];
     interviewerStoryClausesRef.current = [];
     interviewerStoryBufferRef.current = '';
@@ -540,69 +820,124 @@ export function useCopilotAI({
     speculativeInFlightQuestionRef.current = null;
 
     const cachedParsedMeta = hitSpecEntry
-      ? parseStructuredGhostboardOutput(hitSpecEntry.rawHookStream).meta
+      ? parseCopilotStreamChunk(hitSpecEntry.rawHookStream, true).meta
       : undefined;
-    const speculativeBaseSlots: StructuredAnswerSlots | null = hitSpecEntry
-      ? {
-          meta: hitSpecEntry.meta || cachedParsedMeta?.raw,
-          hook: hitSpecEntry.hook,
-          pillars: [],
-          deepDive: '',
-        }
-      : null;
+    const sanitizedSpecHook = hitSpecEntry
+      ? stripControlTagsAndPartialDelimiters(hitSpecEntry.hook)
+      : '';
+    const speculativeBaseSlots: StructuredAnswerSlots | null =
+      hitSpecEntry && sanitizedSpecHook
+        ? {
+            meta: hitSpecEntry.meta || cachedParsedMeta?.raw,
+            hook: sanitizedSpecHook,
+            pillars: [],
+            deepDive: '',
+          }
+        : null;
 
     const previousActiveQAId = activeQAIdRef.current;
     const qaId = replacedPrematureId || `qa_${now}`;
+    const hasInitialSpec = Boolean(speculativeBaseSlots);
     const initialQA: InterviewQAItem = {
       id: qaId,
       sourceMessageId,
       timestamp: now,
       timecode: formatTime(sessionDurationRef.current),
       question: targetQuestion,
-      startHook: hitSpecEntry ? hitSpecEntry.hook : '',
-      quickAnswer: hitSpecEntry ? hitSpecEntry.hook : '',
+      startHook: sanitizedSpecHook,
+      quickAnswer: sanitizedSpecHook,
       nativeTranslation: null,
       hints: [],
       meta: cachedParsedMeta,
       tag: '#InterviewQA',
       isStreaming: true,
-      ttftMs: hitSpecEntry ? 0 : undefined,
+      ttftMs: hasInitialSpec ? 0 : undefined,
       isContinuationMerged,
       completedPillarIndices: [],
       activePillarIndex: 0,
     };
 
-    if (hitSpecEntry) {
-      setSpeculativeHitMap((prev) => ({ ...prev, [qaId]: true }));
-    }
+    let qaCommitted = false;
+    let incrementedPendingForThisQA = false;
 
-    setInterviewQAs((prev) => [
-      initialQA,
-      ...(replacedPrematureId ? prev.filter((q) => q.id !== replacedPrematureId) : prev),
-    ]);
+    const commitOrUpdateQA = (item: InterviewQAItem) => {
+      if (!qaCommitted) {
+        qaCommitted = true;
+        setInterviewQAs((prev) => [
+          item,
+          ...(replacedPrematureId ? prev.filter((q) => q.id !== replacedPrematureId) : prev),
+        ]);
+        if (isFrozenRef.current) {
+          const nextPending = pendingNewCountRef.current + 1;
+          pendingNewCountRef.current = nextPending;
+          setPendingNewCount(nextPending);
+          incrementedPendingForThisQA = true;
+          toast.info(msg.queued(nextPending), {
+            id: 'freeze-queue-toast',
+            duration: 4000,
+          });
+        } else {
+          setActiveQAId(qaId);
+          activeQAIdRef.current = qaId;
+        }
+      } else {
+        setInterviewQAs((prev) => prev.map((q) => (q.id === qaId ? item : q)));
+      }
 
-    if (isFrozenRef.current) {
-      const nextPending = pendingNewCountRef.current + 1;
-      pendingNewCountRef.current = nextPending;
-      setPendingNewCount(nextPending);
-      toast.info(msg.queued(nextPending), {
-        id: 'freeze-queue-toast',
-        duration: 4000,
+      hudBroadcastRef.current?.postMessage({
+        type: 'NEW_QA',
+        qa: item,
       });
-    } else {
-      setActiveQAId(qaId);
-      activeQAIdRef.current = qaId;
-    }
+    };
 
-    hudBroadcastRef.current?.postMessage({
-      type: 'NEW_QA',
-      qa: initialQA,
-    });
+    const discardIgnoredQA = () => {
+      if (toastId) toast.dismiss(toastId);
+      lastQATimestampRef.current = previousLastQATimestamp;
+      lastQATextRef.current = previousLastQAText;
+
+      if (!qaCommitted) {
+        return;
+      }
+
+      setInterviewQAs((prev) => {
+        const withoutCurrent = prev.filter((q) => q.id !== qaId);
+        if (replacedPrematureQA && !withoutCurrent.some((q) => q.id === replacedPrematureQA.id)) {
+          return [replacedPrematureQA, ...withoutCurrent];
+        }
+        return withoutCurrent;
+      });
+
+      if (activeQAIdRef.current === qaId) {
+        const restoreId = replacedPrematureQA?.id ?? previousActiveQAId;
+        setActiveQAId(restoreId);
+        activeQAIdRef.current = restoreId;
+      }
+
+      if (incrementedPendingForThisQA) {
+        const nextPending = Math.max(0, pendingNewCountRef.current - 1);
+        pendingNewCountRef.current = nextPending;
+        setPendingNewCount(nextPending);
+      }
+
+      if (hasInitialSpec) {
+        setSpeculativeHitMap((prev) => {
+          if (!(qaId in prev)) return prev;
+          const next = { ...prev };
+          delete next[qaId];
+          return next;
+        });
+      }
+    };
+
+    if (hasInitialSpec) {
+      setSpeculativeHitMap((prev) => ({ ...prev, [qaId]: true }));
+      commitOrUpdateQA(initialQA);
+    }
 
     const requestStartMs = performance.now();
-    let firstTokenTime: number | null = hitSpecEntry ? requestStartMs : null;
+    let firstTokenTime: number | null = hasInitialSpec ? requestStartMs : null;
     let accumulatedText = '';
-    let measuredTtft: number | undefined = hitSpecEntry ? 0 : undefined;
+    let measuredTtft: number | undefined = hasInitialSpec ? 0 : undefined;
 
     if (mainStreamAbortRef.current) {
       mainStreamAbortRef.current.abort();
@@ -610,6 +945,7 @@ export function useCopilotAI({
     const streamController = new AbortController();
     mainStreamAbortRef.current = streamController;
     const streamTimeoutId = setTimeout(() => streamController.abort(), 25000);
+    let activeBatcher: StreamUiBatcher | null = null;
 
     try {
       const res = await fetch('/api/ai/dual-stream', {
@@ -630,14 +966,75 @@ export function useCopilotAI({
           helperLanguage: outputLanguageRef.current === 'bilingual_ru' ? 'ru' : 'uk',
           candidateProfile: candidateProfileRef.current,
           isConcise: isConciseRef.current,
-          directorModifier: 'normal',
-          patchSlot: hitSpecEntry ? 'rest_after_hook' : 'full',
-          ...(hitSpecEntry ? { preGeneratedHook: hitSpecEntry.hook } : {}),
+          directorModifier: aiModeRef.current === 'deep' ? 'more_technical' : 'normal',
+          patchSlot: speculativeBaseSlots ? 'rest_after_hook' : 'full',
+          ...(speculativeBaseSlots ? { preGeneratedHook: speculativeBaseSlots.hook } : {}),
         }),
       });
 
       if (res.ok && res.body) {
         let ignoredByGuardrail = false;
+        let hasFlushedFirstVisible = hasInitialSpec;
+
+        const flushStreamState = () => {
+          if (streamController.signal.aborted || mainStreamAbortRef.current !== streamController) {
+            return;
+          }
+          const parsed = parseCopilotStreamChunk(accumulatedText, false);
+          if (parsed.ignored) {
+            ignoredByGuardrail = true;
+            return;
+          }
+          if (!speculativeBaseSlots && !parsed.hasVisibleContent) {
+            return;
+          }
+
+          const mergedSlots = speculativeBaseSlots
+            ? mergeSurgicalAnswerSlots(
+                speculativeBaseSlots,
+                {
+                  meta: parsed.meta?.raw,
+                  hook: parsed.hook,
+                  pillars: parsed.pillars,
+                  deepDive: parsed.deepDive,
+                  followUpTrap: parsed.followUpTrap,
+                },
+                'rest_after_hook'
+              )
+            : null;
+
+          const resolvedHook = mergedSlots ? mergedSlots.hook : parsed.hook;
+          const resolvedPillars = mergedSlots ? mergedSlots.pillars : parsed.pillars;
+          const resolvedDeepDive = mergedSlots ? mergedSlots.deepDive : parsed.deepDive;
+          const resolvedTrap = mergedSlots ? mergedSlots.followUpTrap : parsed.followUpTrap;
+
+          const updatedQA: InterviewQAItem = {
+            id: qaId,
+            sourceMessageId,
+            timestamp: now,
+            timecode: formatTime(sessionDurationRef.current),
+            question: targetQuestion,
+            startHook: resolvedHook,
+            quickAnswer: resolvedHook,
+            hints: resolvedPillars.length > 0 ? resolvedPillars : resolvedHook ? [] : msg.defaultHints,
+            pillars: resolvedPillars.length > 0 ? resolvedPillars : undefined,
+            codeSnippet: resolvedDeepDive || undefined,
+            deepDive: resolvedDeepDive || undefined,
+            followUpTrap: resolvedTrap,
+            isContinuationMerged,
+            completedPillarIndices: [],
+            activePillarIndex: 0,
+            meta: parsed.meta || cachedParsedMeta,
+            tag: '#InterviewQA',
+            ttftMs: measuredTtft,
+            isStreaming: true,
+          };
+
+          commitOrUpdateQA(updatedQA);
+        };
+
+        const batcher = createStreamUiBatcher(flushStreamState, STREAM_UI_BATCH_MS);
+        activeBatcher = batcher;
 
         await consumeDualStreamSSE(res.body, {
           onTelemetry: (parsed) => {
@@ -648,93 +1045,59 @@ export function useCopilotAI({
           onChunk: (chunkText) => {
             accumulatedText += chunkText;
 
-            if (accumulatedText.trim().startsWith('<<<IGNORE>>>') || accumulatedText.includes('<<<IGNORE>>>')) {
+            if (isIgnoreControlResponse(accumulatedText, false)) {
               ignoredByGuardrail = true;
+              batcher.cancel();
               return 'stop';
             }
 
-            const structured = parseStructuredGhostboardOutput(accumulatedText);
-
-            if (
-              !firstTokenTime &&
-              (structured.hook.length > 0 ||
-                (!accumulatedText.startsWith('<<<') && accumulatedText.trim().length > 0))
-            ) {
-              firstTokenTime = performance.now();
-              measuredTtft = Math.round(firstTokenTime - requestStartMs);
+            if (!hasFlushedFirstVisible) {
+              const firstParsed = parseCopilotStreamChunk(accumulatedText, false);
+              if (firstParsed.ignored) {
+                ignoredByGuardrail = true;
+                batcher.cancel();
+                return 'stop';
+              }
+              if (!firstParsed.hasVisibleContent) {
+                return;
+              }
+              hasFlushedFirstVisible = true;
+              if (!firstTokenTime) {
+                firstTokenTime = performance.now();
+                measuredTtft = Math.round(firstTokenTime - requestStartMs);
+              }
+              batcher.schedule(true);
+              return;
             }
 
-            const mergedSlots = speculativeBaseSlots
-              ? mergeSurgicalAnswerSlots(
-                  speculativeBaseSlots,
-                  {
-                    meta: structured.meta?.raw,
-                    hook: structured.hook,
-                    pillars: structured.pillars,
-                    deepDive: structured.deepDive,
-                    followUpTrap: structured.followUpTrap,
-                  },
-                  'rest_after_hook'
-                )
-              : null;
-
-            const resolvedHook = mergedSlots
-              ? mergedSlots.hook
-              : structured.hook || (accumulatedText.startsWith('<<<') ? '' : accumulatedText);
-            const resolvedPillars = mergedSlots ? mergedSlots.pillars : structured.pillars;
-            const resolvedDeepDive = mergedSlots ? mergedSlots.deepDive : structured.deepDive;
-            const resolvedTrap = mergedSlots ? mergedSlots.followUpTrap : structured.followUpTrap;
-
-            const updatedQA: InterviewQAItem = {
-              id: qaId,
-              sourceMessageId,
-              timestamp: now,
-              timecode: formatTime(sessionDurationRef.current),
-              question: targetQuestion,
-              startHook: resolvedHook,
-              quickAnswer: resolvedHook,
-              hints: resolvedPillars.length > 0 ? resolvedPillars : resolvedHook ? [] : msg.defaultHints,
-              pillars: resolvedPillars.length > 0 ? resolvedPillars : undefined,
-              codeSnippet: resolvedDeepDive || undefined,
-              deepDive: resolvedDeepDive || undefined,
-              followUpTrap: resolvedTrap,
-              isContinuationMerged,
-              completedPillarIndices: [],
-              activePillarIndex: 0,
-              meta: structured.meta || cachedParsedMeta,
-              tag: '#InterviewQA',
-              ttftMs: measuredTtft,
-              isStreaming: true,
-            };
-
-            setInterviewQAs((prev) => prev.map((q) => (q.id === qaId ? updatedQA : q)));
-            hudBroadcastRef.current?.postMessage({
-              type: 'NEW_QA',
-              qa: updatedQA,
-            });
+            batcher.schedule(false);
           },
         });
 
-        if (ignoredByGuardrail || accumulatedText.trim().startsWith('<<<IGNORE>>>') || accumulatedText.includes('<<<IGNORE>>>')) {
-          if (toastId) toast.dismiss(toastId);
-          setInterviewQAs((prev) => prev.filter((q) => q.id !== qaId));
-          if (activeQAIdRef.current === qaId) {
-            setActiveQAId(previousActiveQAId);
-            activeQAIdRef.current = previousActiveQAId;
-          }
+        batcher.cancel();
+        if (mainStreamAbortRef.current !== streamController) {
           return;
         }
 
-        const finalStructured = parseStructuredGhostboardOutput(accumulatedText);
+        const finalParsed = parseCopilotStreamChunk(accumulatedText, true);
+        if (
+          ignoredByGuardrail ||
+          finalParsed.ignored ||
+          (!speculativeBaseSlots && !finalParsed.hasVisibleContent)
+        ) {
+          discardIgnoredQA();
+          return;
+        }
+
         const finalMerged = speculativeBaseSlots
           ? mergeSurgicalAnswerSlots(
               speculativeBaseSlots,
               {
-                meta: finalStructured.meta?.raw,
-                hook: finalStructured.hook,
-                pillars: finalStructured.pillars,
-                deepDive: finalStructured.deepDive,
-                followUpTrap: finalStructured.followUpTrap,
+                meta: finalParsed.meta?.raw,
+                hook: finalParsed.hook,
+                pillars: finalParsed.pillars,
+                deepDive: finalParsed.deepDive,
+                followUpTrap: finalParsed.followUpTrap,
               },
               'rest_after_hook'
             )
@@ -742,13 +1105,11 @@ export function useCopilotAI({
 
         const finalHook = finalMerged
           ? finalMerged.hook
-          : finalStructured.hook || (accumulatedText.startsWith('<<<') ? '' : accumulatedText.slice(0, 160));
-        const finalQuickAnswer = finalMerged
-          ? finalMerged.hook
-          : finalStructured.hook || (accumulatedText.startsWith('<<<') ? '' : accumulatedText);
-        const finalPillars = finalMerged ? finalMerged.pillars : finalStructured.pillars;
-        const finalDeepDive = finalMerged ? finalMerged.deepDive : finalStructured.deepDive;
-        const finalTrap = finalMerged ? finalMerged.followUpTrap : finalStructured.followUpTrap;
+          : finalParsed.hook.slice(0, 240);
+        const finalQuickAnswer = finalMerged ? finalMerged.hook : finalParsed.hook;
+        const finalPillars = finalMerged ? finalMerged.pillars : finalParsed.pillars;
+        const finalDeepDive = finalMerged ? finalMerged.deepDive : finalParsed.deepDive;
+        const finalTrap = finalMerged ? finalMerged.followUpTrap : finalParsed.followUpTrap;
 
         const finalQA: InterviewQAItem = {
           id: qaId,
@@ -768,12 +1129,12 @@ export function useCopilotAI({
           isContinuationMerged,
           completedPillarIndices: [],
           activePillarIndex: 0,
-          meta: finalStructured.meta || cachedParsedMeta,
+          meta: finalParsed.meta || cachedParsedMeta,
           ttftMs: measuredTtft !== undefined ? measuredTtft : Math.round(performance.now() - requestStartMs),
           isStreaming: false,
         };
 
-        setInterviewQAs((prev) => prev.map((q) => (q.id === qaId ? finalQA : q)));
+        commitOrUpdateQA(finalQA);
 
         if (toastId) {
           toast.success(msg.ready, { id: 'copilot-gen' });
@@ -789,11 +1150,6 @@ export function useCopilotAI({
           }),
         }).catch(() => {});
 
-        hudBroadcastRef.current?.postMessage({
-          type: 'NEW_QA',
-          qa: finalQA,
-        });
-
         return finalQA;
       } else {
         const errData = await res.json().catch(() => ({}));
@@ -802,10 +1158,10 @@ export function useCopilotAI({
             window.dispatchEvent(new CustomEvent('ghostboard:show_paywall'));
           }
           toast.error(errData.error || 'Trial limit reached', { id: 'copilot-gen' });
-          setInterviewQAs((prev) => prev.filter((q) => q.id !== qaId));
+          discardIgnoredQA();
         } else {
           const fallbackRaw = buildEmergencyCoachingCard(targetQuestion, outputLanguageRef.current);
-          const fallbackStructured = parseStructuredGhostboardOutput(fallbackRaw);
+          const fallbackStructured = parseCopilotStreamChunk(fallbackRaw, true);
           const emergencyQA: InterviewQAItem = {
             id: qaId,
             sourceMessageId,
@@ -827,37 +1183,63 @@ export function useCopilotAI({
             ttftMs: Math.round(performance.now() - requestStartMs),
             isStreaming: false,
           };
-          setInterviewQAs((prev) => prev.map((q) => (q.id === qaId ? emergencyQA : q)));
+          commitOrUpdateQA(emergencyQA);
           if (toastId) toast.dismiss(toastId);
         }
       }
     } catch (err) {
+      activeBatcher?.cancel();
       if (mainStreamAbortRef.current !== streamController) {
         return;
       }
       console.error('Interview copilot error:', err);
       const fallbackRaw = buildEmergencyCoachingCard(targetQuestion, outputLanguageRef.current);
-      const fallbackStructured = parseStructuredGhostboardOutput(fallbackRaw);
-      setInterviewQAs((prev) =>
-        prev.map((q) =>
-          q.id === qaId && (!q.quickAnswer || q.isStreaming)
-            ? {
-                ...q,
-                startHook: q.startHook || fallbackStructured.hook,
-                quickAnswer: q.quickAnswer || fallbackStructured.hook,
-                hints: q.pillars?.length ? q.pillars : fallbackStructured.pillars,
-                pillars: q.pillars?.length ? q.pillars : fallbackStructured.pillars,
-                deepDive: q.deepDive || fallbackStructured.deepDive || undefined,
-                codeSnippet: q.codeSnippet || fallbackStructured.deepDive || undefined,
-                followUpTrap: q.followUpTrap || fallbackStructured.followUpTrap,
-                meta: q.meta || fallbackStructured.meta || cachedParsedMeta,
-                isStreaming: false,
-              }
-            : q
-        )
-      );
+      const fallbackStructured = parseCopilotStreamChunk(fallbackRaw, true);
+      if (!qaCommitted) {
+        commitOrUpdateQA({
+          id: qaId,
+          sourceMessageId,
+          timestamp: now,
+          timecode: formatTime(sessionDurationRef.current),
+          question: targetQuestion,
+          startHook: fallbackStructured.hook,
+          quickAnswer: fallbackStructured.hook,
+          hints: fallbackStructured.pillars.length > 0 ? fallbackStructured.pillars : msg.defaultHints,
+          pillars: fallbackStructured.pillars,
+          deepDive: fallbackStructured.deepDive || undefined,
+          codeSnippet: fallbackStructured.deepDive || undefined,
+          followUpTrap: fallbackStructured.followUpTrap,
+          isContinuationMerged,
+          completedPillarIndices: [],
+          activePillarIndex: 0,
+          meta: fallbackStructured.meta || cachedParsedMeta,
+          tag: '#InterviewQA',
+          ttftMs: Math.round(performance.now() - requestStartMs),
+          isStreaming: false,
+        });
+      } else {
+        setInterviewQAs((prev) =>
+          prev.map((q) =>
+            q.id === qaId && (!q.quickAnswer || q.isStreaming)
+              ? {
+                  ...q,
+                  startHook: q.startHook || fallbackStructured.hook,
+                  quickAnswer: q.quickAnswer || fallbackStructured.hook,
+                  hints: q.pillars?.length ? q.pillars : fallbackStructured.pillars,
+                  pillars: q.pillars?.length ? q.pillars : fallbackStructured.pillars,
+                  deepDive: q.deepDive || fallbackStructured.deepDive || undefined,
+                  codeSnippet: q.codeSnippet || fallbackStructured.deepDive || undefined,
+                  followUpTrap: q.followUpTrap || fallbackStructured.followUpTrap,
+                  meta: q.meta || fallbackStructured.meta || cachedParsedMeta,
+                  isStreaming: false,
+                }
+              : q
+          )
+        );
+      }
       if (toastId) toast.dismiss(toastId);
     } finally {
+      activeBatcher?.cancel();
       clearTimeout(streamTimeoutId);
       if (mainStreamAbortRef.current === streamController) {
         mainStreamAbortRef.current = null;
@@ -1179,6 +1561,7 @@ export function useCopilotAI({
     };
 
     const recentHistory = buildRecentHistory();
+    let activeRefineBatcher: StreamUiBatcher | null = null;
 
     try {
       const res = await fetch('/api/ai/dual-stream', {
@@ -1204,68 +1587,107 @@ export function useCopilotAI({
 
       if (res.ok && res.body) {
         let accumulatedText = '';
+        let ignoredByGuardrail = false;
+        let hasFlushedFirstRefine = false;
+
+        const flushRefineState = () => {
+          if (isSuperseded()) return;
+          const parsed = parseCopilotStreamChunk(accumulatedText, false);
+          if (parsed.ignored) {
+            ignoredByGuardrail = true;
+            return;
+          }
+          if (!parsed.hasVisibleContent) return;
+
+          const incomingSlots: StructuredAnswerSlots = {
+            meta: parsed.meta?.raw,
+            hook: parsed.hook,
+            pillars: parsed.pillars,
+            deepDive: parsed.deepDive,
+            followUpTrap: parsed.followUpTrap,
+          };
+          const merged = mergeSurgicalAnswerSlots(existingSlots, incomingSlots, slotMode);
+          const resolvedHook = merged.hook;
+          const resolvedPillars =
+            merged.pillars.length > 0 ? merged.pillars : slotMode === 'full' ? existing.hints : [];
+
+          const updatedQA: InterviewQAItem = {
+            ...existing,
+            startHook: resolvedHook,
+            quickAnswer: resolvedHook,
+            hints: resolvedPillars.length > 0 ? resolvedPillars : existing.hints,
+            pillars: merged.pillars.length > 0 ? merged.pillars : existing.pillars,
+            codeSnippet: merged.deepDive || undefined,
+            deepDive: merged.deepDive || undefined,
+            followUpTrap: merged.followUpTrap,
+            meta: parsed.meta || existing.meta,
+            isStreaming: true,
+          };
+          setInterviewQAs((prev) => prev.map((q) => (q.id === qaId ? updatedQA : q)));
+          hudBroadcastRef.current?.postMessage({ type: 'NEW_QA', qa: updatedQA });
+        };
+
+        const refineBatcher = createStreamUiBatcher(flushRefineState, STREAM_UI_BATCH_MS);
+        activeRefineBatcher = refineBatcher;
 
         await consumeDualStreamSSE(res.body, {
           onChunk: (chunkText) => {
-            if (isSuperseded()) return 'stop';
+            if (isSuperseded()) {
+              refineBatcher.cancel();
+              return 'stop';
+            }
             accumulatedText += chunkText;
-            const structured = parseStructuredGhostboardOutput(accumulatedText);
-            const incomingSlots: StructuredAnswerSlots = {
-              meta: structured.meta?.raw,
-              hook: structured.hook,
-              pillars: structured.pillars,
-              deepDive: structured.deepDive,
-              followUpTrap: structured.followUpTrap,
-            };
-            const merged = mergeSurgicalAnswerSlots(existingSlots, incomingSlots, slotMode);
-            const fallbackUntagged =
-              slotMode === 'full' && !accumulatedText.startsWith('<<<') ? accumulatedText : '';
-            const resolvedHook = merged.hook || fallbackUntagged;
-            const resolvedPillars =
-              merged.pillars.length > 0 ? merged.pillars : slotMode === 'full' ? existing.hints : [];
-
-            const updatedQA: InterviewQAItem = {
-              ...existing,
-              startHook: resolvedHook,
-              quickAnswer: resolvedHook,
-              hints: resolvedPillars.length > 0 ? resolvedPillars : existing.hints,
-              pillars: merged.pillars.length > 0 ? merged.pillars : existing.pillars,
-              codeSnippet: merged.deepDive || undefined,
-              deepDive: merged.deepDive || undefined,
-              followUpTrap: merged.followUpTrap,
-              meta: structured.meta || existing.meta,
-              isStreaming: true,
-            };
-            setInterviewQAs((prev) => prev.map((q) => (q.id === qaId ? updatedQA : q)));
-            hudBroadcastRef.current?.postMessage({ type: 'NEW_QA', qa: updatedQA });
+            if (isIgnoreControlResponse(accumulatedText, false)) {
+              ignoredByGuardrail = true;
+              refineBatcher.cancel();
+              return 'stop';
+            }
+            if (!hasFlushedFirstRefine) {
+              const firstParsed = parseCopilotStreamChunk(accumulatedText, false);
+              if (firstParsed.ignored) {
+                ignoredByGuardrail = true;
+                refineBatcher.cancel();
+                return 'stop';
+              }
+              if (!firstParsed.hasVisibleContent) return;
+              hasFlushedFirstRefine = true;
+              refineBatcher.schedule(true);
+              return;
+            }
+            refineBatcher.schedule(false);
           },
         });
 
+        refineBatcher.cancel();
         if (isSuperseded()) return;
 
-        const finalStructured = parseStructuredGhostboardOutput(accumulatedText);
+        const finalParsed = parseCopilotStreamChunk(accumulatedText, true);
+        if (ignoredByGuardrail || finalParsed.ignored || !finalParsed.hasVisibleContent) {
+          restore();
+          toast.dismiss('copilot-refine');
+          return;
+        }
+
         const finalIncoming: StructuredAnswerSlots = {
-          meta: finalStructured.meta?.raw,
-          hook: finalStructured.hook,
-          pillars: finalStructured.pillars,
-          deepDive: finalStructured.deepDive,
-          followUpTrap: finalStructured.followUpTrap,
+          meta: finalParsed.meta?.raw,
+          hook: finalParsed.hook,
+          pillars: finalParsed.pillars,
+          deepDive: finalParsed.deepDive,
+          followUpTrap: finalParsed.followUpTrap,
         };
         const finalMerged = mergeSurgicalAnswerSlots(existingSlots, finalIncoming, slotMode);
-        const finalUntagged =
-          slotMode === 'full' && !accumulatedText.startsWith('<<<') ? accumulatedText : '';
 
         const finalQA: InterviewQAItem = {
           ...existing,
           timestamp: Date.now(),
-          startHook: finalMerged.hook || finalUntagged.slice(0, 160),
-          quickAnswer: finalMerged.hook || finalUntagged,
+          startHook: finalMerged.hook || existing.startHook,
+          quickAnswer: finalMerged.hook || existing.quickAnswer,
           hints: finalMerged.pillars.length > 0 ? finalMerged.pillars : existing.hints,
           pillars: finalMerged.pillars.length > 0 ? finalMerged.pillars : existing.pillars,
           codeSnippet: finalMerged.deepDive || undefined,
           deepDive: finalMerged.deepDive || undefined,
           followUpTrap: finalMerged.followUpTrap,
-          meta: finalStructured.meta || existing.meta,
+          meta: finalParsed.meta || existing.meta,
           isStreaming: false,
         };
         clearPatching();
@@ -1345,11 +1767,13 @@ export function useCopilotAI({
         toast.error(msg.refineFailed, { id: 'copilot-refine' });
       }
     } catch (err) {
+      activeRefineBatcher?.cancel();
       if (isSuperseded()) return;
       console.error('Failed to refine answer:', err);
       restore();
       toast.error(msg.refineFailed, { id: 'copilot-refine' });
     } finally {
+      activeRefineBatcher?.cancel();
       clearTimeout(timeoutId);
       if (refineAbortRef.current === controller) {
         refineAbortRef.current = null;
@@ -1403,7 +1827,16 @@ export function useCopilotAI({
     async (qaId: string, lineIndex: number, lineText: string) => {
       const qa = interviewQAsRef.current.find((q) => q.id === qaId);
       if (!qa || !lineText || !lineText.trim()) return;
-      if (qa.lineExplanations?.[lineIndex]) return;
+      const existingExplain = qa.lineExplanations?.[lineIndex];
+      const errMsg = getExplainLineErrorMessage(outputLanguageRef.current);
+      if (
+        existingExplain &&
+        existingExplain !== getExplainLineErrorMessage('uk') &&
+        existingExplain !== getExplainLineErrorMessage('ru') &&
+        existingExplain !== getExplainLineErrorMessage('en')
+      ) {
+        return;
+      }
 
       const pendingQA: InterviewQAItem = {
         ...qa,
@@ -1440,29 +1873,37 @@ export function useCopilotAI({
               accumulated += chunkText;
             },
           });
-          const structured = parseStructuredGhostboardOutput(accumulated);
-          const explanation =
-            structured.hook ||
-            accumulated.replace(/<<<[^>]*>>>/g, '').trim().slice(0, 240);
-          const finalExplanation = explanation || `Рядок виконує логіку: ${lineText.trim()}`;
-          setInterviewQAs((prev) =>
-            prev.map((q) => {
-              if (q.id !== qaId) return q;
-              return {
-                ...q,
-                lineExplanations: {
-                  ...(q.lineExplanations || {}),
-                  [lineIndex]: finalExplanation,
-                },
-              };
-            })
-          );
-          return;
+          const parsedExplain = parseCopilotStreamChunk(accumulated, true);
+          const explanation = parsedExplain.ignored
+            ? ''
+            : (
+                parsedExplain.hook ||
+                stripControlTagsAndPartialDelimiters(accumulated).slice(0, 240)
+              ).trim();
+
+          if (explanation) {
+            setInterviewQAs((prev) =>
+              prev.map((q) => {
+                if (q.id !== qaId) return q;
+                return {
+                  ...q,
+                  lineExplanations: {
+                    ...(q.lineExplanations || {}),
+                    [lineIndex]: explanation,
+                  },
+                };
+              })
+            );
+            return;
+          }
         }
-      } catch {} finally {
+      } catch {
+        // Handled cleanly below with honest user-facing retry message
+      } finally {
         clearTimeout(explainTimeoutId);
       }
 
+      toast.error(errMsg, { id: `explain-line-err-${lineIndex}` });
       setInterviewQAs((prev) =>
         prev.map((q) => {
           if (q.id !== qaId) return q;
@@ -1470,8 +1911,7 @@ export function useCopilotAI({
             ...q,
             lineExplanations: {
               ...(q.lineExplanations || {}),
-              [lineIndex]:
-                'Рядок виконує ключову операцію обробки даних у памʼяті. Складність O(1), без виділення додаткової памʼяті.',
+              [lineIndex]: errMsg,
             },
           };
         })

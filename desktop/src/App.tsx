@@ -7,6 +7,7 @@ import {
   clearAuthToken,
   checkAuth,
   getAuthToken,
+  sendDesktopHeartbeat,
   type UserProfileData,
 } from './lib/apiClient';
 import {
@@ -26,6 +27,23 @@ export default function App() {
   const [isAuthChecking, setIsAuthChecking] = useState(true);
   const [isAuthenticated, setIsAuthenticated] = useState(false);
   const [authUser, setAuthUser] = useState<UserProfileData | null>(null);
+
+  // Authenticated desktop telemetry heartbeat: once on startup, then every 60s.
+  useEffect(() => {
+    if (!isAuthenticated || isUrlHud) return;
+    const state = isHudActive ? 'stealth' : 'launcher';
+    const beat = () => {
+      sendDesktopHeartbeat({
+        appVersion: '1.2.0',
+        platform: typeof navigator !== 'undefined' ? navigator.platform : 'unknown',
+        state,
+        isCapturing: isHudActive,
+      }).catch(() => {});
+    };
+    beat();
+    const id = window.setInterval(beat, 60_000);
+    return () => window.clearInterval(id);
+  }, [isAuthenticated, isUrlHud, isHudActive]);
 
   // Sync window attribute so CSS keeps #09090b in Office/Auth and transparent chrome in HUD
   useEffect(() => {

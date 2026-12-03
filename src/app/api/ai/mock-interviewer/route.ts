@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
-import { getSessionUser } from '@/lib/serverDb';
+import { getSessionUser, incrementUserTrialQuestions } from '@/lib/serverDb';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { resolveEffectivePlan } from '@/lib/devGuard';
+import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
 
 export async function POST(req: NextRequest) {
   try {
@@ -23,6 +25,19 @@ export async function POST(req: NextRequest) {
     }
     if (user.isBanned) {
       return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
+    }
+
+    const effectivePlan = resolveEffectivePlan(user);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
+    const trialQuestionsUsed = Number(user.trialQuestionsUsed || 0);
+    if (!isPro && trialQuestionsUsed >= FREE_TRIAL_QUESTIONS) {
+      return NextResponse.json(
+        {
+          error: 'Trial limit reached (5 questions). Please upgrade to an Emergency Pass or Pro Plan.',
+          code: 'TRIAL_LIMIT_REACHED',
+        },
+        { status: 403 }
+      );
     }
 
     const body = await req.json();
@@ -58,6 +73,9 @@ export async function POST(req: NextRequest) {
     const targetDirective = LANG_DIRECTIVES[language] || LANG_DIRECTIVES['en'];
     
     if (action === 'GENERATE_QUESTION') {
+      if (!isPro) {
+        await incrementUserTrialQuestions(user.id).catch(() => {});
+      }
       const systemPrompt = `You are an elite Senior/Staff Software Engineer at a top FAANG company conducting a live technical interview.
 Candidate Target Role: ${role} (${level}).
 Previous questions asked (DO NOT REPEAT): ${JSON.stringify(questionHistory || [])}
@@ -98,6 +116,9 @@ Return ONLY a valid JSON object matching this schema:
     }
 
     if (action === 'EVALUATE_ANSWER') {
+      if (!isPro) {
+        await incrementUserTrialQuestions(user.id).catch(() => {});
+      }
       const systemPrompt = `You are a Senior/Staff Software Engineer evaluating a candidate for the role: ${role} (${level}).
 You just asked this question:
 "${currentQuestion}"

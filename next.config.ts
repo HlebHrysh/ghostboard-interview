@@ -1,10 +1,14 @@
 import type { NextConfig } from "next";
 
 const isDev = process.env.NODE_ENV !== 'production';
+const extraDevOrigins = (process.env.ALLOWED_DEV_ORIGINS || '')
+  .split(',')
+  .map((origin) => origin.trim())
+  .filter(Boolean);
 
 const nextConfig: NextConfig = {
   output: 'standalone',
-  allowedDevOrigins: ['192.168.0.137', 'localhost'],
+  allowedDevOrigins: ['localhost', '127.0.0.1', ...extraDevOrigins],
   async headers() {
     const scriptSrcDirectives = [
       "'self'",
@@ -15,13 +19,14 @@ const nextConfig: NextConfig = {
 
     const connectSrcDirectives = [
       "'self'",
-      ...(isDev ? ["ws:", "wss:"] : []),
-      "https://api.stripe.com",
-      "https://generativelanguage.googleapis.com",
-      "https://api.deepgram.com",
-      "wss://api.deepgram.com",
-      "https://translate.google.com",
-      "https://accounts.google.com",
+      ...(isDev
+        ? ['ws://localhost:*', 'ws://127.0.0.1:*', 'wss://localhost:*', 'wss://127.0.0.1:*']
+        : []),
+      'https://api.stripe.com',
+      'https://generativelanguage.googleapis.com',
+      'https://api.deepgram.com',
+      'wss://api.deepgram.com',
+      'https://accounts.google.com',
     ].join(' ');
 
     const headersList: Array<{ key: string; value: string }> = [
@@ -68,8 +73,8 @@ const nextConfig: NextConfig = {
           "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
           // Fonts: self + Google Fonts CDN
           "font-src 'self' https://fonts.gstatic.com data:",
-          // Images: self + data URIs (screenshots) + blob (audio visualization) + remote avatars
-          "img-src 'self' data: blob: https://*.googleusercontent.com https://avatars.githubusercontent.com https://img.clerk.com https://images.unsplash.com",
+          // Images: self + data URIs (screenshots) + blob (audio visualization) + remote OAuth avatars
+          "img-src 'self' data: blob: https://*.googleusercontent.com https://avatars.githubusercontent.com",
           // Media: self + blob (audio/video streams)
           "media-src 'self' blob:",
           // Workers: self + blob (AudioWorklet for Deepgram)
@@ -78,12 +83,15 @@ const nextConfig: NextConfig = {
           `connect-src ${connectSrcDirectives}`,
           // Frames: Stripe requires iframe for payment elements
           "frame-src 'self' https://js.stripe.com https://hooks.stripe.com",
+          // Ancestors: restrict clickjacking in CSP level 2/3 browsers
+          "frame-ancestors 'self'",
           // Objects: block all plugin-based content
           "object-src 'none'",
           // Base URI restriction
           "base-uri 'self'",
           // Form submissions only to self
           "form-action 'self'",
+          ...(!isDev ? ['upgrade-insecure-requests'] : []),
         ].join('; '),
       },
     ];

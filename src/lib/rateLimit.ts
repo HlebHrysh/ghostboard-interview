@@ -1,6 +1,7 @@
 import { NextRequest } from 'next/server';
 import { Ratelimit } from '@upstash/ratelimit';
 import { Redis } from '@upstash/redis';
+import { BoundedCache, getOrCreateGlobalBoundedCache } from './boundedCache';
 
 // Create a new ratelimiter, that allows X requests per window
 // We use a dummy fallback for local dev if keys are not set, to avoid crashing.
@@ -66,6 +67,37 @@ export function getClientIp(req: NextRequest): string {
 }
 
 
+export function isTrustedDesktopOrExtensionOrigin(
+  rawOrigin: string | null | undefined
+): boolean {
+  if (!rawOrigin || typeof rawOrigin !== 'string') return false;
+  try {
+    const parsed = new URL(rawOrigin.trim());
+    const protocol = parsed.protocol.toLowerCase();
+    const hostnameLower = parsed.hostname.toLowerCase();
+
+    if (protocol === 'tauri:' && hostnameLower === 'localhost') {
+      return true;
+    }
+    if (
+      (protocol === 'https:' || protocol === 'http:') &&
+      hostnameLower === 'tauri.localhost' &&
+      !parsed.port
+    ) {
+      return true;
+    }
+    if (
+      (protocol === 'chrome-extension:' || protocol === 'moz-extension:') &&
+      Boolean(hostnameLower || parsed.host)
+    ) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
 function isUrlOriginAllowed(
   rawUrl: string,
   allowedHosts: string[],
@@ -78,10 +110,7 @@ function isUrlOriginAllowed(
     const hostnameLower = parsed.hostname.toLowerCase();
 
     if (!strictSameOrigin) {
-      if (protocol === 'chrome-extension:' || protocol === 'moz-extension:') {
-        return true;
-      }
-      if (protocol === 'tauri:' || hostnameLower === 'tauri.localhost') {
+      if (isTrustedDesktopOrExtensionOrigin(rawUrl)) {
         return true;
       }
       if (hostnameLower === 'leetcode.com' || hostnameLower.endsWith('.leetcode.com')) {
@@ -103,19 +132,26 @@ export function validateOrigin(
   req: NextRequest,
   options?: { strictSameOrigin?: boolean }
 ): boolean {
+  const strictSameOrigin = Boolean(options?.strictSameOrigin);
+  const origin = req.headers.get('origin');
+
+  // Trusted desktop (Tauri) and extension origins send Sec-Fetch-Site: cross-site
+  // when calling the production API from tauri://localhost or https://tauri.localhost.
+  if (!strictSameOrigin && origin && isTrustedDesktopOrExtensionOrigin(origin)) {
+    return true;
+  }
+
   const secFetchSite = req.headers.get('sec-fetch-site')?.toLowerCase();
   if (secFetchSite === 'cross-site') {
     return false;
   }
 
-  const origin = req.headers.get('origin');
   const referer = req.headers.get('referer');
 
   if (!origin && !referer) {
     return true;
   }
 
-  const strictSameOrigin = Boolean(options?.strictSameOrigin);
   const host = (req.headers.get('host') || req.nextUrl.host || '').trim().toLowerCase();
   const devLocalHosts =
     process.env.NODE_ENV !== 'production'
@@ -158,7 +194,7 @@ export function validateStrictSameOrigin(req: NextRequest): boolean {
 export function getSafeCorsHeaders(
   req: NextRequest,
   methods = 'POST, OPTIONS',
-  extraHeaders = 'Content-Type, Authorization, x-ghostboard-client'
+  extraHeaders = 'Authorization, Content-Type, x-ghostboard-client'
 ): Record<string, string> {
   const origin = req.headers.get('origin');
   const headers: Record<string, string> = {
@@ -181,9 +217,17 @@ export interface RateLimitResult {
 }
 
 const MAX_RATE_LIMIT_ENTRIES = 50_000;
-const inMemoryStore: Map<string, { count: number; resetAt: number }> =
-  ((globalThis as unknown as { __ghostboardRateLimitStore?: Map<string, { count: number; resetAt: number }> }).__ghostboardRateLimitStore ??= new Map<string, { count: number; resetAt: number }>());
-const rateLimiterCache = new Map<string, Ratelimit>();
+const inMemoryStore = getOrCreateGlobalBoundedCache<
+  string,
+  { count: number; resetAt: number }
+>('__ghostboardRateLimitStore', {
+  maxEntries: MAX_RATE_LIMIT_ENTRIES,
+  ttlMs: 15 * 60 * 1000,
+});
+const rateLimiterCache = new BoundedCache<string, Ratelimit>({
+  maxEntries: 256,
+  ttlMs: 60 * 60 * 1000,
+});
 
 // Prevent memory leak by cleaning up expired entries periodically
 const cleanupTimer = setInterval(() => {

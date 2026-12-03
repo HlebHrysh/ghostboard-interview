@@ -266,7 +266,7 @@ export function SeniorRubricTrapView({
                     onClick={() => handleCopy(candidateAnswer || '', 'cand_ans')}
                     className="text-zinc-500 hover:text-white text-[11px] font-mono flex items-center gap-1 cursor-pointer"
                   >
-                    {copiedKey === 'cand_ans' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                    {copiedKey === 'cand_ans' ? <Check className="w-3 h-3 text-red-400" /> : <Copy className="w-3 h-3" />}
                     <span>{copiedKey === 'cand_ans' ? 'Скопійовано' : 'Копіювати'}</span>
                   </button>
                 </div>
@@ -278,15 +278,15 @@ export function SeniorRubricTrapView({
               {/* What Worked & Weak Spots Breakdown */}
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                 {/* What Worked */}
-                <div className="p-4 rounded-2xl bg-emerald-500/[0.04] border border-emerald-500/20 text-zinc-300">
-                  <span className="font-mono text-emerald-400 font-bold block mb-2 uppercase text-[11px] flex items-center gap-1.5">
-                    <CheckCircle2 className="w-3.5 h-3.5" />
+                <div className="p-4 rounded-2xl bg-red-500/[0.06] border border-red-500/25 text-zinc-300">
+                  <span className="font-mono text-red-300 font-bold block mb-2 uppercase text-[11px] flex items-center gap-1.5">
+                    <CheckCircle2 className="w-3.5 h-3.5 text-red-400" />
                     <span>{isUa ? 'Що спрацювало' : 'What Worked'}</span>
                   </span>
                   <ul className="space-y-1.5 text-zinc-300">
                     {whatWorkedList.map((item, idx) => (
                       <li key={idx} className="flex items-start gap-1.5">
-                        <span className="text-emerald-400 mt-0.5">•</span>
+                        <span className="text-red-400 mt-0.5">•</span>
                         <span>{item}</span>
                       </li>
                     ))}
@@ -325,7 +325,7 @@ export function SeniorRubricTrapView({
                   onClick={() => handleCopy(evaluation.staffEngineerAnswer, 'benchmark_all')}
                   className="text-zinc-400 hover:text-white text-[11px] font-mono flex items-center gap-1 cursor-pointer"
                 >
-                  {copiedKey === 'benchmark_all' ? <Check className="w-3 h-3 text-emerald-400" /> : <Copy className="w-3 h-3" />}
+                  {copiedKey === 'benchmark_all' ? <Check className="w-3 h-3 text-red-400" /> : <Copy className="w-3 h-3" />}
                   <span>{copiedKey === 'benchmark_all' ? 'Скопійовано' : 'Копіювати все'}</span>
                 </button>
               </div>
@@ -374,7 +374,7 @@ export function SeniorRubricTrapView({
                   <span className="text-[11px] font-mono font-bold text-zinc-400 uppercase block">
                     💻 {isUa ? 'Фаза 3: Продакшен-приклад / Код' : 'Phase 3: Production Example'}
                   </span>
-                  <div className="p-3 rounded-xl bg-black/60 border border-white/10 font-mono text-[11px] text-emerald-300 overflow-x-auto leading-relaxed">
+                  <div className="p-3 rounded-xl bg-[#050507]/85 border border-red-500/20 font-mono text-[11px] text-red-200 overflow-x-auto leading-relaxed">
                     <pre>{benchmark.productionExample}</pre>
                   </div>
                 </div>
@@ -489,13 +489,13 @@ export function SeniorRubricTrapView({
                     animate={{ opacity: 1, y: 0 }}
                     className={`p-4 rounded-xl border text-xs space-y-2 ${
                       defenseResult.passed
-                        ? 'bg-emerald-950/30 border-emerald-500/40 text-emerald-200'
-                        : 'bg-amber-950/30 border-amber-500/40 text-amber-200'
+                        ? 'bg-red-950/35 border-red-500/40 text-red-100'
+                        : 'bg-zinc-900/70 border-white/15 text-zinc-200'
                     }`}
                   >
                     <div className="flex items-center justify-between font-mono font-bold">
                       <span className="flex items-center gap-1.5">
-                        {defenseResult.passed ? <CheckCircle2 className="w-4 h-4 text-emerald-400" /> : <AlertCircle className="w-4 h-4 text-amber-400" />}
+                        {defenseResult.passed ? <CheckCircle2 className="w-4 h-4 text-red-400" /> : <AlertCircle className="w-4 h-4 text-zinc-300" />}
                         <span>{defenseResult.verdict}</span>
                       </span>
                       <span className="text-xs">{defenseResult.score}/100</span>

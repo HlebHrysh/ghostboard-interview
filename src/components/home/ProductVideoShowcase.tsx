@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
-import { motion } from 'framer-motion';
+import { motion, AnimatePresence } from 'framer-motion';
 import {
   Play,
   Pause,
@@ -17,10 +17,20 @@ import {
   ShieldCheck,
   Webcam,
   Smartphone,
-  Sparkles,
   ArrowRight,
   RotateCcw,
+  Headphones,
+  Mic,
+  MicOff,
   Film,
+  Layers,
+  Eye,
+  EyeOff,
+  Snowflake,
+  Zap,
+  Sparkles,
+  FileText,
+  QrCode,
 } from 'lucide-react';
 import { useLocale } from '@/contexts/LocaleContext';
 import {
@@ -34,6 +44,7 @@ import {
 
 const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 350, damping: 28, mass: 0.6 };
 const PLAYBACK_RATES = [1, 1.25, 1.5] as const;
+type ShowcaseViewMode = 'interactive' | 'video';
 
 function formatMediaTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '00:00';
@@ -48,7 +59,11 @@ interface TrackStagePanelProps {
   config: DemoVideoConfig;
   ui: DemoVideoUiCopy;
   chapters: DemoVideoChapter[];
+  viewMode: ShowcaseViewMode;
+  onChangeViewMode: (mode: ShowcaseViewMode) => void;
   isSelected: boolean;
+  isUa: boolean;
+  isDevTester: boolean;
   serverSrc: string | null;
   serverPoster: string | null;
   localSrc: string | null;
@@ -56,88 +71,596 @@ interface TrackStagePanelProps {
   onResetLocalFile: (track: DemoVideoTrackId) => void;
 }
 
-function CinemaPosterArtwork({ track }: { track: DemoVideoTrackId }) {
-  if (track === 'desktop') {
-    return (
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute inset-0 overflow-hidden select-none"
-      >
-        {/* Subtle IDE layer behind */}
-        <div className="absolute inset-x-8 top-10 bottom-14 rounded-2xl border border-white/[0.07] bg-[#070a11]/85 p-5 opacity-45">
-          <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 border-b border-white/[0.06] pb-2.5 mb-3">
-            <span>src/engine/rate_limiter.ts — Visual Studio Code</span>
-            <span className="text-emerald-300/80">Zoom Screen Share: Clean IDE</span>
-          </div>
-          <div className="space-y-2 font-mono text-xs text-zinc-400/75">
-            <div>export class TokenBucketLimiter &#123;</div>
-            <div className="pl-4 text-sky-300/60">private readonly luaAtomicScript = `...`;</div>
-            <div className="pl-4">async allow(key: string): Promise&lt;boolean&gt; &#123;</div>
-            <div className="pl-8 text-emerald-300/60">return await this.redis.evalsha(sha, 1, key);</div>
-            <div className="pl-4">&#125;</div>
-            <div>&#125;</div>
-          </div>
-        </div>
-
-        {/* Floating Eyeline HUD silhouette */}
-        <div className="hidden sm:flex absolute top-5 left-1/2 -translate-x-1/2 w-[min(540px,84%)] rounded-2xl border border-emerald-400/25 bg-[#090d16]/80 backdrop-blur-md p-3.5 items-center justify-between gap-4 opacity-60 shadow-[0_20px_50px_rgba(0,0,0,0.85)]">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2 text-[10px] font-mono text-emerald-300 uppercase tracking-wider">
-              <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
-              <span>Stealth Eyeline HUD · Hidden from Zoom</span>
-            </div>
-            <div className="text-xs font-medium text-zinc-200">
-              “We enforce atomic sliding-window limits in Redis via Lua scripts to eliminate race conditions…”
-            </div>
-          </div>
-          <span className="shrink-0 px-2 py-1 rounded-md border border-white/10 bg-white/[0.05] text-[10px] font-mono text-zinc-300">
-            180ms
-          </span>
-        </div>
-      </div>
-    );
-  }
+function InteractiveChapterStage({
+  track,
+  chapterIndex,
+  chapter,
+  tabCopy,
+  isUa,
+  onSwitchToVideo,
+}: {
+  track: DemoVideoTrackId;
+  chapterIndex: number;
+  chapter: DemoVideoChapter;
+  tabCopy: DemoVideoUiCopy['tabs'][DemoVideoTrackId];
+  isUa: boolean;
+  onSwitchToVideo: () => void;
+}) {
+  // Interactive scene local states so every element is genuinely clickable
+  const [desktopPerspective, setDesktopPerspective] = useState<'candidate' | 'recruiter'>('candidate');
+  const [micIsolated, setMicIsolated] = useState(true);
+  const [demoControlState, setDemoControlState] = useState<'live' | 'frozen' | 'shorter' | 'shield'>('live');
+  const [webStep, setWebStep] = useState<0 | 1 | 2>(1);
+  const [cvPhase, setCvPhase] = useState<'hook' | 'pillars' | 'details'>('hook');
+  const [phoneLargeText, setPhoneLargeText] = useState(false);
+  const [phoneMirrored, setPhoneMirrored] = useState(false);
 
   return (
-    <div
-      aria-hidden="true"
-      className="pointer-events-none absolute inset-0 overflow-hidden select-none"
-    >
-      <div className="hidden sm:grid grid-cols-12 gap-4 absolute inset-x-10 top-8 bottom-14 opacity-50">
-        {/* Browser Copilot panel */}
-        <div className="col-span-8 rounded-2xl border border-white/[0.08] bg-[#070a11]/85 p-5 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400 border-b border-white/[0.06] pb-2.5">
-            <span>Browser Audio Capture · 16kHz PCM</span>
-            <span className="text-sky-300">Gemini Flash Stream</span>
-          </div>
-          <div className="space-y-2.5 my-auto">
-            <div className="h-2.5 w-3/4 rounded-full bg-emerald-400/20" />
-            <div className="h-2 w-full rounded-full bg-white/[0.08]" />
-            <div className="h-2 w-5/6 rounded-full bg-white/[0.06]" />
-            <div className="h-2 w-2/3 rounded-full bg-sky-400/15" />
-          </div>
-          <div className="text-[11px] font-mono text-zinc-400">
-            SSE Live Companion Sync → 12ms LAN/Cloud
-          </div>
+    <div className="relative w-full h-full flex flex-col justify-between gap-5 p-5 sm:p-8 lg:p-9 select-none overflow-hidden">
+      {/* Subtle Resend-style iridescent prism ambient glow */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_75%_55%_at_50%_18%,rgba(48,128,255,0.11),rgba(141,84,255,0.06)_42%,transparent_75%)]"
+      />
+
+      {/* Top Stage Bar */}
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono">
+        <span className="gb-apple-pill px-3 py-1 rounded-full gap-2 text-zinc-200">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(0,210,148,0.85)]" />
+          <span>
+            {isUa
+              ? `Жива сцена ${chapter.number} · ${track === 'desktop' ? 'Desktop Stealth HUD' : 'Web-студія'}`
+              : `Interactive Scene ${chapter.number} · ${track === 'desktop' ? 'Desktop Stealth HUD' : 'Web Workspace'}`}
+          </span>
+        </span>
+        <button
+          type="button"
+          onClick={onSwitchToVideo}
+          className="gb-apple-pill px-3 py-1 rounded-full gap-1.5 text-zinc-300 hover:text-white"
+        >
+          <Film className="w-3 h-3 text-sky-400" />
+          <span>{isUa ? 'Слот під відео 16:9 →' : '16:9 Overview Video Slot →'}</span>
+        </button>
+      </div>
+
+      {/* Main Two-Column Composition */}
+      <div className="relative z-10 flex-1 grid grid-cols-1 lg:grid-cols-12 gap-6 items-center">
+        {/* Left Interactive Visual Scene (100% understandable, zero raw code or fat red bars) */}
+        <div className="lg:col-span-7 gb-iridescent-card rounded-2xl p-4 sm:p-5 overflow-hidden">
+          <AnimatePresence mode="wait">
+            <motion.div
+              key={`${track}-${chapterIndex}`}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={SPRING_SNAPPY}
+            >
+              {/* DESKTOP SCENE 1: Invisible to Screen Share */}
+              {track === 'desktop' && chapterIndex === 0 && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+                    <span className="text-xs font-mono text-zinc-300">
+                      {isUa ? 'Порівняйте, що бачите ви та інтерв’юер:' : 'Compare what you see vs. the interviewer:'}
+                    </span>
+                    <div className="inline-flex p-0.5 rounded-xl bg-black/70 border border-white/[0.1]">
+                      <button
+                        type="button"
+                        onClick={() => setDesktopPerspective('candidate')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                          desktopPerspective === 'candidate'
+                            ? 'bg-white text-zinc-950 font-semibold'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        <Eye className="w-3 h-3" />
+                        <span>{isUa ? 'Ваш екран' : 'Your Screen'}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setDesktopPerspective('recruiter')}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                          desktopPerspective === 'recruiter'
+                            ? 'bg-white text-zinc-950 font-semibold'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        <ShieldCheck className="w-3 h-3" />
+                        <span>{isUa ? 'Шеринг Zoom' : 'Zoom Share'}</span>
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Clean Simulated Video Call Window */}
+                  <div className="relative rounded-xl border border-white/[0.08] bg-[#050507] p-4 min-h-[210px] flex flex-col justify-between gap-3">
+                    <div className="flex items-center justify-between text-[11px] font-mono text-zinc-400">
+                      <span className="inline-flex items-center gap-2">
+                        <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                        <span>{isUa ? 'Дзвінок · Співбесіда (Демонстрація екрана)' : 'Active Call · Screen Sharing On'}</span>
+                      </span>
+                      <span className="text-zinc-300">
+                        {desktopPerspective === 'candidate'
+                          ? isUa
+                            ? 'Підказка видна лише вам'
+                            : 'Private HUD visible only to you'
+                          : isUa
+                            ? '100% чистий екран'
+                            : '100% clean capture'}
+                      </span>
+                    </div>
+
+                    {/* Interviewer Question Bubble */}
+                    <div className="rounded-xl bg-white/[0.03] border border-white/[0.07] px-3.5 py-2.5 flex items-start gap-3">
+                      <div className="w-7 h-7 rounded-full bg-gradient-to-br from-sky-400/30 to-violet-500/30 border border-white/15 flex items-center justify-center shrink-0 text-[11px] font-bold text-white">
+                        HR
+                      </div>
+                      <div className="text-xs text-zinc-200 leading-relaxed">
+                        <span className="block text-[10px] font-mono text-zinc-400 uppercase mb-0.5">
+                          {isUa ? 'Питання на дзвінку' : 'Question asked on call'}
+                        </span>
+                        {isUa
+                          ? '«Розкажіть про ситуацію, коли довелося оптимізувати повільний сервіс під навантаженням.»'
+                          : '“Tell me about a time you solved a major bottleneck under tight production traffic.”'}
+                      </div>
+                    </div>
+
+                    {/* Floating Private Answer Overlay (Hidden in Recruiter View!) */}
+                    {desktopPerspective === 'candidate' ? (
+                      <motion.div
+                        initial={{ opacity: 0, y: 6 }}
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={SPRING_SNAPPY}
+                        className="gb-iridescent-beam rounded-xl bg-[#0b0d12] border border-white/15 p-3.5 shadow-[0_14px_34px_rgba(0,0,0,0.85)]"
+                      >
+                        <div className="flex items-center justify-between text-[10px] font-mono mb-1.5">
+                          <span className="inline-flex items-center gap-1.5 text-sky-300 font-semibold">
+                            <Sparkles className="w-3 h-3" />
+                            <span>{isUa ? 'ПРИВАТНА ПІДКАЗКА (НЕВИДИМА У ZOOM)' : 'PRIVATE HINT (HIDDEN IN ZOOM)'}</span>
+                          </span>
+                          <span className="text-emerald-300">~180ms</span>
+                        </div>
+                        <p className="text-xs text-zinc-100 leading-relaxed">
+                          {isUa
+                            ? '«Почніть із результату: ми скоротили час відповіді з 920ms до 140ms завдяки кешуванню гарячих запитів та асинхронній черзі.»'
+                            : '“Start with the outcome: we cut p95 latency from 920ms to 140ms by caching hot reads and offloading heavy jobs to a queue.”'}
+                        </p>
+                      </motion.div>
+                    ) : (
+                      <motion.div
+                        initial={{ opacity: 0, scale: 0.98 }}
+                        animate={{ opacity: 1, scale: 1 }}
+                        transition={SPRING_SNAPPY}
+                        className="rounded-xl border border-emerald-400/30 bg-emerald-500/[0.06] p-3.5 flex items-center justify-between gap-3"
+                      >
+                        <div className="flex items-center gap-2.5 text-xs text-emerald-100">
+                          <ShieldCheck className="w-4 h-4 text-emerald-400 shrink-0" />
+                          <span>
+                            {isUa
+                              ? 'У потоці Zoom/Meet вікна Ghostboard не існує — жодних рамок чи підказок.'
+                              : 'Zero Ghostboard pixels exist in the shared Zoom or Google Meet stream.'}
+                          </span>
+                        </div>
+                        <span className="text-[10px] font-mono px-2 py-0.5 rounded-full bg-emerald-400/20 text-emerald-200 shrink-0">
+                          CLEAN
+                        </span>
+                      </motion.div>
+                    )}
+                  </div>
+                </div>
+              )}
+
+              {/* DESKTOP SCENE 2: Listens to Interviewer, Ignores Candidate Mic */}
+              {track === 'desktop' && chapterIndex === 1 && (
+                <div className="space-y-4">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+                    <span className="inline-flex items-center gap-2 text-xs font-mono text-zinc-200">
+                      <Headphones className="w-3.5 h-3.5 text-sky-400" />
+                      <span>{isUa ? 'Розділення аудіопотоків' : 'Smart Two-Channel Listening'}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setMicIsolated((v) => !v)}
+                      className="gb-apple-pill px-3 py-1 rounded-full text-[11px] font-mono gap-1.5"
+                    >
+                      {micIsolated ? (
+                        <MicOff className="w-3 h-3 text-emerald-400" />
+                      ) : (
+                        <Mic className="w-3 h-3 text-amber-300" />
+                      )}
+                      <span>
+                        {micIsolated
+                          ? isUa
+                            ? 'Ваш мікрофон: ізольовано'
+                            : 'Your Mic: Isolated'
+                          : isUa
+                            ? 'Запис 2 каналів для звіту'
+                            : 'Both Channels Logged'}
+                      </span>
+                    </button>
+                  </div>
+
+                  <div className="space-y-2.5">
+                    {/* Interviewer Channel */}
+                    <div className="rounded-xl border border-white/[0.08] bg-[#050507] p-3.5 space-y-2.5">
+                      <div className="flex items-center justify-between text-xs font-mono">
+                        <span className="inline-flex items-center gap-2 text-zinc-100 font-medium">
+                          <span className="w-2 h-2 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.8)]" />
+                          <span>{isUa ? 'Голос співрозмовника (Zoom / Навушники)' : 'Interviewer Voice (System Audio)'}</span>
+                        </span>
+                        <span className="text-[11px] text-sky-300">
+                          {isUa ? 'РОЗПІЗНАЄ ПИТАННЯ' : 'ACTIVE LISTENING'}
+                        </span>
+                      </div>
+
+                      {/* Slim Crystalline Spectrum Line (No cheap fat red bars) */}
+                      <div className="flex items-center gap-1 h-7 px-2.5 rounded-lg bg-white/[0.02] border border-white/[0.06]">
+                        {[0.28, 0.52, 0.86, 0.64, 0.95, 0.72, 0.44, 0.88, 0.62, 0.36, 0.78, 0.92, 0.54, 0.4, 0.7, 0.32].map(
+                          (height, i) => (
+                            <motion.span
+                              key={i}
+                              animate={{ scaleY: [0.35, height, 0.45] }}
+                              transition={{
+                                duration: 1.4,
+                                repeat: Infinity,
+                                repeatType: 'mirror',
+                                delay: i * 0.07,
+                                ease: 'easeInOut',
+                              }}
+                              style={{ height: '100%' }}
+                              className="flex-1 max-w-[3px] mx-auto origin-center rounded-full bg-gradient-to-t from-sky-500 via-violet-400 to-emerald-300 opacity-85"
+                            />
+                          )
+                        )}
+                      </div>
+
+                      <div className="text-xs text-zinc-200 bg-white/[0.03] rounded-lg px-3 py-2 border border-white/[0.06]">
+                        “{isUa ? 'Як ви тестуєте надійність перед релізом?' : 'How do you guarantee reliability before a major release?'}”
+                      </div>
+                    </div>
+
+                    {/* Candidate Mic Isolation */}
+                    <div className="rounded-xl border border-white/[0.08] bg-[#050507] px-3.5 py-3 flex items-center justify-between gap-3 text-xs">
+                      <div className="flex items-center gap-2.5">
+                        {micIsolated ? (
+                          <MicOff className="w-4 h-4 text-emerald-400 shrink-0" />
+                        ) : (
+                          <Mic className="w-4 h-4 text-amber-300 shrink-0" />
+                        )}
+                        <div>
+                          <div className="font-medium text-zinc-100">
+                            {isUa ? 'Ваш власний голос у мікрофоні' : 'Your Own Microphone'}
+                          </div>
+                          <div className="text-[11px] text-zinc-400">
+                            {micIsolated
+                              ? isUa
+                                ? 'ШІ не перебиває вас і не реагує на ваші слова.'
+                                : 'AI never triggers on your own answers while you speak.'
+                              : isUa
+                                ? 'Логується лише для підсумкового звіту після інтервʼю.'
+                                : 'Logged silently for your post-interview scorecard only.'}
+                          </div>
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2.5 py-1 rounded-full text-[10px] font-mono shrink-0 border ${
+                          micIsolated
+                            ? 'bg-emerald-500/10 border-emerald-400/30 text-emerald-300'
+                            : 'bg-amber-500/10 border-amber-400/30 text-amber-200'
+                        }`}
+                      >
+                        {micIsolated ? 'IGNORED BY AI' : 'SCORECARD LOG'}
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              )}
+
+              {/* DESKTOP SCENE 3: Tactile 1-Tap Controls */}
+              {track === 'desktop' && chapterIndex === 2 && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between text-xs font-mono text-zinc-300 border-b border-white/[0.08] pb-3">
+                    <span>{isUa ? 'Клікніть по кнопках — перевірте реакцію HUD:' : 'Click any Apple-style HUD button to test:'}</span>
+                    <span className="text-sky-300">
+                      {demoControlState === 'shield'
+                        ? isUa
+                          ? 'Оверлей приховано'
+                          : 'HUD Hidden'
+                        : demoControlState === 'frozen'
+                          ? isUa
+                            ? 'Текст зафіксовано'
+                            : 'Frozen'
+                          : demoControlState === 'shorter'
+                            ? isUa
+                              ? 'Стислий режим'
+                              : 'Short Mode'
+                            : isUa
+                              ? 'Активно'
+                              : 'Live'}
+                    </span>
+                  </div>
+
+                  {/* Interactive Mini Preview Box */}
+                  <div className="rounded-xl border border-white/[0.08] bg-[#050507] p-4 min-h-[120px] flex flex-col justify-center">
+                    {demoControlState === 'shield' ? (
+                      <div className="flex items-center justify-between text-xs font-mono text-zinc-400">
+                        <span className="inline-flex items-center gap-2">
+                          <EyeOff className="w-4 h-4 text-zinc-400" />
+                          <span>{isUa ? 'Panic Shield увімкнено — суфлер миттєво сховано.' : 'Panic Shield active — overlay hidden in 0ms.'}</span>
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setDemoControlState('live')}
+                          className="gb-apple-pill px-2.5 py-1 rounded-lg text-[11px]"
+                        >
+                          {isUa ? 'Показати' : 'Restore'}
+                        </button>
+                      </div>
+                    ) : (
+                      <div className="space-y-1.5">
+                        <div className="flex items-center gap-2 text-[10px] font-mono">
+                          {demoControlState === 'frozen' && (
+                            <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/35 text-sky-200">
+                              FROZEN · Space
+                            </span>
+                          )}
+                          {demoControlState === 'shorter' && (
+                            <span className="px-2 py-0.5 rounded-full bg-violet-500/15 border border-violet-400/35 text-violet-200">
+                              3 BULLETS · Key 1
+                            </span>
+                          )}
+                          {demoControlState === 'live' && (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 border border-emerald-400/35 text-emerald-200">
+                              LIVE STREAMING
+                            </span>
+                          )}
+                        </div>
+                        <p className="text-xs text-zinc-100 leading-relaxed">
+                          {demoControlState === 'shorter'
+                            ? isUa
+                              ? '• Аудит навантаження → • Кеш + черги → • Час відповіді -84%'
+                              : '• Profiled slow queries → • Added cache & queue → • Latency dropped 84%'
+                            : isUa
+                              ? '«Ми розділили читання і запис, винесли важкі задачі в чергу та зафіксували стабільні 140ms під піком.»'
+                              : '“We separated read/write paths, moved batch tasks to async queues, and held p95 at 140ms under peak load.”'}
+                        </p>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Interactive Mini Apple Dock */}
+                  <div className="gb-apple-dock rounded-2xl p-2 flex flex-wrap items-center justify-center gap-2">
+                    {[
+                      {
+                        id: 'live' as const,
+                        label: isUa ? 'Наживо' : 'Live',
+                        hotkey: 'Enter',
+                        Icon: Zap,
+                      },
+                      {
+                        id: 'frozen' as const,
+                        label: isUa ? 'Пауза' : 'Freeze',
+                        hotkey: 'Space',
+                        Icon: Snowflake,
+                      },
+                      {
+                        id: 'shorter' as const,
+                        label: isUa ? 'Коротше' : 'Shorter',
+                        hotkey: '1',
+                        Icon: Layers,
+                      },
+                      {
+                        id: 'shield' as const,
+                        label: 'Panic',
+                        hotkey: 'Esc',
+                        Icon: EyeOff,
+                      },
+                    ].map((btn) => {
+                      const active = demoControlState === btn.id;
+                      const Icon = btn.Icon;
+                      return (
+                        <button
+                          key={btn.id}
+                          type="button"
+                          onClick={() => setDemoControlState(btn.id)}
+                          className={`px-3 py-1.5 rounded-xl text-xs font-mono inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                            active ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-200'
+                          }`}
+                        >
+                          <Icon className="w-3.5 h-3.5" />
+                          <span>{btn.label}</span>
+                          <kbd className="text-[10px] opacity-70">[{btn.hotkey}]</kbd>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* WEB SCENE 1: Ready in 10 Seconds */}
+              {track === 'web' && chapterIndex === 0 && (
+                <div className="space-y-4">
+                  <div className="flex items-center justify-between text-xs font-mono text-zinc-300 border-b border-white/[0.08] pb-3">
+                    <span>ghostboard.app/interview</span>
+                    <span className="text-emerald-300">{isUa ? 'Працює в Chrome / Edge' : 'Works in Chrome & Edge'}</span>
+                  </div>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5">
+                    {[
+                      {
+                        title: isUa ? '1. Відкрийте вкладку' : '1. Open Studio',
+                        desc: isUa ? 'Без завантажень та налаштувань драйверів' : 'Zero downloads or virtual audio cables',
+                      },
+                      {
+                        title: isUa ? '2. Оберіть дзвінок' : '2. Share Tab Audio',
+                        desc: isUa ? 'Підключіть звук вкладки Google Meet або Zoom' : 'Select your Google Meet or Zoom tab sound',
+                      },
+                      {
+                        title: isUa ? '3. Читайте підказки' : '3. Read Natural Hooks',
+                        desc: isUa ? 'Живі відповіді з’являються прямо під час розмови' : 'Clean structured points stream in real time',
+                      },
+                    ].map((item, idx) => {
+                      const active = webStep === idx;
+                      return (
+                        <button
+                          key={item.title}
+                          type="button"
+                          onClick={() => setWebStep(idx as 0 | 1 | 2)}
+                          className={`text-left p-3.5 rounded-xl border transition-all cursor-pointer ${
+                            active
+                              ? 'gb-iridescent-beam bg-white/[0.06] border-white/25 text-white'
+                              : 'bg-[#050507] border-white/[0.08] text-zinc-300 hover:border-white/20'
+                          }`}
+                        >
+                          <div className="text-xs font-semibold text-white mb-1">{item.title}</div>
+                          <div className="text-[11px] text-zinc-400 leading-relaxed">{item.desc}</div>
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* WEB SCENE 2: Resume-Calibrated Answers */}
+              {track === 'web' && chapterIndex === 1 && (
+                <div className="space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+                    <span className="inline-flex items-center gap-2 text-xs font-mono text-zinc-200">
+                      <FileText className="w-3.5 h-3.5 text-violet-400" />
+                      <span>{isUa ? 'Відповідь на основі вашого резюме' : 'Grounded in Your Real Resume'}</span>
+                    </span>
+                    <div className="inline-flex p-0.5 rounded-xl bg-black/70 border border-white/[0.1]">
+                      {(
+                        [
+                          { id: 'hook' as const, label: isUa ? '1. Вступ' : '1. Opener' },
+                          { id: 'pillars' as const, label: isUa ? '2. Тези' : '2. Pillars' },
+                          { id: 'details' as const, label: isUa ? '3. Деталі' : '3. Proof' },
+                        ] as const
+                      ).map((tab) => (
+                        <button
+                          key={tab.id}
+                          type="button"
+                          onClick={() => setCvPhase(tab.id)}
+                          className={`px-2.5 py-1 rounded-lg text-[11px] font-mono transition-colors cursor-pointer ${
+                            cvPhase === tab.id ? 'bg-white text-zinc-950 font-semibold' : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {tab.label}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="rounded-xl border border-white/[0.08] bg-[#050507] p-4 space-y-2.5">
+                    <div className="inline-flex items-center gap-2 px-2.5 py-1 rounded-full bg-violet-500/10 border border-violet-400/25 text-[11px] font-mono text-violet-200">
+                      <span>{isUa ? 'Контекст: Старший продукт-розробник · 5 років досвіду' : 'Profile Context: Senior Full-Stack · FinTech Billing'}</span>
+                    </div>
+                    <p className="text-xs sm:text-sm text-zinc-100 leading-relaxed">
+                      {cvPhase === 'hook'
+                        ? isUa
+                          ? '«У моєму останньому фінтех-проєкті ми прибрали дублювання списань при повторних кліках користувача.»'
+                          : '“On my last fintech billing project, we eliminated duplicate charges during mobile network retries.”'
+                        : cvPhase === 'pillars'
+                          ? isUa
+                            ? '1. Ідемпотентний ключ на кожен платіж · 2. Захист від гонки запитів · 3. Прозорий аудит у базі.'
+                            : '1. Per-checkout idempotency key · 2. Atomic request locking · 3. Immutable ledger verification.'
+                          : isUa
+                            ? 'Результат для інтерв’юера: 0 дублікатів за 14 місяців та +99.98% успішних чекаутів у пікові дні.'
+                            : 'Business impact: zero double-charges across 14 months and 99.98% peak-day checkout reliability.'}
+                    </p>
+                  </div>
+                </div>
+              )}
+
+              {/* WEB SCENE 3: Phone Teleprompter Under Webcam */}
+              {track === 'web' && chapterIndex === 2 && (
+                <div className="space-y-3.5">
+                  <div className="flex flex-wrap items-center justify-between gap-2 border-b border-white/[0.08] pb-3">
+                    <span className="inline-flex items-center gap-2 text-xs font-mono text-zinc-200">
+                      <QrCode className="w-3.5 h-3.5 text-emerald-400" />
+                      <span>{isUa ? 'Мобільний суфлер по QR' : 'OLED Phone Teleprompter'}</span>
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => setPhoneLargeText((v) => !v)}
+                        className="gb-apple-pill px-2.5 py-1 rounded-lg text-[11px] font-mono"
+                      >
+                        {phoneLargeText ? 'A-' : 'A+'}
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setPhoneMirrored((v) => !v)}
+                        className="gb-apple-pill px-2.5 py-1 rounded-lg text-[11px] font-mono"
+                      >
+                        {isUa ? (phoneMirrored ? 'Звичайний' : 'Дзеркало') : phoneMirrored ? 'Normal' : 'Mirror'}
+                      </button>
+                    </div>
+                  </div>
+
+                  <div className="mx-auto max-w-sm rounded-[24px] border border-white/[0.14] bg-black p-4 space-y-2.5 shadow-[0_18px_48px_rgba(0,0,0,0.9)]">
+                    <div className="flex items-center justify-between text-[10px] font-mono text-zinc-400">
+                      <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                        <Smartphone className="w-3 h-3" />
+                        <span>QR SYNCED · 12ms</span>
+                      </span>
+                      <span>OLED #000000</span>
+                    </div>
+                    <div
+                      className={`border-l-2 border-sky-400 pl-3 text-white leading-relaxed transition-all ${
+                        phoneLargeText ? 'text-sm sm:text-base font-medium' : 'text-xs'
+                      } ${phoneMirrored ? '-scale-x-100' : ''}`}
+                    >
+                      {isUa
+                        ? 'Покладіть смартфон прямо під камеру ноутбука — ви читаєте підказку, дивлячись точно в очі співрозмовнику.'
+                        : 'Rest your phone right under your laptop webcam — read live answers with natural, unbroken eye contact.'}
+                    </div>
+                  </div>
+                </div>
+              )}
+            </motion.div>
+          </AnimatePresence>
         </div>
 
-        {/* Paired OLED Phone frame */}
-        <div className="col-span-4 rounded-2xl border border-white/15 bg-[#030407]/90 p-4 flex flex-col justify-between">
-          <div className="flex items-center justify-between text-[10px] font-mono text-emerald-300">
-            <span className="inline-flex items-center gap-1">
-              <Smartphone className="w-3 h-3" />
-              <span>QR PAIRED</span>
+        {/* Right Plain-English Chapter Summary & Actions */}
+        <div className="lg:col-span-5 flex flex-col justify-center text-left space-y-4 px-1">
+          <div className="gb-apple-pill w-fit px-3 py-1 rounded-full gap-2 text-[11px] font-mono text-zinc-200">
+            <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+            <span>
+              {chapter.number} · {chapter.timeLabel}
             </span>
-            <span>OLED</span>
           </div>
-          <div className="space-y-2 border-l-2 border-emerald-400/70 pl-2.5">
-            <div className="h-2 w-full rounded-full bg-white/20" />
-            <div className="h-2 w-4/5 rounded-full bg-white/10" />
-          </div>
-          <div className="text-[10px] font-mono text-zinc-400 text-center">
-            0.8° Webcam Gaze
+          <h3 className="font-display text-xl sm:text-2xl font-bold gb-display-heading tracking-tight leading-snug">
+            {chapter.title}
+          </h3>
+          <p className="text-sm text-zinc-300 leading-relaxed">{chapter.desc}</p>
+          <div className="pt-2 flex flex-wrap items-center gap-3">
+            <a
+              href="#simulator"
+              className="gb-apple-primary px-4 py-2.5 rounded-xl text-xs gap-2"
+            >
+              <span>{isUa ? 'Перевірити відповідь наживо' : 'Try Live Answer Check'}</span>
+              <ArrowRight className="w-3.5 h-3.5" />
+            </a>
+            <Link
+              href={tabCopy.ctaHref}
+              className="gb-apple-pill px-4 py-2.5 rounded-xl text-xs font-medium"
+            >
+              <span>{tabCopy.ctaLabel}</span>
+            </Link>
           </div>
         </div>
+      </div>
+
+      {/* Bottom Specular Hairline */}
+      <div className="relative z-10 flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-white/[0.08] text-[11px] font-mono text-zinc-400">
+        <span>
+          {track === 'desktop'
+            ? isUa
+              ? 'Невидимий для запису екрана · Слухає співрозмовника · Працює на Windows / macOS / Linux'
+              : 'Hidden from screen capture · Isolates your mic · Windows / macOS / Linux'
+            : isUa
+              ? 'Працює в браузері · Звук вкладки · Жива перевірка відповіді · Синхронізація з телефоном'
+              : 'Runs in browser · Tab audio · Live answer check · QR mobile sync'}
+        </span>
+        <span className="text-sky-300">~180ms TTFT</span>
       </div>
     </div>
   );
@@ -148,7 +671,11 @@ function TrackStagePanel({
   config,
   ui,
   chapters,
+  viewMode,
+  onChangeViewMode,
   isSelected,
+  isUa,
+  isDevTester,
   serverSrc,
   serverPoster,
   localSrc,
@@ -173,7 +700,12 @@ function TrackStagePanel({
   const [activeChapterId, setActiveChapterId] = useState(chapters[0]?.id ?? '');
   const [videoLoadFailed, setVideoLoadFailed] = useState(false);
 
-  // Lazy-loading fallback for browsers without native <video loading="lazy">
+  const activeChapterIdx = Math.max(
+    0,
+    chapters.findIndex((c) => c.id === activeChapterId)
+  );
+  const activeChapter = chapters[activeChapterIdx] || chapters[0];
+
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !activeVideoSrc) return;
@@ -182,7 +714,6 @@ function TrackStagePanel({
     setIsPlaying(false);
     setCurrentTime(0);
 
-    // Local blob previews or browsers supporting native loading="lazy" attach src directly
     const supportsNativeLazy =
       typeof HTMLMediaElement !== 'undefined' &&
       Object.hasOwn(HTMLMediaElement.prototype, 'loading');
@@ -198,7 +729,6 @@ function TrackStagePanel({
       return;
     }
 
-    // Defer remote network fetch (including poster) until the video approaches the viewport
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
@@ -216,7 +746,6 @@ function TrackStagePanel({
     return () => observer.disconnect();
   }, [activeVideoSrc, isLocalPreview, serverPoster]);
 
-  // Pause video when switching to the other tab
   useEffect(() => {
     if (!isSelected && videoRef.current && !videoRef.current.paused) {
       videoRef.current.pause();
@@ -267,7 +796,7 @@ function TrackStagePanel({
     async (chapter: DemoVideoChapter) => {
       setActiveChapterId(chapter.id);
       const video = videoRef.current;
-      if (!video || !activeVideoSrc || videoLoadFailed) return;
+      if (!video || !activeVideoSrc || videoLoadFailed || viewMode !== 'video') return;
       video.currentTime = chapter.seconds;
       setCurrentTime(chapter.seconds);
       try {
@@ -277,7 +806,7 @@ function TrackStagePanel({
         setIsPlaying(false);
       }
     },
-    [activeVideoSrc, videoLoadFailed]
+    [activeVideoSrc, videoLoadFailed, viewMode]
   );
 
   const handleFullscreen = useCallback(() => {
@@ -299,14 +828,16 @@ function TrackStagePanel({
 
   const handleDrop = useCallback(
     (e: React.DragEvent<HTMLDivElement>) => {
+      if (!isDevTester) return;
       e.preventDefault();
       setIsDraggingOver(false);
       const file = e.dataTransfer.files?.[0];
       if (file && file.type.startsWith('video/')) {
         onSelectLocalFile(track, file);
+        onChangeViewMode('video');
       }
     },
-    [onSelectLocalFile, track]
+    [isDevTester, onChangeViewMode, onSelectLocalFile, track]
   );
 
   const handleFileChange = useCallback(
@@ -314,47 +845,62 @@ function TrackStagePanel({
       const file = e.target.files?.[0];
       if (file) {
         onSelectLocalFile(track, file);
+        onChangeViewMode('video');
       }
       e.target.value = '';
     },
-    [onSelectLocalFile, track]
+    [onChangeViewMode, onSelectLocalFile, track]
   );
 
-  const showRealPlayer = Boolean(activeVideoSrc) && !videoLoadFailed;
+  const showRealPlayer = viewMode === 'video' && Boolean(activeVideoSrc) && !videoLoadFailed;
+  const showEmptyVideoSlot = viewMode === 'video' && !showRealPlayer;
+  const progressRatio = showRealPlayer
+    ? duration > 0
+      ? Math.min(1, Math.max(0, currentTime / duration))
+      : 0
+    : (activeChapterIdx + 1) / Math.max(1, chapters.length);
 
   return (
-    <div className="space-y-5">
-      {/* Outer Awwwards Cinema Frame */}
-      <div className="cinema-stage rounded-3xl border border-white/[0.12] bg-[#05070c] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12),0_32px_90px_rgba(0,0,0,0.85)] overflow-hidden">
-        {/* Adaptive Device Top Chrome */}
-        <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-white/[0.08] bg-white/[0.025] text-xs font-mono">
-          <div className="flex items-center gap-2 min-w-0">
-            <span className="w-2.5 h-2.5 rounded-full bg-rose-400/80 shrink-0" />
-            <span className="w-2.5 h-2.5 rounded-full bg-amber-400/80 shrink-0" />
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400/80 shrink-0" />
-            <span className="ml-2 text-zinc-200 truncate flex items-center gap-1.5">
-              {track === 'desktop' ? (
-                <Monitor className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-              ) : (
-                <Globe className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-              )}
-              <span className="truncate">{tabCopy.chromeTitle}</span>
-            </span>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/30 text-emerald-300 text-[11px] font-semibold">
-              <ShieldCheck className="w-3.5 h-3.5" />
-              <span>{tabCopy.chromeStatus}</span>
-            </span>
-            <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.1] text-zinc-300 text-[11px]">
-              <Webcam className="w-3.5 h-3.5 text-sky-300" />
-              <span>{tabCopy.chromeMeta}</span>
-            </span>
-          </div>
+    <div className="gb-iridescent-card gb-iridescent-beam rounded-3xl overflow-hidden">
+      {/* Top Apple-Grade Chrome Bar */}
+      <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-white/[0.08] bg-white/[0.02] text-xs font-mono">
+        <div className="flex items-center gap-2 min-w-0">
+          <span className="w-2.5 h-2.5 rounded-full bg-zinc-600 shrink-0" />
+          <span className="w-2.5 h-2.5 rounded-full bg-zinc-600 shrink-0" />
+          <span className="w-2.5 h-2.5 rounded-full bg-emerald-400/90 shrink-0" />
+          <span className="ml-2 text-zinc-200 truncate flex items-center gap-1.5">
+            {track === 'desktop' ? (
+              <Monitor className="w-3.5 h-3.5 text-sky-400 shrink-0" />
+            ) : (
+              <Globe className="w-3.5 h-3.5 text-violet-400 shrink-0" />
+            )}
+            <span className="truncate">{tabCopy.chromeTitle}</span>
+          </span>
         </div>
 
-        {/* Hidden File Picker for Instant Local Video Preview */}
+        <div className="flex items-center gap-2 flex-wrap">
+          <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/25 text-emerald-200 text-[11px] font-semibold">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <span>{tabCopy.chromeStatus}</span>
+          </span>
+          <span className="hidden md:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-white/[0.04] border border-white/[0.08] text-zinc-300 text-[11px]">
+            <Webcam className="w-3.5 h-3.5 text-zinc-400" />
+            <span>{tabCopy.chromeMeta}</span>
+          </span>
+          {isDevTester && (
+            <button
+              type="button"
+              onClick={() => fileInputRef.current?.click()}
+              className="gb-apple-pill px-2.5 py-1 rounded-full text-zinc-100 text-[11px] gap-1.5"
+            >
+              <Upload className="w-3 h-3 text-sky-300" />
+              <span>{ui.posterSelectBtn}</span>
+            </button>
+          )}
+        </div>
+      </div>
+
+      {isDevTester && (
         <input
           ref={fileInputRef}
           type="file"
@@ -362,246 +908,230 @@ function TrackStagePanel({
           onChange={handleFileChange}
           className="hidden"
         />
+      )}
 
-        {/* 16:9 Video Cinema Viewport */}
-        <div
-          ref={stageRef}
-          onDragEnter={(e) => {
-            e.preventDefault();
-            setIsDraggingOver(true);
-          }}
-          onDragOver={(e) => {
-            e.preventDefault();
-            setIsDraggingOver(true);
-          }}
-          onDragLeave={() => setIsDraggingOver(false)}
-          onDrop={handleDrop}
-          className={`relative w-full bg-[#04060b] overflow-hidden ${
-            showRealPlayer ? 'aspect-video' : 'min-h-[440px] sm:min-h-0 sm:aspect-video'
-          }`}
-        >
-          {/* Drag-and-Drop Overlay */}
-          {isDraggingOver && (
-            <div className="absolute inset-0 z-40 bg-emerald-950/80 backdrop-blur-md border-2 border-dashed border-emerald-400 flex flex-col items-center justify-center gap-3 text-center p-6">
-              <div className="w-14 h-14 rounded-2xl bg-emerald-400/20 border border-emerald-300/40 flex items-center justify-center">
-                <Upload className="w-7 h-7 text-emerald-300" />
-              </div>
-              <p className="font-display text-lg font-bold text-white">
-                {ui.dropActiveOverlay}
-              </p>
+      {/* Stage Viewport: Interactive Walkthrough OR 16:9 Overview Video Slot */}
+      <div
+        ref={stageRef}
+        onDragEnter={
+          isDevTester
+            ? (e) => {
+                e.preventDefault();
+                setIsDraggingOver(true);
+              }
+            : undefined
+        }
+        onDragOver={
+          isDevTester
+            ? (e) => {
+                e.preventDefault();
+                setIsDraggingOver(true);
+              }
+            : undefined
+        }
+        onDragLeave={isDevTester ? () => setIsDraggingOver(false) : undefined}
+        onDrop={isDevTester ? handleDrop : undefined}
+        className={`relative w-full bg-[#050507] overflow-hidden ${
+          viewMode === 'video' ? 'aspect-video flex items-center justify-center' : 'min-h-[380px] sm:min-h-[420px] lg:min-h-[455px] flex items-center'
+        }`}
+      >
+        {isDevTester && isDraggingOver && (
+          <div className="absolute inset-0 z-40 bg-black/90 border-2 border-dashed border-sky-400 flex flex-col items-center justify-center gap-3 text-center p-6">
+            <div className="w-12 h-12 rounded-2xl bg-sky-500/15 border border-sky-400/40 flex items-center justify-center">
+              <Upload className="w-6 h-6 text-sky-300" />
             </div>
-          )}
+            <p className="font-display text-base font-bold text-white">{ui.dropActiveOverlay}</p>
+            <button
+              type="button"
+              onClick={handleCopyPath}
+              className="gb-apple-pill px-3 py-1.5 rounded-xl text-xs font-mono text-sky-200 gap-2"
+            >
+              <code>{config.dropInPath}</code>
+              {copiedPath ? <Check className="w-3.5 h-3.5" /> : <Copy className="w-3.5 h-3.5" />}
+            </button>
+          </div>
+        )}
 
-          {showRealPlayer ? (
-            <>
-              <video
-                ref={videoRef}
-                width={config.width}
-                height={config.height}
-                preload="metadata"
-                playsInline
-                poster={isLocalPreview ? undefined : (serverPoster ?? undefined)}
-                {...({ loading: 'lazy' } as Record<string, string>)}
+        {showRealPlayer ? (
+          <>
+            <video
+              ref={videoRef}
+              width={config.width}
+              height={config.height}
+              preload="metadata"
+              playsInline
+              poster={isLocalPreview ? undefined : (serverPoster ?? undefined)}
+              {...({ loading: 'lazy' } as Record<string, string>)}
+              onClick={togglePlay}
+              onTimeUpdate={(e) => {
+                const t = e.currentTarget.currentTime;
+                setCurrentTime(t);
+                const matched = [...chapters].reverse().find((c) => t >= c.seconds);
+                if (matched) setActiveChapterId(matched.id);
+              }}
+              onLoadedMetadata={(e) => {
+                setDuration(e.currentTarget.duration || 0);
+              }}
+              onPlay={() => setIsPlaying(true)}
+              onPause={() => setIsPlaying(false)}
+              onEnded={() => setIsPlaying(false)}
+              onError={() => {
+                if (!isLocalPreview) setVideoLoadFailed(true);
+              }}
+              className="w-full h-full object-contain bg-black cursor-pointer"
+            />
+
+            {isDevTester && isLocalPreview && (
+              <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/80 border border-white/15 text-xs font-mono">
+                <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                <span className="text-zinc-200">{ui.localPreviewBadge}</span>
+                <button
+                  type="button"
+                  onClick={() => fileInputRef.current?.click()}
+                  className="gb-apple-pill ml-1 px-2 py-0.5 rounded-lg text-white text-xs"
+                >
+                  {ui.replaceVideoLabel}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => onResetLocalFile(track)}
+                  className="gb-apple-pill p-1 rounded-lg text-zinc-300 hover:text-white"
+                  aria-label={ui.resetVideoLabel}
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {!isPlaying && (
+              <button
+                type="button"
                 onClick={togglePlay}
-                onTimeUpdate={(e) => {
-                  const t = e.currentTarget.currentTime;
-                  setCurrentTime(t);
-                  const matched = [...chapters].reverse().find((c) => t >= c.seconds);
-                  if (matched) setActiveChapterId(matched.id);
-                }}
-                onLoadedMetadata={(e) => {
-                  setDuration(e.currentTarget.duration || 0);
-                }}
-                onPlay={() => setIsPlaying(true)}
-                onPause={() => setIsPlaying(false)}
-                onEnded={() => setIsPlaying(false)}
-                onError={() => {
-                  if (!isLocalPreview) setVideoLoadFailed(true);
-                }}
-                className="w-full h-full object-contain bg-black cursor-pointer"
+                aria-label={ui.playLabel}
+                className="gb-apple-primary absolute inset-0 m-auto w-16 h-16 sm:w-20 sm:h-20 rounded-full z-20"
+              >
+                <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-current ml-1" />
+              </button>
+            )}
+
+            {/* Apple Liquid Glass Player Dock */}
+            <div className="gb-apple-dock absolute inset-x-3 bottom-3 z-20 rounded-2xl px-3.5 py-2.5 flex items-center gap-3 text-xs font-mono text-white">
+              <button
+                type="button"
+                onClick={togglePlay}
+                aria-label={isPlaying ? ui.pauseLabel : ui.playLabel}
+                className="gb-apple-pill w-8 h-8 rounded-xl shrink-0"
+              >
+                {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
+              </button>
+
+              <span className="tabular-nums text-zinc-200 shrink-0">
+                {formatMediaTime(currentTime)} <span className="text-zinc-500">/</span>{' '}
+                {formatMediaTime(duration)}
+              </span>
+
+              <input
+                type="range"
+                aria-label="Seek video timeline"
+                min={0}
+                max={duration > 0 ? duration : 100}
+                step={0.1}
+                value={Math.min(currentTime, duration || 100)}
+                onChange={(e) => handleSeek(Number(e.target.value))}
+                className="flex-1 accent-sky-400 cursor-pointer h-1.5"
               />
 
-              {/* Top-Right Local Preview Badge & Replace */}
-              {isLocalPreview && (
-                <div className="absolute top-3 right-3 z-20 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl bg-black/75 border border-white/15 backdrop-blur-xl text-xs font-mono">
-                  <span className="w-2 h-2 rounded-full bg-emerald-400" />
-                  <span className="text-zinc-200">{ui.localPreviewBadge}</span>
-                  <button
-                    type="button"
-                    onClick={() => fileInputRef.current?.click()}
-                    className="ml-1 px-2 py-0.5 rounded-lg bg-white/10 hover:bg-white/20 text-white transition-colors cursor-pointer"
-                  >
-                    {ui.replaceVideoLabel}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => onResetLocalFile(track)}
-                    className="p-1 rounded-lg hover:bg-white/15 text-zinc-300 hover:text-white transition-colors cursor-pointer"
-                    aria-label={ui.resetVideoLabel}
-                    title={ui.resetVideoLabel}
-                  >
-                    <RotateCcw className="w-3.5 h-3.5" />
-                  </button>
+              <button
+                type="button"
+                onClick={cyclePlaybackRate}
+                className="gb-apple-pill px-2.5 py-1 rounded-lg tabular-nums shrink-0 text-xs"
+                title="Playback speed"
+              >
+                {PLAYBACK_RATES[rateIndex]}x
+              </button>
+
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={isMuted ? ui.unmuteLabel : ui.muteLabel}
+                className="gb-apple-pill w-8 h-8 rounded-xl shrink-0"
+              >
+                {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
+              </button>
+
+              <button
+                type="button"
+                onClick={handleFullscreen}
+                aria-label={ui.fullscreenLabel}
+                className="gb-apple-pill w-8 h-8 rounded-xl shrink-0"
+              >
+                <Maximize2 className="w-4 h-4" />
+              </button>
+            </div>
+          </>
+        ) : showEmptyVideoSlot ? (
+          <div className="relative w-full h-full flex flex-col items-center justify-center text-center p-6 sm:p-10">
+            <div
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_60%_50%_at_50%_45%,rgba(48,128,255,0.12),rgba(141,84,255,0.08)_45%,transparent_75%)]"
+            />
+            <div className="relative z-10 max-w-lg space-y-4">
+              <div className="gb-apple-pill mx-auto w-14 h-14 rounded-2xl gb-iridescent-beam">
+                <Film className="w-6 h-6 text-sky-300" />
+              </div>
+              <div className="space-y-1.5">
+                <div className="text-[11px] font-mono uppercase tracking-wider text-sky-300">
+                  {ui.posterSpecs}
                 </div>
-              )}
-
-              {/* Center Play Button Overlay when Paused */}
-              {!isPlaying && (
-                <button
-                  type="button"
-                  onClick={togglePlay}
-                  aria-label={ui.playLabel}
-                  className="absolute inset-0 m-auto w-20 h-20 rounded-full bg-white/95 hover:bg-white text-zinc-950 flex items-center justify-center shadow-[0_0_50px_rgba(255,255,255,0.35)] transition-transform hover:scale-105 active:scale-95 cursor-pointer z-20"
-                >
-                  <Play className="w-8 h-8 fill-zinc-950 ml-1" />
-                </button>
-              )}
-
-              {/* Bottom Glass Cinema Control Dock */}
-              <div className="absolute inset-x-3 bottom-3 z-20 rounded-2xl bg-black/75 border border-white/15 backdrop-blur-2xl px-3.5 py-2.5 flex items-center gap-3 text-xs font-mono text-white">
-                <button
-                  type="button"
-                  onClick={togglePlay}
-                  aria-label={isPlaying ? ui.pauseLabel : ui.playLabel}
-                  className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                >
-                  {isPlaying ? <Pause className="w-4 h-4" /> : <Play className="w-4 h-4 ml-0.5" />}
-                </button>
-
-                <span className="tabular-nums text-zinc-200 shrink-0">
-                  {formatMediaTime(currentTime)} <span className="text-zinc-500">/</span>{' '}
-                  {formatMediaTime(duration)}
-                </span>
-
-                <input
-                  type="range"
-                  aria-label="Seek video timeline"
-                  min={0}
-                  max={duration > 0 ? duration : 100}
-                  step={0.1}
-                  value={Math.min(currentTime, duration || 100)}
-                  onChange={(e) => handleSeek(Number(e.target.value))}
-                  className="flex-1 accent-emerald-400 cursor-pointer h-1.5"
-                />
-
-                <button
-                  type="button"
-                  onClick={cyclePlaybackRate}
-                  className="px-2 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-zinc-200 hover:text-white transition-colors cursor-pointer tabular-nums shrink-0"
-                  title="Playback speed"
-                >
-                  {PLAYBACK_RATES[rateIndex]}x
-                </button>
-
-                <button
-                  type="button"
-                  onClick={toggleMute}
-                  aria-label={isMuted ? ui.unmuteLabel : ui.muteLabel}
-                  className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                >
-                  {isMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
-                </button>
-
-                <button
-                  type="button"
-                  onClick={handleFullscreen}
-                  aria-label={ui.fullscreenLabel}
-                  className="w-8 h-8 rounded-xl bg-white/10 hover:bg-white/20 flex items-center justify-center transition-colors cursor-pointer shrink-0"
-                >
-                  <Maximize2 className="w-4 h-4" />
-                </button>
-              </div>
-            </>
-          ) : (
-            /* Finished Awwwards Product Cinema Poster when user hasn't dropped the .mp4 yet */
-            <div className="relative w-full h-full flex flex-col justify-between p-4 sm:p-8">
-              {/* Atmospheric Background Grid & Radial Mesh */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-[radial-gradient(ellipse_75%_60%_at_50%_40%,rgba(16,185,129,0.14),rgba(56,189,248,0.08)_45%,transparent_75%)]"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 bg-grid opacity-55"
-              />
-
-              <CinemaPosterArtwork track={track} />
-
-              {/* Top Tag */}
-              <div className="relative z-10 flex items-center justify-between gap-2 text-xs font-mono">
-                <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-black/70 border border-white/15 text-zinc-200 backdrop-blur-md">
-                  <Film className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>{ui.posterSpecs}</span>
-                </span>
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-white transition-colors cursor-pointer backdrop-blur-md"
-                >
-                  <Upload className="w-3.5 h-3.5 text-emerald-300" />
-                  <span>{ui.posterSelectBtn}</span>
-                </button>
-              </div>
-
-              {/* Center Focal Point */}
-              <div className="relative z-10 my-auto max-w-xl mx-auto text-center px-4 py-5 rounded-3xl bg-black/75 border border-white/15 backdrop-blur-2xl shadow-[0_24px_70px_rgba(0,0,0,0.85)]">
-                <button
-                  type="button"
-                  onClick={() => fileInputRef.current?.click()}
-                  className="group mx-auto mb-4 w-16 h-16 sm:w-20 sm:h-20 rounded-full bg-white text-zinc-950 flex items-center justify-center shadow-[0_0_45px_rgba(52,211,153,0.35)] hover:scale-105 active:scale-95 transition-transform cursor-pointer"
-                  aria-label={ui.posterPreviewBtn}
-                >
-                  <Play className="w-7 h-7 sm:w-8 sm:h-8 fill-zinc-950 ml-1" />
-                </button>
-
-                <h3 className="font-display text-lg sm:text-2xl font-bold text-white tracking-tight">
+                <h3 className="font-display text-lg sm:text-2xl font-bold gb-display-heading">
                   {tabCopy.posterHeadline}
                 </h3>
-                <p className="mt-2 text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
                   {tabCopy.posterDesc}
                 </p>
-
-                <div className="mt-4 pt-3.5 border-t border-white/10 flex flex-col items-center gap-2">
-                  <span className="text-[11px] font-mono text-zinc-400">
-                    {ui.posterDropHint}
-                  </span>
-                  <button
-                    type="button"
-                    onClick={handleCopyPath}
-                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/15 text-xs font-mono text-emerald-300 transition-colors cursor-pointer"
-                    title={ui.copyPathLabel}
-                  >
-                    <code>{config.dropInPath}</code>
-                    {copiedPath ? (
-                      <Check className="w-3.5 h-3.5 text-emerald-400" />
-                    ) : (
-                      <Copy className="w-3.5 h-3.5 text-zinc-300" />
-                    )}
-                    <span className="text-[11px] text-zinc-300">
-                      {copiedPath ? ui.copiedPathLabel : ui.copyPathLabel}
-                    </span>
-                  </button>
-                </div>
               </div>
-
-              <div className="relative z-10 hidden sm:flex items-center justify-center text-[11px] font-mono text-zinc-400">
-                <span>16:9 Cinema Frame · Drop .mp4 / .webm above to test immediately</span>
+              <div className="flex flex-wrap items-center justify-center gap-2.5 pt-1">
+                <button
+                  type="button"
+                  onClick={() => onChangeViewMode('interactive')}
+                  className="gb-apple-primary px-4 py-2 rounded-xl text-xs gap-2"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>{isUa ? 'Дивитися інтерактивні сцени' : 'Explore Interactive Scenes'}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleCopyPath}
+                  className="gb-apple-pill px-3.5 py-2 rounded-xl text-xs font-mono gap-2"
+                >
+                  {copiedPath ? <Check className="w-3.5 h-3.5 text-emerald-400" /> : <Copy className="w-3.5 h-3.5" />}
+                  <span>{copiedPath ? ui.copiedPathLabel : config.dropInPath}</span>
+                </button>
               </div>
             </div>
-          )}
-        </div>
+          </div>
+        ) : (
+          <InteractiveChapterStage
+            track={track}
+            chapterIndex={activeChapterIdx}
+            chapter={activeChapter}
+            tabCopy={tabCopy}
+            isUa={isUa}
+            onSwitchToVideo={() => onChangeViewMode('video')}
+          />
+        )}
       </div>
 
-      {/* 3-Column Interactive Chapter Strip */}
-      <div>
-        <div className="flex items-center justify-between gap-2 mb-3 px-1">
-          <span className="text-xs font-mono uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
-            <Sparkles className="w-3.5 h-3.5 text-emerald-400" />
-            <span>{ui.chaptersHeading}</span>
-          </span>
+      {/* Docked Interactive Chapter Rail */}
+      <div className="border-t border-white/[0.08] bg-[#09090b]">
+        <div className="h-[2px] w-full bg-white/[0.06] overflow-hidden">
+          <div
+            style={{ transform: `scaleX(${progressRatio})` }}
+            className="h-full w-full origin-left bg-gradient-to-r from-sky-400 via-violet-400 to-emerald-400 transition-transform duration-300 ease-out"
+          />
         </div>
 
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-3.5">
+        <div className="grid grid-cols-1 md:grid-cols-3 divide-y md:divide-y-0 md:divide-x divide-white/[0.08]">
           {chapters.map((chapter) => {
             const isActiveChapter = activeChapterId === chapter.id;
             return (
@@ -609,44 +1139,35 @@ function TrackStagePanel({
                 key={chapter.id}
                 type="button"
                 onClick={() => handleChapterClick(chapter)}
-                className={`bento-card text-left rounded-2xl p-4 sm:p-5 transition-all cursor-pointer ${
-                  isActiveChapter
-                    ? 'bg-white/[0.06] border-emerald-400/40 shadow-[inset_0_1px_0_rgba(255,255,255,0.16)]'
-                    : 'bg-white/[0.025] border-white/[0.09] hover:border-white/20'
+                className={`relative text-left p-4 sm:p-5 transition-colors cursor-pointer ${
+                  isActiveChapter ? 'bg-white/[0.05]' : 'hover:bg-white/[0.025]'
                 }`}
               >
-                <div className="flex items-center justify-between gap-2 mb-2 text-xs font-mono">
-                  <span className="text-emerald-300 font-semibold">{chapter.number}</span>
-                  <span className="px-2 py-0.5 rounded-md bg-white/[0.06] border border-white/10 text-zinc-300 tabular-nums">
+                <div className="flex items-center justify-between gap-2 mb-1.5 text-xs font-mono">
+                  <span className="inline-flex items-center gap-2">
+                    <span
+                      className={`w-1.5 h-1.5 rounded-full ${
+                        isActiveChapter
+                          ? 'bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.85)]'
+                          : 'bg-zinc-600'
+                      }`}
+                    />
+                    <span className={isActiveChapter ? 'text-white font-semibold' : 'text-zinc-400'}>
+                      {chapter.number}
+                    </span>
+                  </span>
+                  <span className="px-2 py-0.5 rounded bg-white/[0.05] border border-white/[0.08] text-zinc-300 tabular-nums text-[11px]">
                     {chapter.timeLabel}
                   </span>
                 </div>
-                <div className="font-display text-sm sm:text-base font-bold text-white tracking-tight mb-1">
+                <div className="font-display text-sm font-bold text-[#FAFAFA] tracking-tight mb-1">
                   {chapter.title}
                 </div>
-                <p className="text-xs text-zinc-400 leading-relaxed">{chapter.desc}</p>
+                <p className="text-xs text-zinc-300 leading-relaxed line-clamp-2">{chapter.desc}</p>
               </button>
             );
           })}
         </div>
-      </div>
-
-      {/* Platform Action Summary Bar */}
-      <div className="bento-card rounded-2xl px-5 py-4 flex flex-col sm:flex-row items-center justify-between gap-3">
-        <div className="flex items-center gap-3 text-xs sm:text-sm text-zinc-300">
-          <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 border border-emerald-400/25 font-mono text-xs text-emerald-300 font-semibold">
-            {tabCopy.badge}
-          </span>
-          <span>{tabCopy.chromeMeta}</span>
-        </div>
-        <Link
-          href={tabCopy.ctaHref}
-          data-magnetic
-          className="w-full sm:w-auto inline-flex items-center justify-center gap-2 px-5 py-2.5 rounded-xl bg-white hover:bg-zinc-100 text-zinc-950 font-bold text-xs sm:text-sm transition-colors shadow-[0_0_24px_rgba(255,255,255,0.18)]"
-        >
-          <span>{tabCopy.ctaLabel}</span>
-          <ArrowRight className="w-4 h-4" />
-        </Link>
       </div>
     </div>
   );
@@ -659,9 +1180,12 @@ interface ServerVideoAvailability {
 
 export function ProductVideoShowcase() {
   const { locale } = useLocale();
+  const isUa = locale === 'ua';
   const { ui, chapterLocale } = getDemoVideoCopy(locale);
 
   const [activeTrack, setActiveTrack] = useState<DemoVideoTrackId>('desktop');
+  const [viewMode, setViewMode] = useState<ShowcaseViewMode>('interactive');
+  const [isDevTester, setIsDevTester] = useState(false);
   const [serverVideos, setServerVideos] = useState<
     Record<DemoVideoTrackId, ServerVideoAvailability>
   >({
@@ -686,7 +1210,15 @@ export function ProductVideoShowcase() {
     web: null,
   });
 
-  // Auto-detect dropped files in public/videos/demos/ via API without triggering 404 errors
+  useEffect(() => {
+    if (process.env.NODE_ENV === 'development' && typeof window !== 'undefined') {
+      const params = new URLSearchParams(window.location.search);
+      if (params.has('debug') || params.has('preview')) {
+        setIsDevTester(true);
+      }
+    }
+  }, []);
+
   useEffect(() => {
     let cancelled = false;
 
@@ -709,7 +1241,7 @@ export function ProductVideoShowcase() {
           },
         });
       } catch {
-        // Ignore transient network errors during availability check
+        // Ignore transient network errors
       }
     }
 
@@ -720,7 +1252,6 @@ export function ProductVideoShowcase() {
     };
   }, []);
 
-  // Revoke any local blob object URLs on unmount
   useEffect(() => {
     const urls = localUrlsRef.current;
     return () => {
@@ -732,7 +1263,6 @@ export function ProductVideoShowcase() {
     };
   }, []);
 
-  // Sync tab state when browser find-in-page matches inside a hidden="until-found" panel
   useEffect(() => {
     const cleanups: Array<() => void> = [];
     (['desktop', 'web'] as DemoVideoTrackId[]).forEach((track) => {
@@ -760,21 +1290,23 @@ export function ProductVideoShowcase() {
     setLocalVideos((prev) => ({ ...prev, [track]: null }));
   }, []);
 
-  // Selection by activation keyboard support (ArrowLeft/Right/Home/End move focus; Enter/Space activate)
-  const handleTabKeyDown = useCallback((e: React.KeyboardEvent<HTMLButtonElement>, current: DemoVideoTrackId) => {
-    const order: DemoVideoTrackId[] = ['desktop', 'web'];
-    const idx = order.indexOf(current);
-    let nextIdx: number | null = null;
-    if (e.key === 'ArrowRight') nextIdx = (idx + 1) % order.length;
-    else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + order.length) % order.length;
-    else if (e.key === 'Home') nextIdx = 0;
-    else if (e.key === 'End') nextIdx = order.length - 1;
+  const handleTabKeyDown = useCallback(
+    (e: React.KeyboardEvent<HTMLButtonElement>, current: DemoVideoTrackId) => {
+      const order: DemoVideoTrackId[] = ['desktop', 'web'];
+      const idx = order.indexOf(current);
+      let nextIdx: number | null = null;
+      if (e.key === 'ArrowRight') nextIdx = (idx + 1) % order.length;
+      else if (e.key === 'ArrowLeft') nextIdx = (idx - 1 + order.length) % order.length;
+      else if (e.key === 'Home') nextIdx = 0;
+      else if (e.key === 'End') nextIdx = order.length - 1;
 
-    if (nextIdx !== null) {
-      e.preventDefault();
-      tabRefs.current[order[nextIdx]]?.focus();
-    }
-  }, []);
+      if (nextIdx !== null) {
+        e.preventDefault();
+        tabRefs.current[order[nextIdx]]?.focus();
+      }
+    },
+    []
+  );
 
   const tracks: DemoVideoTrackId[] = ['desktop', 'web'];
 
@@ -784,26 +1316,27 @@ export function ProductVideoShowcase() {
       className="relative py-16 sm:py-24 px-4 sm:px-6 border-t border-white/[0.06] scroll-mt-24"
     >
       <div className="max-w-6xl mx-auto">
-        {/* Header */}
-        <div className="text-center max-w-3xl mx-auto mb-10">
-          <div className="inline-flex items-center gap-2 px-3.5 py-1 rounded-full bg-white/[0.05] border border-white/[0.12] text-xs font-mono text-zinc-200 mb-4">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
-            <span>{ui.badge}</span>
+        <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-6 mb-9">
+          <div className="max-w-2xl">
+            <div className="gb-apple-pill px-3 py-1 rounded-full text-[11px] font-mono text-zinc-200 mb-4 gap-2">
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+              <span>{ui.badge}</span>
+            </div>
+            <h2 className="font-display text-3xl sm:text-5xl font-extrabold tracking-[-0.035em] leading-[1.05] gb-display-heading">
+              {ui.title}
+            </h2>
+            <p className="mt-3.5 text-sm sm:text-base text-zinc-300 leading-relaxed">
+              {ui.subtitle}
+            </p>
           </div>
-          <h2 className="font-display text-3xl sm:text-5xl font-extrabold tracking-tight text-white">
-            {ui.title}
-          </h2>
-          <p className="mt-4 text-sm sm:text-base text-zinc-300 leading-relaxed">
-            {ui.subtitle}
-          </p>
 
-          {/* Accessible Single-Row Tablist (Desktop App vs Web Workspace) */}
-          <div className="mt-7 flex justify-center">
+          <div className="flex flex-col sm:flex-row lg:flex-col items-start lg:items-end gap-2.5 shrink-0">
+            {/* Track Switcher: Desktop App / Web Workspace */}
             <div
               role="tablist"
               aria-label={ui.tablistLabel}
               {...({ focusgroup: 'tablist nomemory' } as Record<string, string>)}
-              className="inline-flex flex-nowrap overflow-x-auto max-w-full items-center gap-1 p-1.5 rounded-2xl bg-[#0b0d13]/90 border border-white/12 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]"
+              className="gb-apple-dock inline-flex flex-nowrap overflow-x-auto max-w-full items-center gap-1 p-1 rounded-2xl"
             >
               {tracks.map((track) => {
                 const isSelected = activeTrack === track;
@@ -822,22 +1355,22 @@ export function ProductVideoShowcase() {
                     {...(isSelected ? ({ focusgroupstart: '' } as Record<string, string>) : {})}
                     onClick={() => setActiveTrack(track)}
                     onKeyDown={(e) => handleTabKeyDown(e, track)}
-                    className={`gb-tab-trigger relative flex-none inline-flex items-center gap-2 px-3 sm:px-5 py-2 sm:py-2.5 rounded-xl text-xs sm:text-sm font-mono transition-colors cursor-pointer whitespace-nowrap ${
-                      isSelected ? 'text-zinc-950 font-bold' : 'text-zinc-300 hover:text-white'
+                    className={`gb-tab-trigger relative flex-none inline-flex items-center gap-2 px-3.5 sm:px-4 py-2 rounded-xl text-xs font-mono transition-colors cursor-pointer whitespace-nowrap ${
+                      isSelected ? 'text-[#050507] font-bold' : 'text-zinc-300 hover:text-white'
                     }`}
                   >
                     {isSelected && (
                       <motion.span
                         layoutId="video-showcase-tab-pill"
                         transition={SPRING_SNAPPY}
-                        className="absolute inset-0 rounded-xl bg-white shadow-[0_0_24px_rgba(255,255,255,0.22)]"
+                        className="absolute inset-0 rounded-xl bg-white"
                       />
                     )}
                     <span className="relative z-10 inline-flex items-center gap-2">
                       {track === 'desktop' ? (
-                        <Monitor className="w-4 h-4 shrink-0" />
+                        <Monitor className="w-3.5 h-3.5 shrink-0" />
                       ) : (
-                        <Globe className="w-4 h-4 shrink-0" />
+                        <Globe className="w-3.5 h-3.5 shrink-0" />
                       )}
                       <span className="sm:hidden">{ui.tabs[track].shortLabel}</span>
                       <span className="hidden sm:inline">{ui.tabs[track].label}</span>
@@ -846,10 +1379,35 @@ export function ProductVideoShowcase() {
                 );
               })}
             </div>
+
+            {/* View Mode Switcher: Interactive Walkthrough vs Overview Video */}
+            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#09090b] border border-white/[0.1]">
+              {(
+                [
+                  { id: 'interactive' as const, label: ui.viewModes.interactive, Icon: Layers },
+                  { id: 'video' as const, label: ui.viewModes.video, Icon: Film },
+                ] as const
+              ).map((m) => {
+                const active = viewMode === m.id;
+                const Icon = m.Icon;
+                return (
+                  <button
+                    key={m.id}
+                    type="button"
+                    onClick={() => setViewMode(m.id)}
+                    className={`px-3 py-1.5 rounded-lg text-[11px] font-mono inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                      active ? 'gb-apple-primary' : 'text-zinc-400 hover:text-white'
+                    }`}
+                  >
+                    <Icon className="w-3 h-3" />
+                    <span>{m.label}</span>
+                  </button>
+                );
+              })}
+            </div>
           </div>
         </div>
 
-        {/* Single-Cell Grid Containing Tabpanels (Zero styling on panel element itself) */}
         <div className="grid grid-cols-1">
           {tracks.map((track) => {
             const isSelected = activeTrack === track;
@@ -871,7 +1429,11 @@ export function ProductVideoShowcase() {
                   config={cfg}
                   ui={ui}
                   chapters={cfg.chapters[chapterLocale]}
+                  viewMode={viewMode}
+                  onChangeViewMode={setViewMode}
                   isSelected={isSelected}
+                  isUa={isUa}
+                  isDevTester={isDevTester}
                   serverSrc={serverVideos[track].src}
                   serverPoster={serverVideos[track].poster}
                   localSrc={localVideos[track]}
@@ -886,3 +1448,4 @@ export function ProductVideoShowcase() {
     </section>
   );
 }
+export default ProductVideoShowcase;

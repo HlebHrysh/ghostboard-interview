@@ -13,11 +13,10 @@ import {
   Keyboard,
   ArrowRight,
   ShieldCheck,
-  Radio,
-  Volume2,
   Sparkles,
 } from 'lucide-react';
-import { motion, AnimatePresence } from 'framer-motion';
+import { motion } from 'framer-motion';
+import { getSystemPagesI18n } from '@/lib/systemPagesI18n';
 
 interface HealthData {
   ok: boolean;
@@ -39,7 +38,7 @@ interface PreFlightDiagnosticWidgetProps {
 }
 
 export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetProps) {
-  const isUa = locale === 'ua';
+  const dw = getSystemPagesI18n(locale).guideSections.diagnosticWidget;
 
   const [isRunningCheck, setIsRunningCheck] = useState(false);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
@@ -121,7 +120,7 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
 
       mediaStreamRef.current = stream;
       const audioTrack = stream.getAudioTracks()[0];
-      setMicDeviceName(audioTrack?.label || (isUa ? 'Вбудований мікрофон' : 'Default Microphone'));
+      setMicDeviceName(audioTrack?.label || dw.defaultMic);
 
       const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
@@ -197,25 +196,23 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
   const isHealthy = Boolean(healthData && (healthData.ok || healthData.status === 'healthy'));
 
   return (
-    <div className="relative overflow-hidden rounded-3xl border border-white/15 bg-gradient-to-br from-zinc-950 via-[#0d0f15] to-zinc-900/90 p-6 sm:p-8 shadow-2xl backdrop-blur-2xl">
-      {/* Background ambient mesh glow */}
-      <div className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-cyan-500/10 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-24 -left-24 h-64 w-64 rounded-full bg-violet-500/10 blur-3xl" />
+    <div className="surface-specular relative overflow-hidden rounded-3xl p-6 sm:p-8">
+      {/* Background crimson ambient mesh glow */}
+      <div className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-red-500/12 blur-3xl" />
+      <div className="pointer-events-none absolute -bottom-24 -left-24 h-64 w-64 rounded-full bg-rose-500/10 blur-3xl" />
 
       {/* Header bar */}
       <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-white/10">
         <div className="space-y-1">
-          <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-white/5 border border-white/10 text-cyan-400 font-mono text-[11px] font-bold tracking-wider uppercase">
-            <Zap className="w-3.5 h-3.5 fill-cyan-400" />
-            <span>{isUa ? '⚡ Інтерактивна діагностика' : '⚡ Live Diagnostic Pre-Flight'}</span>
+          <div className="gb-apple-pill px-3 py-1 rounded-full text-sky-200 font-mono text-[11px] font-bold tracking-wider uppercase gap-2">
+            <Zap className="w-3.5 h-3.5 text-sky-400" />
+            <span>{dw.badge}</span>
           </div>
-          <h2 className="text-xl sm:text-2xl font-black text-white tracking-tight flex items-center gap-2">
-            <span>{isUa ? 'Перевірка готовності за 10 секунд' : '10-Second Pre-Call Check'}</span>
+          <h2 className="text-xl sm:text-2xl font-black gb-display-heading tracking-tight flex items-center gap-2">
+            <span>{dw.title}</span>
           </h2>
           <p className="text-xs text-zinc-400 leading-relaxed max-w-xl">
-            {isUa
-              ? 'Протестуйте пінг до серверів ШІ, активність мікрофона браузера та реакцію гарячих клавіш перед дзвінком.'
-              : 'Verify AI stream ping latency, browser microphone clarity, and muscle-memory hotkeys before joining.'}
+            {dw.subtitle}
           </p>
         </div>
 
@@ -223,34 +220,30 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
           type="button"
           onClick={handleRunFullCheck}
           disabled={isRunningCheck}
-          className="relative inline-flex items-center justify-center gap-2.5 px-6 py-3 rounded-2xl bg-white hover:bg-zinc-100 text-black font-mono font-bold text-xs shadow-[0_0_25px_rgba(255,255,255,0.25)] transition-all cursor-pointer active:scale-95 disabled:opacity-50 shrink-0"
+          className="gb-apple-primary px-6 py-3 rounded-2xl font-mono text-xs gap-2.5 shrink-0"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isRunningCheck ? 'animate-spin' : ''}`} />
-          <span>
-            {isRunningCheck
-              ? (isUa ? 'Виконується перевірка...' : 'Testing...')
-              : (isUa ? 'Запустити тест за 1 клік' : 'Run 1-Click Test')}
-          </span>
+          <span>{isRunningCheck ? dw.runningBtn : dw.runBtn}</span>
         </button>
       </div>
 
       {/* 3 Core Interactive Diagnostic Panels */}
       <div className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-4 pt-6">
         {/* Panel 1: Server Latency & AI Health */}
-        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-white/20 transition-all flex flex-col justify-between">
+        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-red-500/30 transition-colors flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
               <span className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-cyan-400" />
-                {isUa ? 'Сервер & Затримка' : 'Server & Latency'}
+                <Activity className="w-3.5 h-3.5 text-red-400" />
+                {dw.serverLatencyLabel}
               </span>
               {latencyMs !== null && (
                 <span
                   className={`text-xs font-mono font-black px-2 py-0.5 rounded-full border ${
                     latencyMs < 90
-                      ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                      ? 'bg-red-500/15 text-rose-200 border-red-500/35'
                       : latencyMs < 250
-                      ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                      ? 'bg-white/10 text-zinc-200 border-white/20'
                       : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
                   }`}
                 >
@@ -261,16 +254,16 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
 
             <div className="space-y-2 text-xs">
               <div className="flex items-center justify-between text-zinc-300">
-                <span className="text-zinc-400 font-mono text-[11px]">API Health:</span>
+                <span className="text-zinc-400 font-mono text-[11px]">{dw.apiHealthLabel}</span>
                 <span className="font-mono font-semibold">
                   {healthData ? (
                     isHealthy ? (
-                      <span className="text-emerald-400 flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3" /> Ready (200)
+                      <span className="text-rose-200 flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3 text-red-400" /> {dw.readyStatus}
                       </span>
                     ) : (
-                      <span className="text-amber-400 flex items-center gap-1">
-                        <AlertCircle className="w-3 h-3" /> Degraded
+                      <span className="text-red-300 flex items-center gap-1">
+                        <AlertCircle className="w-3 h-3" /> {dw.degradedStatus}
                       </span>
                     )
                   ) : healthError ? (
@@ -282,12 +275,12 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
               </div>
 
               <div className="flex items-center justify-between text-zinc-300">
-                <span className="text-zinc-400 font-mono text-[11px]">Gemini 3.8 AI:</span>
+                <span className="text-zinc-400 font-mono text-[11px]">{dw.geminiLabel}</span>
                 <span className="font-mono text-xs">
                   {healthData?.aiConfigured ? (
-                    <span className="text-emerald-400">Підключено</span>
+                    <span className="text-rose-200">{dw.aiConnected}</span>
                   ) : healthData ? (
-                    <span className="text-zinc-400">Ключ з середовища</span>
+                    <span className="text-zinc-400">{dw.aiEnvKey}</span>
                   ) : (
                     <span className="text-zinc-500">—</span>
                   )}
@@ -295,12 +288,12 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
               </div>
 
               <div className="flex items-center justify-between text-zinc-300">
-                <span className="text-zinc-400 font-mono text-[11px]">Deepgram Nova-3:</span>
+                <span className="text-zinc-400 font-mono text-[11px]">{dw.deepgramLabel}</span>
                 <span className="font-mono text-xs">
                   {healthData?.sttConfigured ? (
-                    <span className="text-emerald-400">16kHz STT Ready</span>
+                    <span className="text-rose-200">{dw.sttReady}</span>
                   ) : healthData ? (
-                    <span className="text-zinc-400">Bridge Active</span>
+                    <span className="text-zinc-400">{dw.sttBridge}</span>
                   ) : (
                     <span className="text-zinc-500">—</span>
                   )}
@@ -314,36 +307,36 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
             onClick={runHealthCheck}
             className="mt-4 w-full py-1.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white font-mono text-[11px] transition-colors border border-white/5 flex items-center justify-center gap-1.5 cursor-pointer"
           >
-            <span>{isUa ? 'Перевірити пінг знову' : 'Ping Again'}</span>
+            <span>{dw.pingAgainBtn}</span>
           </button>
         </div>
 
         {/* Panel 2: Live Microphone Activity Meter */}
-        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-white/20 transition-all flex flex-col justify-between">
+        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-red-500/30 transition-colors flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
               <span className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Mic className="w-3.5 h-3.5 text-rose-400" />
-                {isUa ? 'Мікрофон браузера' : 'Microphone Stream'}
+                <Mic className="w-3.5 h-3.5 text-red-400" />
+                {dw.micStreamLabel}
               </span>
               <span
                 className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                   micStatus === 'active'
-                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30 animate-pulse'
+                    ? 'bg-red-500/15 text-rose-200 border-red-500/35 animate-pulse'
                     : micStatus === 'denied'
                     ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
                     : micStatus === 'requesting'
-                    ? 'bg-amber-500/10 text-amber-400 border-amber-500/30'
+                    ? 'bg-white/10 text-zinc-200 border-white/20'
                     : 'bg-white/5 text-zinc-400 border-white/10'
                 }`}
               >
                 {micStatus === 'active'
-                  ? (isUa ? 'Активний' : 'Active')
+                  ? dw.micStatusActive
                   : micStatus === 'denied'
-                  ? (isUa ? 'Заблоковано' : 'Denied')
+                  ? dw.micStatusDenied
                   : micStatus === 'requesting'
-                  ? (isUa ? 'Запит...' : 'Asking...')
-                  : (isUa ? 'Очікує' : 'Standby')}
+                  ? dw.micStatusRequesting
+                  : dw.micStatusStandby}
               </span>
             </div>
 
@@ -356,12 +349,12 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                 {/* Real-time Decibel / Volume Bar */}
                 <div className="space-y-1">
                   <div className="flex justify-between text-[10px] font-mono text-zinc-400">
-                    <span>{isUa ? 'Рівень вхідного сигналу:' : 'Input Volume:'}</span>
+                    <span>{dw.inputVolumeLabel}</span>
                     <span className="text-white font-bold">{audioVolume}%</span>
                   </div>
                   <div className="w-full h-3 rounded-full bg-zinc-900 border border-white/10 overflow-hidden p-0.5">
                     <motion.div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-500 via-cyan-400 to-violet-500"
+                      className="h-full rounded-full bg-gradient-to-r from-red-600 via-rose-400 to-white"
                       style={{ width: `${Math.max(4, audioVolume)}%` }}
                       transition={{ type: 'spring', damping: 20, stiffness: 300 }}
                     />
@@ -369,26 +362,20 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                 </div>
 
                 <p className="text-[10px] text-zinc-400 leading-tight">
-                  {audioVolume > 15
-                    ? (isUa ? '✅ Голос чітко розпізнається! Аудіопотік стабільний.' : '✅ Voice clearly detected! Stream stable.')
-                    : (isUa ? 'Говоріть у мікрофон, щоб побачити амплітуду.' : 'Speak into your mic to test levels.')}
+                  {audioVolume > 15 ? dw.voiceDetected : dw.speakToTest}
                 </p>
               </div>
             ) : micStatus === 'denied' ? (
               <div className="space-y-2 text-xs text-rose-300">
-                <p>{isUa ? 'Доступ до мікрофона заблоковано в браузері.' : 'Microphone permission blocked in browser.'}</p>
+                <p>{dw.micDeniedTitle}</p>
                 <p className="text-[10px] text-zinc-400">
-                  {isUa
-                    ? 'Натисніть на іконку замка в адресному рядку браузера та увімкніть мікрофон.'
-                    : 'Click the lock icon in your URL bar and allow microphone permissions.'}
+                  {dw.micDeniedHint}
                 </p>
               </div>
             ) : (
               <div className="space-y-2 text-xs text-zinc-400">
                 <p>
-                  {isUa
-                    ? 'Перевірте роботу мікрофона, щоб гарантувати точне розпізнавання питань інтервʼюера.'
-                    : 'Test your mic to guarantee accurate speech recognition during live calls.'}
+                  {dw.micPromptHint}
                 </p>
               </div>
             )}
@@ -402,42 +389,38 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
             {micStatus === 'active' ? (
               <>
                 <MicOff className="w-3 h-3 text-rose-400" />
-                <span>{isUa ? 'Зупинити мікрофон' : 'Stop Mic'}</span>
+                <span>{dw.stopMicBtn}</span>
               </>
             ) : (
               <>
-                <Mic className="w-3 h-3 text-emerald-400" />
-                <span>{isUa ? 'Увімкнути мікрофон' : 'Test Microphone'}</span>
+                <Mic className="w-3 h-3 text-red-400" />
+                <span>{dw.testMicBtn}</span>
               </>
             )}
           </button>
         </div>
 
         {/* Panel 3: Interactive Hotkey Trainer */}
-        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-white/20 transition-all flex flex-col justify-between">
+        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-red-500/30 transition-colors flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
               <span className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Keyboard className="w-3.5 h-3.5 text-violet-400" />
-                {isUa ? 'Тренажер гарячих клавіш' : 'Hotkey Muscle Trainer'}
+                <Keyboard className="w-3.5 h-3.5 text-red-400" />
+                {dw.hotkeyTrainerLabel}
               </span>
               <span
                 className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                   allKeysTested
-                    ? 'bg-emerald-500/10 text-emerald-400 border-emerald-500/30'
+                    ? 'bg-red-500/15 text-rose-200 border-red-500/35'
                     : 'bg-white/5 text-zinc-400 border-white/10'
                 }`}
               >
-                {allKeysTested
-                  ? (isUa ? '3 з 3 засвоєно' : '3/3 Practiced')
-                  : (isUa ? 'Натисніть клавіші' : 'Press keys')}
+                {allKeysTested ? dw.practicedAll : dw.pressKeysBadge}
               </span>
             </div>
 
             <p className="text-[11px] text-zinc-400 mb-3">
-              {isUa
-                ? 'Натисніть клавіші на клавіатурі прямо зараз, щоб випробувати перемикання HUD:'
-                : 'Press these keys on your physical keyboard to practice HUD controls:'}
+              {dw.hotkeyHint}
             </p>
 
             <div className="grid grid-cols-3 gap-2">
@@ -449,17 +432,17 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                   setTestedKeys((p) => ({ ...p, '1': true }));
                   setTimeout(() => setPressedKey((c) => (c === '1' ? null : c)), 300);
                 }}
-                className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
+                className={`p-2.5 rounded-xl border text-center transition-colors cursor-pointer ${
                   pressedKey === '1'
                     ? 'scale-95 bg-white text-black border-white shadow-[0_0_15px_rgba(255,255,255,0.4)]'
                     : testedKeys['1']
-                    ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300'
-                    : 'bg-white/5 border-white/10 text-zinc-300 hover:border-white/20'
+                    ? 'bg-red-950/30 border-red-500/40 text-rose-200'
+                    : 'bg-white/5 border-white/10 text-zinc-300 hover:border-red-500/30'
                 }`}
               >
                 <div className="font-mono text-sm font-black">1</div>
                 <div className="text-[9px] font-mono text-zinc-400 mt-0.5 leading-tight">
-                  {isUa ? 'Стелс HUD' : 'Stealth'}
+                  {dw.key1Label}
                 </div>
               </button>
 
@@ -471,17 +454,17 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                   setTestedKeys((p) => ({ ...p, '2': true }));
                   setTimeout(() => setPressedKey((c) => (c === '2' ? null : c)), 300);
                 }}
-                className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
+                className={`p-2.5 rounded-xl border text-center transition-colors cursor-pointer ${
                   pressedKey === '2'
                     ? 'scale-95 bg-white text-black border-white shadow-[0_0_15px_rgba(255,255,255,0.4)]'
                     : testedKeys['2']
-                    ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300'
-                    : 'bg-white/5 border-white/10 text-zinc-300 hover:border-white/20'
+                    ? 'bg-red-950/30 border-red-500/40 text-rose-200'
+                    : 'bg-white/5 border-white/10 text-zinc-300 hover:border-red-500/30'
                 }`}
               >
                 <div className="font-mono text-sm font-black">2</div>
                 <div className="text-[9px] font-mono text-zinc-400 mt-0.5 leading-tight">
-                  {isUa ? 'Пауза HUD' : 'Freeze'}
+                  {dw.key2Label}
                 </div>
               </button>
 
@@ -493,24 +476,24 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                   setTestedKeys((p) => ({ ...p, Space: true }));
                   setTimeout(() => setPressedKey((c) => (c === 'Space' ? null : c)), 300);
                 }}
-                className={`p-2.5 rounded-xl border text-center transition-all cursor-pointer ${
+                className={`p-2.5 rounded-xl border text-center transition-colors cursor-pointer ${
                   pressedKey === 'Space'
                     ? 'scale-95 bg-white text-black border-white shadow-[0_0_15px_rgba(255,255,255,0.4)]'
                     : testedKeys['Space']
-                    ? 'bg-emerald-950/20 border-emerald-500/30 text-emerald-300'
-                    : 'bg-white/5 border-white/10 text-zinc-300 hover:border-white/20'
+                    ? 'bg-red-950/30 border-red-500/40 text-rose-200'
+                    : 'bg-white/5 border-white/10 text-zinc-300 hover:border-red-500/30'
                 }`}
               >
                 <div className="font-mono text-sm font-black">Space</div>
                 <div className="text-[9px] font-mono text-zinc-400 mt-0.5 leading-tight">
-                  {isUa ? 'Голос' : 'Voice'}
+                  {dw.keySpaceLabel}
                 </div>
               </button>
             </div>
           </div>
 
           <div className="mt-3 text-[10px] font-mono text-zinc-500 text-center">
-            {isUa ? 'Працює без перехоплення фокусу в інпутах' : 'Works globally during active interviews'}
+            {dw.hotkeyFooterNote}
           </div>
         </div>
       </div>
@@ -518,28 +501,24 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
       {/* Footer Call to Action Strip */}
       <div className="relative z-10 mt-6 pt-4 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-2 text-zinc-400">
-          <ShieldCheck className="w-4 h-4 text-emerald-400" />
-          <span>
-            {isUa
-              ? 'Ghostboard Stealth Bridge гарантує нульову видимість для Zoom / Google Meet.'
-              : 'Ghostboard Stealth Bridge guarantees zero screen share footprint on Zoom/Meet.'}
-          </span>
+          <ShieldCheck className="w-4 h-4 text-red-400" />
+          <span>{dw.stealthBridgeNote}</span>
         </div>
 
         <div className="flex items-center gap-3">
           <Link
             href="/mock-interview"
-            className="inline-flex items-center gap-1.5 text-zinc-300 hover:text-white font-mono transition-colors"
+            className="gb-apple-pill px-3 py-1.5 rounded-xl text-zinc-200 font-mono gap-1.5"
           >
-            <span>{isUa ? 'Тренувати арену' : 'Practice Arena'}</span>
+            <span>{dw.practiceArenaBtn}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
           <Link
             href="/interview"
-            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-zinc-200 text-black font-mono font-bold transition-all shadow-sm"
+            className="gb-apple-primary px-3.5 py-1.5 rounded-xl font-mono gap-1.5"
           >
-            <Sparkles className="w-3.5 h-3.5 fill-black" />
-            <span>{isUa ? 'Увійти в Copilot' : 'Enter Copilot'}</span>
+            <Sparkles className="w-3.5 h-3.5" />
+            <span>{dw.enterCopilotBtn}</span>
           </Link>
         </div>
       </div>

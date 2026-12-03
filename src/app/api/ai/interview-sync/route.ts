@@ -3,6 +3,7 @@ import { syncStore } from '@/lib/interviewSyncStore';
 import { getSessionUser } from '@/lib/serverDb';
 import { checkRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
 import { logger } from '@/lib/logger';
+import { applyCompanionModifier, isCompanionModifierAction } from '@/app/api/companion/modifierHelper';
 
 const log = logger.child({ component: 'interview-sync' });
 
@@ -27,7 +28,6 @@ export async function GET(req: NextRequest) {
 
   const { searchParams } = new URL(req.url);
   const token =
-    searchParams.get('token') ||
     req.cookies.get('ghostboard_session')?.value ||
     req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
 
@@ -92,9 +92,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, success: true });
     }
 
-    const { searchParams } = new URL(req.url);
     const token =
-      searchParams.get('token') ||
       req.cookies.get('ghostboard_session')?.value ||
       req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
 
@@ -139,7 +137,10 @@ export async function POST(req: NextRequest) {
       active,
     } = body;
 
-    // Instant in-memory mutation (< 1ms)
+    let updatedActiveQA = null;
+    let modifierMeta: { regenerated: boolean; modifierDispatched: string; modelUsed?: string } | null = null;
+
+    // Instant in-memory mutation (< 1ms) or LLM modifier regeneration
     if (action === 'SYNC_ALL' && Array.isArray(qas)) {
       await syncStore.syncAll(qas, isCapturing, sessionDuration, activeId, sttStatus, userId);
     } else if (action === 'ADD_OR_UPDATE_QA' && qa) {
@@ -164,50 +165,24 @@ export async function POST(req: NextRequest) {
       await syncStore.setLiveTranscript(text, userId);
     } else if (action === 'STATUS' && typeof isCapturing === 'boolean') {
       await syncStore.setCapturingStatus(isCapturing, userId);
-    } else if (action === 'MAKE_CONCISE' || action === 'shorter') {
+    } else if (isCompanionModifierAction(action)) {
       const state = await syncStore.getState(userId);
-      const active = state.qas.find((q) => q.id === (activeId || state.activeId)) || state.qas[0];
+      const active =
+        state.qas.find((q) => q.id === (activeId || state.activeId)) || state.qas[0];
       if (active) {
-        const conciseQA = {
-          ...active,
-          startHook: active.startHook ? active.startHook.slice(0, 160) : active.quickAnswer?.slice(0, 160),
-          hints: (active.hints || []).slice(0, 2).map((h) => h.replace(/^[^:]+:\s*/, '• ')),
-          deliveryTip: '⚡ Режим "Коротше": говори тільки хук і 2 тези, уникай води.',
+        const res = await applyCompanionModifier({
+          action,
+          activeQA: active,
+          outputLanguage: outputLanguage || state.outputLanguage || 'uk',
+          helperLanguage: nativeLanguage || state.nativeLanguage || 'uk',
+        });
+        await syncStore.addOrUpdateQA(res.updatedQA, res.updatedQA.id, userId);
+        updatedActiveQA = res.updatedQA;
+        modifierMeta = {
+          regenerated: res.regenerated,
+          modifierDispatched: res.modifierDispatched,
+          modelUsed: res.modelUsed,
         };
-        await syncStore.addOrUpdateQA(conciseQA, conciseQA.id, userId);
-      }
-    } else if (action === 'SIMPLIFY' || action === 'simpler') {
-      const state = await syncStore.getState(userId);
-      const active = state.qas.find((q) => q.id === (activeId || state.activeId)) || state.qas[0];
-      if (active) {
-        const simpleQA = {
-          ...active,
-          quickAnswer: active.quickAnswer
-            ? `Простими словами: ${active.quickAnswer.replace(/^(В основі|З точки зору|Суть:)\s*/i, '')}`
-            : active.quickAnswer,
-          deliveryTip: '💡 Пояснюй на побутовій аналогії, уникай важкого академічного жаргону.',
-        };
-        await syncStore.addOrUpdateQA(simpleQA, simpleQA.id, userId);
-      }
-    } else if (action === 'SHOW_CODE' || action === 'code') {
-      const state = await syncStore.getState(userId);
-      const active = state.qas.find((q) => q.id === (activeId || state.activeId)) || state.qas[0];
-      if (active) {
-        const codeQA = {
-          ...active,
-          deliveryTip: '💻 Акцент на код: зверни увагу на структуру алгоритму та асимптотику.',
-        };
-        await syncStore.addOrUpdateQA(codeQA, codeQA.id, userId);
-      }
-    } else if (action === 'RE_ANGLE' || action === 're_angle') {
-      const state = await syncStore.getState(userId);
-      const active = state.qas.find((q) => q.id === (activeId || state.activeId)) || state.qas[0];
-      if (active) {
-        const reAngledQA = {
-          ...active,
-          deliveryTip: '🔄 Інший ракурс: підійди до питання через архітектурні trade-offs та альтернативи.',
-        };
-        await syncStore.addOrUpdateQA(reAngledQA, reAngledQA.id, userId);
       }
     } else if (action === 'CLEAR') {
       await syncStore.clear(userId);
@@ -226,6 +201,8 @@ export async function POST(req: NextRequest) {
       isFrozen: !!state.isFrozen,
       isPanic: !!state.isPanic,
       connectedDevices: state.connectedDevices,
+      ...(updatedActiveQA ? { updatedActiveQA } : {}),
+      ...(modifierMeta || {}),
     });
   } catch (err: unknown) {
     return NextResponse.json({ success: false, error: (err as { message?: string })?.message }, { status: 500 });

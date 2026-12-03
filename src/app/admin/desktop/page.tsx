@@ -135,16 +135,16 @@ export default function AdminDesktopFleet() {
   const getStateBadge = (state: string, isCapturing: boolean) => {
     if (state === "stealth") {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-red-500/15 text-red-300 border border-red-500/30">
+          <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
           STEALTH HUD
         </span>
       );
     }
     if (state === "ticker") {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-white/10 text-zinc-100 border border-red-500/25">
+          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
           TICKER STREAM
         </span>
       );
@@ -180,9 +180,9 @@ export default function AdminDesktopFleet() {
               <Laptop className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-2xl font-black font-mono tracking-tight text-white flex items-center gap-3">
+              <h1 className="text-2xl font-black font-mono tracking-tight gb-crimson-display flex items-center gap-3">
                 DESKTOP FLEET TELEMETRY
-                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-400 border border-emerald-500/30">
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/30 gb-solid-text" style={{ WebkitTextFillColor: 'currentColor' }}>
                   REALTIME
                 </span>
               </h1>
@@ -218,10 +218,10 @@ export default function AdminDesktopFleet() {
       {/* Top Metrics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Active Nodes */}
-        <div className="p-5 rounded-2xl bg-[#09090D] border border-white/[0.08] relative overflow-hidden">
+        <div className="p-5 rounded-2xl surface-specular relative overflow-hidden">
           <div className="flex items-center justify-between text-zinc-400 mb-2">
             <span className="text-xs font-mono uppercase tracking-wider">Active Nodes</span>
-            <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
+            <Radio className="w-4 h-4 text-red-400 animate-pulse" />
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-3xl font-black font-mono text-white">
@@ -231,8 +231,8 @@ export default function AdminDesktopFleet() {
               / {stats?.totalNodes || 0} всього
             </span>
           </div>
-          <div className="mt-3 flex items-center gap-2 text-[11px] font-mono text-emerald-400">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
+          <div className="mt-3 flex items-center gap-2 text-[11px] font-mono text-red-300">
+            <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
             <span>{stats?.onlineNodes ? "Підключення стабільні" : "Очікування клієнтів"}</span>
           </div>
         </div>
@@ -276,23 +276,51 @@ export default function AdminDesktopFleet() {
           </div>
         </div>
 
-        {/* Audio Latency */}
-        <div className="p-5 rounded-2xl bg-[#09090D] border border-white/[0.08] relative overflow-hidden">
-          <div className="flex items-center justify-between text-zinc-400 mb-2">
-            <span className="text-xs font-mono uppercase tracking-wider">Stream Latency</span>
-            <Volume2 className="w-4 h-4 text-amber-400" />
-          </div>
-          <div className="flex items-baseline gap-2">
-            <span className="text-3xl font-black font-mono text-amber-300">
-              {stats?.avgLatencyMs || 24}
-              <span className="text-sm font-normal text-zinc-500 ml-1">ms</span>
-            </span>
-          </div>
-          <div className="mt-3 text-[11px] font-mono text-emerald-400 flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5" />
-            <span>Deepgram Nova-3 PCM Stream</span>
-          </div>
-        </div>
+        {/* Audio Latency (computed strictly from active nodes with positive measured samples) */}
+        {(() => {
+          const onlineCount = stats?.onlineNodes ?? 0;
+          const activeLatencies =
+            onlineCount > 0
+              ? nodes
+                  .filter((n) => typeof n.audioLatencyMs === "number" && n.audioLatencyMs > 0)
+                  .map((n) => n.audioLatencyMs)
+              : [];
+          const measuredAvgLatencyMs =
+            activeLatencies.length > 0
+              ? Math.round(activeLatencies.reduce((sum, v) => sum + v, 0) / activeLatencies.length)
+              : null;
+
+          return (
+            <div className="p-5 rounded-2xl bg-[#09090D] border border-white/[0.08] relative overflow-hidden">
+              <div className="flex items-center justify-between text-zinc-400 mb-2">
+                <span className="text-xs font-mono uppercase tracking-wider">Stream Latency</span>
+                <Volume2 className="w-4 h-4 text-amber-400" />
+              </div>
+              <div className="flex items-baseline gap-2">
+                {measuredAvgLatencyMs !== null ? (
+                  <span className="text-3xl font-black font-mono text-amber-300">
+                    {measuredAvgLatencyMs}
+                    <span className="text-sm font-normal text-zinc-500 ml-1">ms</span>
+                  </span>
+                ) : (
+                  <span className="text-xl font-bold font-mono text-zinc-500">No data yet</span>
+                )}
+              </div>
+              <div className="mt-3 text-[11px] font-mono text-zinc-400 flex items-center gap-1.5">
+                <CheckCircle2
+                  className={`w-3.5 h-3.5 ${
+                    measuredAvgLatencyMs !== null ? "text-red-400" : "text-zinc-600"
+                  }`}
+                />
+                <span>
+                  {measuredAvgLatencyMs !== null
+                    ? "Measured Deepgram Nova-3 PCM Stream"
+                    : "Awaiting online desktop telemetry"}
+                </span>
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Filter and Search Bar */}
@@ -396,7 +424,7 @@ export default function AdminDesktopFleet() {
                         <div className="flex items-center gap-1.5">
                           <span
                             className={`w-2 h-2 rounded-full ${
-                              n.micStatus === "active" ? "bg-emerald-400" : "bg-zinc-500"
+                              n.micStatus === "active" ? "bg-red-500" : "bg-zinc-500"
                             }`}
                           />
                           <span className="text-zinc-300 uppercase text-[10px]">
@@ -407,7 +435,7 @@ export default function AdminDesktopFleet() {
 
                       <td className="py-3.5 px-4 text-zinc-400 text-[11px]">
                         {isOnline ? (
-                          <span className="text-emerald-400">{secondsAgo}с тому</span>
+                          <span className="text-red-300">{secondsAgo}с тому</span>
                         ) : (
                           <span className="text-zinc-600">Offline</span>
                         )}

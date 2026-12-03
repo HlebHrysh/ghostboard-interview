@@ -97,7 +97,10 @@ pub fn apply_linux_stealth(window: &WebviewWindow, enable: bool) -> Result<(), S
     // Hyprland integration: dispatch window properties without re-registering rules
     if crate::window::hyprland::is_hyprland() {
         if let Ok(pos) = window.outer_position() {
-            crate::window::hyprland::dispatch_hud_window_properties(pos.x, pos.y);
+            // hyprctl spawns must not block the UI thread.
+            std::thread::spawn(move || {
+                crate::window::hyprland::dispatch_hud_window_properties(pos.x, pos.y);
+            });
         }
     }
 
@@ -139,20 +142,105 @@ pub fn apply_linux_stealth(window: &WebviewWindow, enable: bool) -> Result<(), S
     Ok(())
 }
 
-/// Cross-platform stealth window dispatcher
+/// Honest description of what screen-share invisibility the current platform can deliver.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "camelCase")]
+pub struct StealthCapability {
+    /// `true` only when the OS/compositor really excludes the HUD from screen capture.
+    pub supported: bool,
+    /// Short machine-readable mechanism: `wda_excludefromcapture`, `nssharingnone`,
+    /// `hyprland_noscreenshare`, or `none`.
+    pub method: String,
+    /// Human-readable explanation suitable for display in the UI.
+    pub note: String,
+}
+
+/// Pure capability resolver (testable): `hyprland_noscreenshare` is the compositor-confirmed
+/// state of the Hyprland `noscreenshare` rule.
+pub fn resolve_stealth_capability(
+    os: &str,
+    hyprland: bool,
+    wayland: bool,
+    hyprland_noscreenshare: bool,
+) -> StealthCapability {
+    let cap = |supported: bool, method: &str, note: &str| StealthCapability {
+        supported,
+        method: method.to_string(),
+        note: note.to_string(),
+    };
+    match os {
+        "windows" => cap(
+            true,
+            "wda_excludefromcapture",
+            "Excluded from capture via SetWindowDisplayAffinity (Windows 10 2004+).",
+        ),
+        "macos" => cap(
+            true,
+            "nssharingnone",
+            "Excluded from capture via NSWindowSharingNone (best effort on macOS 15+).",
+        ),
+        "linux" if hyprland && hyprland_noscreenshare => cap(
+            true,
+            "hyprland_noscreenshare",
+            "Hidden from screen sharing by the Hyprland noscreenshare window rule.",
+        ),
+        "linux" if hyprland => cap(
+            false,
+            "none",
+            "Hyprland rejected the noscreenshare rule; the HUD may be visible when sharing.",
+        ),
+        "linux" if wayland => cap(
+            false,
+            "none",
+            "This Wayland compositor has no screen-share exclusion API; the HUD is visible when sharing the full screen.",
+        ),
+        "linux" => cap(
+            false,
+            "none",
+            "X11 has no screen-share exclusion API; the HUD is visible when sharing the full screen.",
+        ),
+        _ => cap(false, "none", "Screen-share invisibility is not supported on this platform."),
+    }
+}
+
+/// Capability of the running platform / compositor.
+pub fn stealth_capability() -> StealthCapability {
+    resolve_stealth_capability(
+        std::env::consts::OS,
+        crate::window::hyprland::is_hyprland(),
+        crate::window::hyprland::is_wayland(),
+        crate::window::hyprland::noscreenshare_active(),
+    )
+}
+
+/// Cross-platform stealth window dispatcher. All Win32 / AppKit mutations are dispatched onto
+/// the main thread. Returns whether screen-share invisibility is *actually* in effect: on
+/// platforms without an exclusion API this is `false` even when `enable` is `true`.
 pub fn apply_stealth(window: &WebviewWindow, enable: bool) -> Result<bool, String> {
     #[cfg(windows)]
     {
-        if let Ok(hwnd_raw) = window.hwnd() {
-            apply_windows_stealth(hwnd_raw.0 as isize, enable)?;
-        }
+        let win = window.clone();
+        let app = window.app_handle().clone();
+        crate::window::run_window_op_on_main_thread(&app, move || {
+            if let Ok(hwnd_raw) = win.hwnd() {
+                if let Err(e) = apply_windows_stealth(hwnd_raw.0 as isize, enable) {
+                    tracing::warn!(target: "ghostboard::window", "Windows stealth failed: {}", e);
+                }
+            }
+        })?;
     }
 
     #[cfg(target_os = "macos")]
     {
-        if let Ok(ns_win) = window.ns_window() {
-            apply_macos_stealth(ns_win as *mut c_void, enable)?;
-        }
+        let win = window.clone();
+        let app = window.app_handle().clone();
+        crate::window::run_window_op_on_main_thread(&app, move || {
+            if let Ok(ns_win) = win.ns_window() {
+                if let Err(e) = apply_macos_stealth(ns_win as *mut c_void, enable) {
+                    tracing::warn!(target: "ghostboard::window", "macOS stealth failed: {}", e);
+                }
+            }
+        })?;
     }
 
     #[cfg(target_os = "linux")]
@@ -160,5 +248,30 @@ pub fn apply_stealth(window: &WebviewWindow, enable: bool) -> Result<bool, Strin
         apply_linux_stealth(window, enable)?;
     }
 
-    Ok(enable)
+    Ok(enable && stealth_capability().supported)
+}
+
+#[cfg(test)]
+mod capability_tests {
+    use super::*;
+
+    #[test]
+    fn windows_and_macos_are_supported() {
+        assert!(resolve_stealth_capability("windows", false, false, false).supported);
+        assert!(resolve_stealth_capability("macos", false, false, false).supported);
+    }
+
+    #[test]
+    fn hyprland_requires_confirmed_rule() {
+        assert!(resolve_stealth_capability("linux", true, true, true).supported);
+        let c = resolve_stealth_capability("linux", true, true, false);
+        assert!(!c.supported && c.method == "none");
+    }
+
+    #[test]
+    fn other_linux_compositors_are_honestly_unsupported() {
+        assert!(!resolve_stealth_capability("linux", false, true, false).supported);
+        assert!(!resolve_stealth_capability("linux", false, false, false).supported);
+        assert!(!resolve_stealth_capability("freebsd", false, false, false).supported);
+    }
 }

@@ -17,28 +17,29 @@ export function LuminousBorderCard({
 }: LuminousBorderCardProps) {
   return (
     <div
-      className={`group relative overflow-hidden rounded-2xl bg-white/[0.05] p-px transition-all duration-300 hover:shadow-[0_0_30px_rgba(255,255,255,0.06)] ${className}`}
+      className={`group relative overflow-hidden rounded-2xl bg-white/[0.04] p-px transition-shadow duration-300 hover:shadow-[0_0_40px_rgba(48,128,255,0.14),0_0_24px_rgba(141,84,255,0.12)] ${className}`}
     >
-      {/* Animated rotating border beam (White-Silver monochrome) */}
+      {/* Animated rotating Iridescent Prism border beam */}
       {animated && (
         <div
-          className="pointer-events-none absolute -inset-[100%] z-0 opacity-0 transition-opacity duration-500 group-hover:opacity-100 animate-border-spin"
+          aria-hidden="true"
+          className="pointer-events-none absolute -inset-[100%] z-0 opacity-55 transition-opacity duration-500 group-hover:opacity-100 animate-border-spin"
           style={{
             background:
-              "conic-gradient(from 0deg at 50% 50%, transparent 0deg, transparent 300deg, rgba(255,255,255,0.7) 340deg, #ffffff 360deg)",
+              "conic-gradient(from 0deg at 50% 50%, transparent 0deg, transparent 215deg, rgba(255,89,89,0.72) 248deg, rgba(255,179,71,0.72) 272deg, rgba(0,210,148,0.82) 298deg, rgba(48,128,255,0.85) 324deg, rgba(141,84,255,0.85) 342deg, rgba(246,51,154,0.78) 354deg, transparent 360deg)",
           }}
         />
       )}
 
-      {/* Titanium 1px structural micro-border */}
-      <div className="absolute inset-0 z-[1] rounded-2xl border border-white/[0.08] pointer-events-none group-hover:border-white/[0.2] transition-colors" />
+      {/* Crystalline micro-border */}
+      <div className="absolute inset-0 z-[1] rounded-2xl border border-[var(--gb-border-subtle)] pointer-events-none group-hover:border-[var(--gb-border-highlight)] transition-colors" />
 
-      {/* Obsidian/Paper glass card body */}
-      <div className="relative z-[2] h-full w-full rounded-[15px] sg-glass-strong p-6 sm:p-8 backdrop-blur-xl flex flex-col justify-between">
+      {/* Obsidian glass card body */}
+      <div className="relative z-[2] h-full w-full rounded-[15px] bg-[#09090b] shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.16)] p-6 sm:p-8 flex flex-col justify-between">
         {badge && (
-          <div className="mb-4 inline-flex items-center gap-1.5 self-start rounded-full border border-white/10 bg-white/[0.03] px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-zinc-300">
-            <span className="h-1.5 w-1.5 rounded-full bg-white animate-pulse" />
-            {badge}
+          <div className="mb-4 inline-flex items-center gap-1.5 self-start rounded-full border border-[var(--gb-border-highlight)] bg-white/[0.06] px-3 py-1 font-mono text-[11px] uppercase tracking-wider text-zinc-100">
+            <span className="h-1.5 w-1.5 rounded-full bg-[#00d294] animate-pulse motion-reduce:animate-none" aria-hidden="true" />
+            <span>{badge}</span>
           </div>
         )}
         {children}

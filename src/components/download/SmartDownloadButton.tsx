@@ -2,6 +2,8 @@
 
 import React, { useState, useEffect } from 'react';
 import { Download, ChevronDown, Check, Apple, Monitor, Terminal } from 'lucide-react';
+import { useLocale } from '@/contexts/LocaleContext';
+import { getSystemPagesI18n } from '@/lib/systemPagesI18n';
 
 export type DetectedPlatform = 'mac-arm64' | 'mac-intel' | 'win' | 'linux';
 
@@ -55,6 +57,8 @@ const PLATFORMS: Record<DetectedPlatform, PlatformDetails> = {
 };
 
 export function SmartDownloadButton() {
+  const { locale } = useLocale();
+  const copy = getSystemPagesI18n(locale).smartDownloadButton;
   const [activePlatform, setActivePlatform] = useState<DetectedPlatform>('win');
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [isClient, setIsClient] = useState(false);
@@ -108,19 +112,19 @@ export function SmartDownloadButton() {
 
   return (
     <div className="relative inline-flex flex-col items-center">
-      <div className="flex items-center rounded-xl bg-white text-black p-1 shadow-2xl hover:shadow-[0_0_40px_rgba(255,255,255,0.25)] transition-all">
+      <div className="gb-apple-primary flex items-center rounded-2xl p-1">
         {/* Main 1-Click Download Button */}
         <a
           href={current.downloadUrl}
-          className="flex items-center gap-3 px-6 py-3.5 font-semibold text-sm transition-transform active:scale-[0.98]"
+          className="flex items-center gap-3 px-6 py-3 font-semibold text-sm transition-transform active:scale-[0.98] cursor-pointer"
         >
-          <Download className="w-5 h-5 text-black" />
+          <Download className="w-5 h-5" />
           <div className="text-left leading-tight">
-            <span className="block text-xs uppercase tracking-wider text-zinc-500 font-mono">
-              {isClient ? `Download for ${current.osName}` : 'Download Ghostboard'}
+            <span className="block text-xs uppercase tracking-wider opacity-70 font-mono">
+              {isClient ? copy.downloadForOs(current.osName) : copy.downloadGhostboard}
             </span>
-            <span className="text-base font-bold text-black font-sans">
-              {isClient ? `${current.osName} (${current.archName})` : 'Get Desktop App'}
+            <span className="text-base font-bold font-sans">
+              {isClient ? `${current.osName} (${current.archName})` : copy.getDesktopApp}
             </span>
           </div>
         </a>
@@ -129,18 +133,18 @@ export function SmartDownloadButton() {
         <button
           type="button"
           onClick={() => setDropdownOpen(!dropdownOpen)}
-          className="px-3 py-4 border-l border-zinc-200 hover:bg-zinc-100 rounded-r-lg transition-colors cursor-pointer"
-          title="Select other platforms"
+          className="px-3 py-4 border-l border-black/15 hover:opacity-80 rounded-r-xl transition-opacity cursor-pointer"
+          title={copy.selectOtherPlatforms}
         >
-          <ChevronDown className={`w-4 h-4 text-zinc-700 transition-transform ${dropdownOpen ? 'rotate-180' : ''}`} />
+          <ChevronDown className={`w-4 h-4 transition-transform ${dropdownOpen ? 'rotate-180' : ''}`} />
         </button>
       </div>
 
       {/* Dropdown Menu */}
       {dropdownOpen && (
-        <div className="absolute top-full mt-2 w-72 rounded-xl bg-zinc-950 border border-white/10 shadow-2xl p-2 z-50 text-left">
+        <div className="gb-apple-dock absolute top-full mt-2 w-72 rounded-2xl p-2 z-50 text-left">
           <div className="px-3 py-2 text-[11px] font-mono text-zinc-400 border-b border-white/[0.08]">
-            SELECT TARGET PLATFORM
+            {copy.selectTargetPlatform}
           </div>
           <div className="mt-1 space-y-1">
             {(Object.keys(PLATFORMS) as DetectedPlatform[]).map((key) => {
@@ -154,15 +158,15 @@ export function SmartDownloadButton() {
                     setActivePlatform(key);
                     setDropdownOpen(false);
                   }}
-                  className={`flex items-center justify-between px-3 py-2.5 rounded-lg text-xs font-mono transition-colors ${
-                    isSelected ? 'bg-white/15 text-white' : 'text-zinc-300 hover:bg-white/5 hover:text-white'
+                  className={`flex items-center justify-between px-3 py-2.5 rounded-xl text-xs font-mono transition-colors cursor-pointer ${
+                    isSelected ? 'bg-sky-500/15 text-sky-200 border border-sky-400/30' : 'text-zinc-300 hover:bg-white/5 hover:text-white border border-transparent'
                   }`}
                 >
                   <div className="flex items-center gap-2.5">
                     {p.icon}
                     <span>{p.label}</span>
                   </div>
-                  {isSelected && <Check className="w-3.5 h-3.5 text-white" />}
+                  {isSelected && <Check className="w-3.5 h-3.5 text-emerald-400" />}
                 </a>
               );
             })}

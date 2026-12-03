@@ -22,6 +22,7 @@
     "desktop:build:mac": "npm --prefix desktop run build:mac"
   },
   "dependencies": {
+    "@prisma/client": "^5.22.0",
     "@types/pdf-parse": "^1.1.5",
     "@types/qrcode": "^1.5.6",
     "@upstash/ratelimit": "^2.1.0",
@@ -36,16 +37,13 @@
     "resend": "^6.29.0",
     "sonner": "^2.0.8",
     "stripe": "^22.6.2",
-    "three": "^0.186.1",
     "zod": "^4.6.5"
   },
   "devDependencies": {
-    "@prisma/client": "^5.22.0",
     "@tailwindcss/postcss": "^4",
     "@types/node": "^20",
     "@types/react": "^19",
     "@types/react-dom": "^19",
-    "@types/three": "^0.186.0",
     "eslint": "^9",
     "eslint-config-next": "16.3.4",
     "prisma": "^5.22.0",

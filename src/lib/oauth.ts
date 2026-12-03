@@ -23,7 +23,9 @@ export function sanitizeRelativeRedirectPath(dest?: string | null, fallback = '/
     !trimmed.startsWith('/') ||
     trimmed.startsWith('//') ||
     trimmed.startsWith('/\\') ||
-    /[\r\n\0]/.test(trimmed)
+    trimmed.includes('\\') ||
+    // eslint-disable-next-line no-control-regex
+    /[\u0000-\u001F\u007F]/.test(trimmed)
   ) {
     return fallback;
   }

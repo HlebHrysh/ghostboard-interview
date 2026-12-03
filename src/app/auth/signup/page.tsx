@@ -19,6 +19,61 @@ import { LangDropdown } from "@/components/ui/LangDropdown";
 import { MonochromeStripesCanvas } from "@/components/ui/MonochromeStripesCanvas";
 import { useLocale } from "@/contexts/LocaleContext";
 import { getAuthTranslations } from "@/lib/authI18n";
+import { sanitizeRelativePath, sanitizeDesktopRedirectUri, buildDesktopRedirect } from "@/lib/redirectSafety";
+
+/**
+ * Binds a desktop handshake to the current browser session ONLY after explicit user
+ * consent. Auto-binding on page load let an attacker send a victim a link containing the
+ * attacker's own handshake ID and harvest the victim's desktop session token.
+ */
+function promptDesktopHandshakeBind(handshake: string, locale: string) {
+  toast(
+    locale === "ua" ? "Авторизувати десктоп-застосунок Ghostboard?" : "Authorize the Ghostboard desktop app?",
+    {
+      description:
+        locale === "ua"
+          ? "Підтверджуйте лише якщо ви щойно відкрили вхід із власного десктоп-застосунку."
+          : "Only confirm if you just started sign-in from your own desktop app.",
+      duration: 60000,
+      action: {
+        label: locale === "ua" ? "Авторизувати" : "Authorize",
+        onClick: () => {
+          fetch("/api/auth/desktop-bind", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ handshakeId: handshake }),
+          })
+            .then((r) => r.json())
+            .then((bindData) => {
+              if (bindData?.success && bindData?.token) {
+                toast.success(
+                  locale === "ua"
+                    ? "Десктоп успішно авторизовано! Можете повернутися до застосунку."
+                    : "Desktop app authorized! You can return to the application."
+                );
+                setTimeout(() => {
+                  window.location.href = `ghostboard://auth?token=${encodeURIComponent(bindData.token)}&handshake=${encodeURIComponent(handshake)}`;
+                }, 500);
+              }
+            })
+            .catch(() => {});
+        },
+      },
+    }
+  );
+}
+
+/** Requests a single-use exchange code for the desktop app (never put raw tokens in URLs). */
+async function fetchDesktopExchangeCode(): Promise<string | null> {
+  try {
+    const res = await fetch("/api/auth/desktop-token?mode=code", { method: "POST" });
+    if (!res.ok) return null;
+    const data = await res.json();
+    return typeof data?.code === "string" ? data.code : null;
+  } catch {
+    return null;
+  }
+}
 
 export default function SignupPage() {
   const router = useRouter();
@@ -65,25 +120,7 @@ export default function SignupPage() {
           .then((r) => r.json())
           .then((meData) => {
             if (meData?.authenticated && meData.user) {
-              fetch("/api/auth/desktop-bind", {
-                method: "POST",
-                headers: { "Content-Type": "application/json" },
-                body: JSON.stringify({ handshakeId: handshake }),
-              })
-                .then((r) => r.json())
-                .then((bindData) => {
-                  if (bindData?.success && bindData?.token) {
-                    toast.success(
-                      locale === "ua"
-                        ? "Десктоп успішно авторизовано! Можете повернутися до програми."
-                        : "Desktop app authorized! You can return to the application."
-                    );
-                    setTimeout(() => {
-                      window.location.href = `ghostboard://auth?token=${encodeURIComponent(bindData.token)}&handshake=${encodeURIComponent(handshake)}`;
-                    }, 500);
-                  }
-                })
-                .catch(() => {});
+              promptDesktopHandshakeBind(handshake, locale);
             }
           })
           .catch(() => {});
@@ -94,10 +131,10 @@ export default function SignupPage() {
   const handleFinish = async (provider = "Email") => {
     const getDestination = () => {
       if (typeof window !== "undefined") {
-        const from = new URLSearchParams(window.location.search).get("from");
-        if (from && from.startsWith("/")) return from;
+        // Only same-origin relative paths are accepted (blocks //evil.com, /\\evil.com, https://…)
+        return sanitizeRelativePath(new URLSearchParams(window.location.search).get("from"));
       }
-      return "/interview";
+      return "/profile";
     };
 
     // Save personalized candidate profile
@@ -130,7 +167,8 @@ export default function SignupPage() {
       const provLower = provider.toLowerCase();
       const search = new URLSearchParams(window.location.search);
       const client = search.get("client");
-      const redirectUri = search.get("redirect_uri");
+      // Strict allow-list: loopback (127.0.0.1/localhost with port) or ghostboard:// / copilot:// only
+      const redirectUri = sanitizeDesktopRedirectUri(search.get("redirect_uri"));
       const stateParam = search.get("state");
       const handshake = search.get("handshake");
 
@@ -200,7 +238,8 @@ export default function SignupPage() {
       toast.success(t.toastSuccess(selectedRole));
 
       const handshake = search.get("handshake");
-      if (handshake && data?.token) {
+      if (handshake) {
+        // Explicit consent: the user just typed their credentials on this handshake page.
         await fetch("/api/auth/desktop-bind", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -212,14 +251,20 @@ export default function SignupPage() {
             : "Desktop authorized! You can return to the app."
         );
         setTimeout(() => {
-          window.location.href = `ghostboard://auth?token=${data.token}&handshake=${handshake}`;
+          // Token-free deep link: the desktop app redeems the handshake via one-time poll.
+          window.location.href = `ghostboard://auth?handshake=${encodeURIComponent(handshake)}`;
         }, 500);
       }
 
-      const redirectUri = search.get("redirect_uri");
-      if (redirectUri && client === "desktop" && data?.token) {
-        window.location.href = `${redirectUri}?token=${data.token}&state=${search.get("state")}`;
-        return;
+      if (client === "desktop" && data?.token) {
+        const code = await fetchDesktopExchangeCode();
+        const target = code
+          ? buildDesktopRedirect(search.get("redirect_uri"), { code, state: search.get("state") })
+          : null;
+        if (target) {
+          window.location.href = target;
+          return;
+        }
       }
 
       router.push(getDestination());
@@ -231,17 +276,18 @@ export default function SignupPage() {
   };
 
   return (
-    <div className="min-h-screen bg-black text-zinc-100 flex flex-col md:flex-row selection:bg-white/20 selection:text-white">
-      {/* ── Left Editorial Panel (Luxury Obsidian) ── */}
-      <div className="md:w-5/12 bg-gradient-to-b from-[#07070b] via-black to-[#050508] p-8 md:p-12 flex flex-col justify-between relative overflow-hidden border-b md:border-b-0 md:border-r border-white/[0.08]">
-        <div className="absolute top-0 right-0 w-80 h-80 bg-white/[0.02] rounded-full blur-[140px] pointer-events-none" />
+    <div className="min-h-screen bg-[#050507] text-[#F7EFF1] flex flex-col md:flex-row selection:bg-red-500/30 selection:text-white">
+      {/* ── Left Editorial Panel (Crimson Silk Obsidian) ── */}
+      <div className="md:w-5/12 bg-gradient-to-b from-[#0A0A0D] via-[#050507] to-[#050507] p-8 md:p-12 flex flex-col justify-between relative overflow-hidden border-b md:border-b-0 md:border-r border-white/[0.08]">
+        <div className="absolute -top-24 -right-24 w-96 h-96 bg-red-600/[0.08] rounded-full blur-[140px] pointer-events-none" />
+        <div className="absolute bottom-0 left-0 w-72 h-72 bg-white/[0.025] rounded-full blur-[130px] pointer-events-none" />
 
         <div>
           <div className="flex items-center justify-between">
             <Link href="/" className="inline-flex items-center gap-3 group">
               <GhostDetectiveLogo size="md" className="group-hover:scale-105 transition-transform" />
               <div className="flex flex-col">
-                <span className="text-lg font-black font-mono tracking-widest text-white group-hover:text-zinc-300 transition-colors">
+                <span className="text-lg font-black font-mono tracking-widest gb-crimson-display">
                   GHOSTBOARD
                 </span>
                 <span className="text-xs font-mono text-zinc-400 tracking-wider">
@@ -268,7 +314,7 @@ export default function SignupPage() {
                 <span className="text-xs text-zinc-400">Stealth & Sub-1.5s AI Copilot</span>
               </div>
             </div>
-            <h2 className="text-2xl md:text-3xl font-black text-white font-display">
+            <h2 className="text-2xl md:text-3xl font-black gb-crimson-display font-display">
               {t.title}
             </h2>
             <p className="text-xs md:text-sm text-zinc-400 mt-2 leading-relaxed">
@@ -307,15 +353,15 @@ export default function SignupPage() {
       <MonochromeStripesCanvas
         direction="horizontal"
         density="tight"
-        glowIntensity={0.06}
+        glowIntensity={0.07}
         className="md:w-7/12 p-6 md:p-12 flex flex-col justify-center"
       >
-        <div className="max-w-xl w-full mx-auto bento-card spatial-glass-window p-6 sm:p-8 bg-[#090b10]/90 backdrop-blur-2xl border border-white/[0.12] rounded-3xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12),0_20px_50px_rgba(0,0,0,0.8)]">
+        <div className="max-w-xl w-full mx-auto surface-specular spatial-glass-window p-6 sm:p-8 bg-[#0A0A0D]/92 backdrop-blur-2xl rounded-3xl shadow-[0_24px_60px_rgba(0,0,0,0.88)]">
           {/* Desktop App Auth Indicator Banner */}
           {isDesktopClient && (
-            <div className="mb-5 p-3.5 rounded-2xl bg-cyan-500/10 border border-cyan-500/30 text-xs font-mono space-y-1 text-cyan-300">
+            <div className="mb-5 p-3.5 rounded-2xl bg-red-500/10 border border-red-500/25 text-xs font-mono space-y-1 text-red-200">
               <div className="flex items-center gap-2 font-bold text-white">
-                <Laptop className="w-4 h-4 text-cyan-400" />
+                <Laptop className="w-4 h-4 text-red-400" />
                 <span>{locale === 'ua' ? 'Реєстрація для Ghostboard Desktop' : 'Sign Up for Ghostboard Desktop'}</span>
               </div>
               <p className="text-[11px] text-zinc-300 font-sans leading-relaxed">
@@ -385,13 +431,13 @@ export default function SignupPage() {
             </div>
 
             {/* Target Role & Level Selector Pills */}
-            <div className="p-3.5 rounded-2xl bg-[#0d0d14] border border-white/[0.08] space-y-3">
+            <div className="p-3.5 rounded-2xl bg-[#09090b] border border-white/[0.08] space-y-3">
               <div>
                 <div className="flex items-center justify-between mb-2">
                   <label className="text-[11px] font-mono text-zinc-300 font-bold uppercase tracking-wider">
                     {t.roleStepTitle}
                   </label>
-                  <span className="text-xs font-mono text-zinc-400">
+                  <span className="text-xs font-mono text-sky-300">
                     {isCustomRole && customRoleText.trim() ? customRoleText.trim() : (t.roles.find((r) => r.key === selectedRole)?.label || selectedRole)}
                   </span>
                 </div>
@@ -404,10 +450,10 @@ export default function SignupPage() {
                         setIsCustomRole(false);
                         setSelectedRole(r.key);
                       }}
-                      className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-all flex items-center gap-1.5 cursor-pointer ${
+                      className={`px-2.5 py-1 rounded-lg text-xs font-mono flex items-center gap-1.5 ${
                         !isCustomRole && selectedRole === r.key
-                          ? "bg-white text-black font-bold shadow-[0_0_12px_rgba(255,255,255,0.2)]"
-                          : "bg-white/[0.04] text-zinc-400 hover:text-white border border-white/[0.06]"
+                          ? "gb-apple-primary"
+                          : "gb-apple-pill text-zinc-300"
                       }`}
                     >
                       <span>{r.icon}</span>
@@ -417,10 +463,8 @@ export default function SignupPage() {
                   <button
                     type="button"
                     onClick={() => setIsCustomRole(true)}
-                    className={`px-2.5 py-1 rounded-lg text-xs font-mono transition-all flex items-center gap-1 cursor-pointer ${
-                      isCustomRole
-                        ? "bg-white text-black font-bold shadow-[0_0_12px_rgba(255,255,255,0.2)]"
-                        : "bg-white/[0.04] text-zinc-400 hover:text-white border border-white/[0.06]"
+                    className={`px-2.5 py-1 rounded-lg text-xs font-mono flex items-center gap-1 ${
+                      isCustomRole ? "gb-apple-primary" : "gb-apple-pill text-zinc-300"
                     }`}
                   >
                     <span>🎯</span>
@@ -437,7 +481,7 @@ export default function SignupPage() {
                         ? "Введіть вакансію (напр. Lead Go Engineer)"
                         : "Enter vacancy (e.g. Lead Go Engineer)"
                     }
-                    className="mt-2 w-full bg-[#12121a] border border-white/15 focus:border-white/40 focus:ring-1 focus:ring-white/20 rounded-xl px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none font-mono"
+                    className="mt-2 w-full bg-[#050507] border border-white/15 focus:border-sky-400/50 focus:ring-1 focus:ring-sky-400/25 rounded-xl px-3 py-1.5 text-xs text-white placeholder-zinc-500 focus:outline-none font-mono"
                   />
                 )}
               </div>
@@ -446,16 +490,14 @@ export default function SignupPage() {
                 <label className="block text-[11px] font-mono text-zinc-300 font-bold uppercase tracking-wider mb-2">
                   {t.levelStepTitle}
                 </label>
-                <div className="grid grid-cols-4 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {t.levels.map((l) => (
                     <button
                       key={l.key}
                       type="button"
                       onClick={() => setSelectedLevel(l.key)}
-                      className={`py-1.5 px-2 rounded-lg text-xs font-mono text-center transition-all cursor-pointer ${
-                        selectedLevel === l.key
-                          ? "bg-white text-black font-bold shadow-[0_0_12px_rgba(255,255,255,0.2)]"
-                          : "bg-white/[0.04] text-zinc-400 hover:text-white border border-white/[0.06]"
+                      className={`py-1.5 px-2 rounded-lg text-xs font-mono text-center ${
+                        selectedLevel === l.key ? "gb-apple-primary" : "gb-apple-pill text-zinc-300"
                       }`}
                     >
                       {l.label}
@@ -529,7 +571,7 @@ export default function SignupPage() {
                 type="button"
                 disabled={loading}
                 onClick={() => handleFinish("Email")}
-                className="w-full btn-resend-primary font-mono text-xs md:text-sm py-3 flex items-center justify-center gap-2 mt-2 cursor-pointer shadow-[0_0_25px_rgba(255,255,255,0.15)]"
+                className="w-full btn-resend-primary font-mono text-xs md:text-sm py-3 flex items-center justify-center gap-2 mt-2 cursor-pointer"
               >
                 <span>{t.btnStartTrial}</span>
                 <ArrowRight className="w-4 h-4" />
@@ -538,7 +580,7 @@ export default function SignupPage() {
 
             <div className="flex justify-center pt-2">
               <Link href="/auth/login" className="text-xs text-zinc-400 hover:text-white font-mono py-1">
-                {t.haveAccount} <span className="text-white underline">{t.loginLink}</span>
+                {t.haveAccount} <span className="text-red-300 underline hover:text-white transition-colors">{t.loginLink}</span>
               </Link>
             </div>
           </div>

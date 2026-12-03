@@ -21,6 +21,7 @@ import {
   Zap,
 } from "lucide-react";
 import { toast } from "sonner";
+import { BILLING_PLANS, FREE_TIER_QUOTAS, formatMoney } from "@/lib/billing/plans";
 
 type AppRole = "user" | "developer" | "admin";
 
@@ -341,8 +342,8 @@ export default function AdminUsers() {
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-black font-mono text-white tracking-wider uppercase flex items-center gap-3">
-            <span>Users Directory</span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-white/10 text-zinc-300 font-normal">
+            <span className="gb-crimson-display">Users Directory</span>
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-red-500/15 border border-red-500/25 text-red-200 font-normal">
               {filteredUsers.length} of {users.length}
             </span>
           </h1>
@@ -380,7 +381,7 @@ export default function AdminUsers() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Пошук за email, ім'ям або спеціалізацією..."
-            className="w-full bg-black/40 border border-white/10 rounded-2xl py-2.5 pl-10 pr-4 text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-white/50 transition-all"
+            className="w-full bg-black/40 border border-white/10 rounded-2xl py-2.5 pl-10 pr-4 text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-red-500/50 transition-all"
           />
         </div>
 
@@ -715,9 +716,16 @@ export default function AdminUsers() {
                 onChange={(e) => setNewPlan(e.target.value)}
                 className="w-full bg-black/60 border border-white/10 rounded-xl px-3.5 py-2.5 text-white focus:outline-none focus:border-white/50"
               >
-                <option value="free">Free (Демо 15 хв)</option>
-                <option value="pro">Pro Pass ($15-25/mo)</option>
-                <option value="lifetime">Lifetime Founder Pass ($99-149)</option>
+                <option value="free">
+                  Free ({FREE_TIER_QUOTAS.aiAnswers} trial Qs / {FREE_TIER_QUOTAS.sessionMinutes} хв)
+                </option>
+                <option value="pro">
+                  Ghostboard Pro ({formatMoney(BILLING_PLANS.pro_monthly.amountsMinor.USD, "USD")}/mo ·{" "}
+                  {formatMoney(BILLING_PLANS.pro_annual.monthlyEquivalentMinor.USD, "USD")}/mo annual)
+                </option>
+                <option value="lifetime">
+                  Ghostboard Lifetime ({formatMoney(BILLING_PLANS.lifetime.amountsMinor.USD, "USD")} one-time)
+                </option>
               </select>
             </div>
 

@@ -1,0 +1,192 @@
+{
+  "summary": {
+    "total": 5,
+    "passed": 4,
+    "failed": 1,
+    "byTier": {
+      "smoke": {
+        "total": 5,
+        "passed": 4,
+        "failed": 1
+      }
+    },
+    "baseUrl": "http://localhost:3001",
+    "mode": "report-only"
+  },
+  "startedAt": "2026-11-30T08:57:07.312Z",
+  "finishedAt": "2026-11-30T08:57:35.370Z",
+  "durationMs": 28058,
+  "results": [
+    {
+      "id": "SMOKE-01",
+      "tier": "smoke",
+      "feature": "Infrastructure",
+      "name": "GET /api/health and GET /api/demo-videos return valid 200 JSON contracts",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "api",
+        "health",
+        "demo-videos"
+      ],
+      "status": "PASS",
+      "durationMs": 2789,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": []
+      }
+    },
+    {
+      "id": "SMOKE-02",
+      "tier": "smoke",
+      "feature": "Landing & Shell",
+      "name": "Desktop (1440x900) \"/\" renders cleanly with deep-black canvas, RGB accents, zero overflow, and screenshot",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "desktop",
+        "visual",
+        "landing"
+      ],
+      "status": "PASS",
+      "durationMs": 1983,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": [
+          {
+            "url": "http://localhost:3001/api/auth/session",
+            "method": "GET",
+            "type": "Fetch",
+            "errorText": "net::ERR_ABORTED",
+            "canceled": true,
+            "requestId": "52078.120",
+            "timestamp": 1796029039218
+          }
+        ]
+      }
+    },
+    {
+      "id": "SMOKE-03",
+      "tier": "smoke",
+      "feature": "Responsive Layout",
+      "name": "Mobile (390x844 and 320x568) \"/\" maintains zero horizontal overflow and zero landmark overlaps",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "mobile",
+        "responsive"
+      ],
+      "status": "PASS",
+      "durationMs": 1508,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": [
+          {
+            "url": "http://localhost:3001/api/auth/session",
+            "method": "GET",
+            "type": "Fetch",
+            "errorText": "net::ERR_ABORTED",
+            "canceled": true,
+            "requestId": "52159.120",
+            "timestamp": 1796029040792
+          }
+        ]
+      }
+    },
+    {
+      "id": "SMOKE-04",
+      "tier": "smoke",
+      "feature": "Interactive Controls & Motion",
+      "name": "ThemeToggle, LangDropdown, FAQ accordion respond to real clicks and reduced-motion disables decorative CSS animations",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "interaction",
+        "theme",
+        "i18n",
+        "reduced-motion"
+      ],
+      "status": "FAIL",
+      "durationMs": 3307,
+      "screenshot": "e2e/.artifacts/SMOKE-04.png",
+      "error": {
+        "message": "Runtime cleanliness check failed:\nUncaught page errors (3):\n  - IndexSizeError: Failed to execute 'arc' on 'CanvasRenderingContext2D': The radius provided (-60.4284) is negative.\n    at draw (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:651:25)\n    at BlackHoleCanvas.useEffect.frame (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:697:21)\n  - IndexSizeError: Failed to execute 'arc' on 'CanvasRenderingContext2D': The radius provided (-24.9324) is negative.\n    at draw (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:651:25)\n    at BlackHoleCanvas.useEffect.frame (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:697:21)\n  - IndexSizeError: Failed to execute 'arc' on 'CanvasRenderingContext2D': The radius provided (-9.37802) is negative.\n    at draw (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:651:25)\n    at BlackHoleCanvas.useEffect.frame (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:697:21)",
+        "stack": "Error: Runtime cleanliness check failed:\nUncaught page errors (3):\n  - IndexSizeError: Failed to execute 'arc' on 'CanvasRenderingContext2D': The radius provided (-60.4284) is negative.\n    at draw (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:651:25)\n    at BlackHoleCanvas.useEffect.frame (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:697:21)\n  - IndexSizeError: Failed to execute 'arc' on 'CanvasRenderingContext2D': The radius provided (-24.9324) is negative.\n    at draw (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:651:25)\n    at BlackHoleCanvas.useEffect.frame (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:697:21)\n  - IndexSizeError: Failed to execute 'arc' on 'CanvasRenderingContext2D': The radius provided (-9.37802) is negative.\n    at draw (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:651:25)\n    at BlackHoleCanvas.useEffect.frame (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:697:21)\n    at Module.assertCleanRuntime (file:///mnt/storage_d/ghostboard-interview/e2e/lib/checks.mjs:64:11)\n    at Object.run (file:///mnt/storage_d/ghostboard-interview/e2e/suites/smoke.mjs:160:20)\n    at async main (file:///mnt/storage_d/ghostboard-interview/e2e/run.mjs:150:9)"
+      },
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [
+          {
+            "message": "IndexSizeError: Failed to execute 'arc' on 'CanvasRenderingContext2D': The radius provided (-60.4284) is negative.\n    at draw (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:651:25)\n    at BlackHoleCanvas.useEffect.frame (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:697:21)",
+            "lineNumber": 650,
+            "columnNumber": 24,
+            "url": "http://localhost:3001/_next/static/chunks/src_0d1v76v._.js",
+            "timestamp": 1796029042331.384
+          },
+          {
+            "message": "IndexSizeError: Failed to execute 'arc' on 'CanvasRenderingContext2D': The radius provided (-24.9324) is negative.\n    at draw (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:651:25)\n    at BlackHoleCanvas.useEffect.frame (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:697:21)",
+            "lineNumber": 650,
+            "columnNumber": 24,
+            "url": "http://localhost:3001/_next/static/chunks/src_0d1v76v._.js",
+            "timestamp": 1796029043214.085
+          },
+          {
+            "message": "IndexSizeError: Failed to execute 'arc' on 'CanvasRenderingContext2D': The radius provided (-9.37802) is negative.\n    at draw (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:651:25)\n    at BlackHoleCanvas.useEffect.frame (http://localhost:3001/_next/static/chunks/src_0d1v76v._.js:697:21)",
+            "lineNumber": 650,
+            "columnNumber": 24,
+            "url": "http://localhost:3001/_next/static/chunks/src_0d1v76v._.js",
+            "timestamp": 1796029043737.989
+          }
+        ],
+        "http5xx": [],
+        "networkFailed": [
+          {
+            "url": "http://localhost:3001/api/auth/session",
+            "method": "GET",
+            "type": "Fetch",
+            "errorText": "net::ERR_ABORTED",
+            "canceled": true,
+            "requestId": "52224.120",
+            "timestamp": 1796029042120
+          }
+        ]
+      }
+    },
+    {
+      "id": "SMOKE-05",
+      "tier": "smoke",
+      "feature": "Auth & Proxy Guard",
+      "name": "Unauthenticated /profile redirects to /auth/login?from=/profile; CDP-injected session cookie loads /profile with 200",
+      "file": "smoke.mjs",
+      "tags": [
+        "smoke",
+        "auth",
+        "proxy"
+      ],
+      "status": "PASS",
+      "durationMs": 10826,
+      "diagnostics": {
+        "consoleErrors": [],
+        "pageErrors": [],
+        "http5xx": [],
+        "networkFailed": [
+          {
+            "url": "http://localhost:3001/api/auth/session",
+            "method": "GET",
+            "type": "Fetch",
+            "errorText": "net::ERR_ABORTED",
+            "canceled": true,
+            "requestId": "52335.196",
+            "timestamp": 1796029047292
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -113,9 +113,7 @@ export default defineConfig(() => {
       resolve: {
         alias: {
           '@': path.resolve(import.meta.dirname, 'src'),
-          '@shared': path.resolve(import.meta.dirname, '../src'),
-          '@shared-types': path.resolve(import.meta.dirname, '../src/types'),
-          '@shared-lib': path.resolve(import.meta.dirname, '../src/lib'),
+          '@shared': path.resolve(import.meta.dirname, '../shared'),
         },
       },
 

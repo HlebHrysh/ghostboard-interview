@@ -1,11 +1,16 @@
 "use client";
 
+import { usePathname } from "next/navigation";
+import { isCopilotPerformanceRoute } from "@/components/ui/GhostFx";
 import { ThemeToggle } from "@/components/ui/ThemeToggle";
 
 /** Always-reachable theme switch (pages without a navbar: auth, cabinet, HUD). */
 export function FloatingThemeToggle() {
+  const pathname = usePathname();
+  if (isCopilotPerformanceRoute(pathname)) return null;
+
   return (
-    <div className="sg-float-theme rounded-full p-0.5 bg-black/40 backdrop-blur-md border border-white/10 shadow-[0_4px_20px_rgba(0,0,0,0.5)]">
+    <div className="gb-apple-dock sg-float-theme rounded-full p-1 border border-[rgba(176,199,217,0.18)] shadow-[0_8px_28px_rgba(0,0,0,0.65)]">
       <ThemeToggle />
     </div>
   );

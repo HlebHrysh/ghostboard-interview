@@ -139,7 +139,7 @@ export function DeviceManager({
             <button
               type="button"
               onClick={() => setConfirmTerminateModal(false)}
-              className="px-3 py-1.5 rounded-lg border border-white/10 bg-white/5 text-xs text-zinc-300 hover:text-white"
+              className="gb-apple-pill px-3 py-1.5 rounded-lg text-xs text-zinc-300"
             >
               {locale === "ua" ? "Скасувати" : "Cancel"}
             </button>
@@ -147,7 +147,7 @@ export function DeviceManager({
               type="button"
               onClick={handleTerminateAll}
               disabled={isTerminatingAll}
-              className="px-3.5 py-1.5 rounded-lg bg-red-500 text-xs font-medium text-white hover:bg-red-600 disabled:opacity-50"
+              className="btn-resend-danger px-3.5 py-1.5 rounded-lg text-xs font-medium"
             >
               {isTerminatingAll
                 ? locale === "ua"
@@ -181,33 +181,33 @@ export function DeviceManager({
             // Compute icon
             const DeviceIcon = isDesktop ? Laptop : isCompanion ? Smartphone : Globe;
 
-            // Compute title
+            // Compute honest title (never fabricate OS or browser)
             const title =
               dev.clientName ||
               (isDesktop
-                ? "Ghostboard Desktop (HUD Client)"
+                ? "Ghostboard Desktop"
                 : isCompanion
-                ? "Safari on iOS (Companion)"
-                : "Chrome on macOS");
+                ? "Mobile Companion"
+                : "Web Session");
 
             return (
               <div
                 key={dev.id}
                 className={`flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border p-4.5 transition-all ${
                   dev.isCurrent
-                    ? "border-emerald-500/30 bg-emerald-950/[0.07]"
-                    : "border-white/[0.06] bg-zinc-900/40 hover:border-white/10"
+                    ? "border-red-500/35 bg-red-950/[0.12] shadow-[0_0_20px_rgba(239,68,68,0.1)]"
+                    : "border-white/[0.06] bg-[#0A0A0D]/75 hover:border-red-500/20"
                 }`}
               >
                 <div className="flex items-start sm:items-center gap-3.5 min-w-0">
                   <div
                     className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border ${
                       dev.isCurrent
-                        ? "border-emerald-500/30 bg-emerald-500/10 text-emerald-400 shadow-[0_0_15px_rgba(16,185,129,0.15)]"
+                        ? "border-red-500/35 bg-red-500/15 text-red-400 shadow-[0_0_15px_rgba(239,68,68,0.2)]"
                         : isDesktop
-                        ? "border-cyan-500/20 bg-cyan-500/10 text-cyan-400"
+                        ? "border-red-500/20 bg-red-500/10 text-red-300"
                         : isCompanion
-                        ? "border-purple-500/20 bg-purple-500/10 text-purple-400"
+                        ? "border-white/15 bg-white/[0.06] text-zinc-200"
                         : "border-white/10 bg-white/[0.04] text-zinc-300"
                     }`}
                   >
@@ -221,8 +221,8 @@ export function DeviceManager({
                       </span>
 
                       {dev.isCurrent && (
-                        <span className="inline-flex items-center gap-1.5 rounded-full bg-emerald-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-emerald-400 border border-emerald-500/30">
-                          <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                        <span className="inline-flex items-center gap-1.5 rounded-full bg-red-500/15 px-2.5 py-0.5 text-[10px] font-semibold text-red-300 border border-red-500/30">
+                          <span className="h-1.5 w-1.5 rounded-full bg-red-500 animate-pulse shadow-[0_0_6px_rgba(239,68,68,0.9)]" />
                           <span>{locale === "ua" ? "Поточний пристрій" : "Current Device"}</span>
                         </span>
                       )}
@@ -230,14 +230,27 @@ export function DeviceManager({
 
                     <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-500">
                       <span>{formatRelativeTime(dev.createdAt)}</span>
-                      <span>•</span>
-                      <span>{dev.location || "Kyiv, Ukraine"}</span>
-                      {dev.ip && (
+                      {dev.location && dev.location !== "Unknown" && (
+                        <>
+                          <span>•</span>
+                          <span>{dev.location}</span>
+                        </>
+                      )}
+                      {dev.ip && dev.ip !== "Unknown" && (
                         <>
                           <span>•</span>
                           <span className="font-mono text-zinc-400">IP: {dev.ip}</span>
                         </>
                       )}
+                      {(!dev.location || dev.location === "Unknown") &&
+                        (!dev.ip || dev.ip === "Unknown") && (
+                          <>
+                            <span>•</span>
+                            <span className="text-zinc-500">
+                              {locale === "ua" ? "Метадані недоступні" : "Unknown location"}
+                            </span>
+                          </>
+                        )}
                     </div>
                   </div>
                 </div>

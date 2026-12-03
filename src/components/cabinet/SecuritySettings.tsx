@@ -63,11 +63,11 @@ export function SecuritySettings({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-zinc-950/70 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
+    <div className="relative overflow-hidden rounded-3xl surface-specular bg-[#0A0A0D]/80 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2">
-            <h2 className="text-base font-semibold text-white tracking-tight">
+            <h2 className="text-base font-semibold gb-crimson-display tracking-tight">
               {locale === "ua" ? "Безпека та пароль" : "Security & Credentials"}
             </h2>
           </div>
@@ -148,7 +148,7 @@ export function SecuritySettings({
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
             <div className="flex items-center gap-2 text-xs">
               {hasMinLength ? (
-                <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <Check className="h-3.5 w-3.5 text-red-400 shrink-0" />
               ) : (
                 <div className="h-1.5 w-1.5 rounded-full bg-zinc-600 shrink-0 mx-1" />
               )}
@@ -159,7 +159,7 @@ export function SecuritySettings({
 
             <div className="flex items-center gap-2 text-xs">
               {hasNumber ? (
-                <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <Check className="h-3.5 w-3.5 text-red-400 shrink-0" />
               ) : (
                 <div className="h-1.5 w-1.5 rounded-full bg-zinc-600 shrink-0 mx-1" />
               )}
@@ -170,7 +170,7 @@ export function SecuritySettings({
 
             <div className="flex items-center gap-2 text-xs">
               {hasSpecial ? (
-                <Check className="h-3.5 w-3.5 text-emerald-400 shrink-0" />
+                <Check className="h-3.5 w-3.5 text-red-400 shrink-0" />
               ) : (
                 <div className="h-1.5 w-1.5 rounded-full bg-zinc-600 shrink-0 mx-1" />
               )}

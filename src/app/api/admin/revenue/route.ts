@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { requireAdmin } from '@/lib/adminGuard';
 import { validateOrigin } from '@/lib/rateLimit';
 import {
+  BILLING_PLANS,
   BillingDatabaseUnavailableError,
   getTotalUsersCountForRevenue,
   issueProviderRefund,
@@ -89,9 +90,9 @@ export async function GET(req: NextRequest) {
 
       if (p.plan.toLowerCase().includes('pro')) {
         if (p.billingCycle === 'annual') {
-          mrrUsdCents += Math.round(usdCents / 12);
+          mrrUsdCents += Math.round((usdCents || BILLING_PLANS.pro_annual.amountsMinor.USD) / 12);
         } else {
-          mrrUsdCents += usdCents || 1500;
+          mrrUsdCents += usdCents || BILLING_PLANS.pro_monthly.monthlyEquivalentMinor.USD;
         }
       }
     }
@@ -155,7 +156,9 @@ export async function POST(req: NextRequest) {
 
   try {
     const payments = await listEnrichedPayments();
-    const target = payments.find((p) => p.id === parsed.data.paymentId);
+    const target = payments.find(
+      (p) => p.id === parsed.data.paymentId || p.invoiceId === parsed.data.paymentId,
+    );
     if (!target) {
       return NextResponse.json(
         { error: 'Payment transaction not found' },
@@ -184,10 +187,22 @@ export async function POST(req: NextRequest) {
               : 'gateway_error',
         };
       }
+
+      if (!gatewayRefund.refundedAtGateway) {
+        // Never mark a payment as refunded in the ledger until the payment provider confirms success.
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `Gateway refund not confirmed (${gatewayRefund.gatewayStatus})`,
+            gatewayRefund,
+          },
+          { status: 502 },
+        );
+      }
     }
 
     const result = await revokeOrRefundPaymentRecord({
-      paymentId: parsed.data.paymentId,
+      paymentId: target.id,
       reason: parsed.data.reason,
     });
 

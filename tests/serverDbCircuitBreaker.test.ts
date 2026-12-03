@@ -7,6 +7,7 @@ import {
   createSession,
   createUser,
   DB_QUERY_TIMEOUT_MS,
+  getDbQueryTimeoutMs,
   DB_CIRCUIT_BREAKER_TTL_MS,
 } from '../src/lib/serverDb';
 
@@ -16,13 +17,18 @@ describe('serverDb Circuit Breaker & Fast Fallback', () => {
   });
 
   afterEach(() => {
+    delete process.env.DB_QUERY_TIMEOUT_MS;
     resetDbCircuitBreaker();
   });
 
-  it('initializes with circuit closed (healthy)', () => {
+  it('initializes with circuit closed (healthy) and configurable query timeout', () => {
     expect(isDbCircuitBroken()).toBe(false);
-    expect(DB_QUERY_TIMEOUT_MS).toBe(250);
+    expect(DB_QUERY_TIMEOUT_MS).toBe(2500);
+    expect(getDbQueryTimeoutMs()).toBe(2500);
     expect(DB_CIRCUIT_BREAKER_TTL_MS).toBe(1800_000);
+
+    process.env.DB_QUERY_TIMEOUT_MS = '4200';
+    expect(getDbQueryTimeoutMs()).toBe(4200);
   });
 
   it('trips circuit breaker manually or on failure', () => {

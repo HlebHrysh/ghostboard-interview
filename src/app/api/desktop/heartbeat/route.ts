@@ -1,18 +1,35 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserBySessionToken } from '@/lib/serverDb';
 import { registerOrUpdateDesktopNode } from '@/lib/desktopFleetStore';
-import { checkRateLimit, getClientIp } from '@/lib/rateLimit';
+import { checkRateLimit, getClientIp, validateOrigin } from '@/lib/rateLimit';
 import { syncStore } from '@/lib/interviewSyncStore';
+import { corsPreflight, withCors } from '@/lib/cors';
 
 export const dynamic = 'force-dynamic';
 
+export async function OPTIONS(req: NextRequest) {
+  return corsPreflight(req, 'POST, OPTIONS');
+}
+
 export async function POST(req: NextRequest) {
   try {
+    if (!validateOrigin(req)) {
+      return withCors(
+        req,
+        NextResponse.json({ error: 'Origin mismatch' }, { status: 403 }),
+        'POST, OPTIONS'
+      );
+    }
+
     const rateLimit = await checkRateLimit(req, 60, 60000, 'desktop_heartbeat');
     if (!rateLimit.allowed) {
-      return NextResponse.json(
-        { error: 'Rate limit exceeded' },
-        { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+      return withCors(
+        req,
+        NextResponse.json(
+          { error: 'Rate limit exceeded' },
+          { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+        ),
+        'POST, OPTIONS'
       );
     }
 
@@ -41,14 +58,22 @@ export async function POST(req: NextRequest) {
     }
 
     if (user?.isBanned) {
-      return NextResponse.json(
-        { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
-        { status: 403 }
+      return withCors(
+        req,
+        NextResponse.json(
+          { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
+          { status: 403 }
+        ),
+        'POST, OPTIONS'
       );
     }
 
     if (process.env.NODE_ENV === 'production' && !user) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+      return withCors(
+        req,
+        NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
+        'POST, OPTIONS'
+      );
     }
 
     // Default guest candidate in dev/test only if unauthenticated desktop client
@@ -81,22 +106,30 @@ export async function POST(req: NextRequest) {
 
     const userSync = await syncStore.getState(userId);
 
-    return NextResponse.json({
-      success: true,
-      nodeId: node.nodeId,
-      lastSeen: node.lastSeen,
-      cloudSync: {
-        isFrozen: userSync.isFrozen || false,
-        isPanic: userSync.isPanic || false,
-        activeId: userSync.activeId || null,
-        outputLanguage: userSync.outputLanguage || 'en',
-        nativeLanguage: userSync.nativeLanguage || 'uk',
-      },
-    });
+    return withCors(
+      req,
+      NextResponse.json({
+        success: true,
+        nodeId: node.nodeId,
+        lastSeen: node.lastSeen,
+        cloudSync: {
+          isFrozen: userSync.isFrozen || false,
+          isPanic: userSync.isPanic || false,
+          activeId: userSync.activeId || null,
+          outputLanguage: userSync.outputLanguage || 'en',
+          nativeLanguage: userSync.nativeLanguage || 'uk',
+        },
+      }),
+      'POST, OPTIONS'
+    );
   } catch (error: unknown) {
-    return NextResponse.json(
-      { error: (error as { message?: string })?.message || 'Heartbeat failed', code: 'HEARTBEAT_ERROR' },
-      { status: 500 }
+    return withCors(
+      req,
+      NextResponse.json(
+        { error: (error as { message?: string })?.message || 'Heartbeat failed', code: 'HEARTBEAT_ERROR' },
+        { status: 500 }
+      ),
+      'POST, OPTIONS'
     );
   }
 }

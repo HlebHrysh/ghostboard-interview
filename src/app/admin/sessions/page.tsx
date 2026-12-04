@@ -161,8 +161,8 @@ export default function AdminSessions() {
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-black font-mono text-white tracking-wider uppercase flex items-center gap-3">
-            <span className="gb-crimson-display">Interview Recordings</span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-red-500/15 border border-red-500/25 text-red-200 font-normal">
+            <span className="gb-display-heading">Interview Recordings</span>
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-white/[0.08] border border-white/[0.14] text-zinc-200 font-normal">
               {filteredSessions.length} of {totalSessions}
             </span>
           </h1>
@@ -172,8 +172,9 @@ export default function AdminSessions() {
         </div>
 
         <button
+          type="button"
           onClick={exportCSV}
-          className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono text-zinc-300 hover:text-white transition-all cursor-pointer"
+          className="gb-apple-pill !rounded-2xl !px-3.5 !py-2.5 flex items-center gap-2 text-xs font-mono text-zinc-200 hover:text-white cursor-pointer"
         >
           <Download className="w-3.5 h-3.5 text-zinc-400" />
           <span>Export CSV</span>

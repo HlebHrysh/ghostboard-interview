@@ -61,6 +61,7 @@ export default function AdminDesktopFleet() {
   const [stateFilter, setStateFilter] = useState<string>("all");
   const [autoRefresh, setAutoRefresh] = useState(true);
   const [revokingId, setRevokingId] = useState<string | null>(null);
+  const [pendingRevokeNodeId, setPendingRevokeNodeId] = useState<string | null>(null);
 
   const fetchFleet = useCallback(async (manual = false) => {
     if (manual) setRefreshing(true);
@@ -87,6 +88,25 @@ export default function AdminDesktopFleet() {
   }, [fetchFleet]);
 
   useEffect(() => {
+    const onGlobalRefresh = () => {
+      fetchFleet(true);
+    };
+    window.addEventListener("gb-admin-refresh", onGlobalRefresh);
+    return () => window.removeEventListener("gb-admin-refresh", onGlobalRefresh);
+  }, [fetchFleet]);
+
+  useEffect(() => {
+    if (!pendingRevokeNodeId) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape" && !revokingId) {
+        setPendingRevokeNodeId(null);
+      }
+    };
+    document.addEventListener("keydown", onKeyDown);
+    return () => document.removeEventListener("keydown", onKeyDown);
+  }, [pendingRevokeNodeId, revokingId]);
+
+  useEffect(() => {
     if (!autoRefresh) return;
     const interval = setInterval(() => {
       fetchFleet(false);
@@ -94,8 +114,9 @@ export default function AdminDesktopFleet() {
     return () => clearInterval(interval);
   }, [autoRefresh, fetchFleet]);
 
-  const handleRevoke = async (nodeId: string) => {
-    if (!confirm(`Відключити сесію вузла ${nodeId}?`)) return;
+  const confirmRevoke = async () => {
+    if (!pendingRevokeNodeId) return;
+    const nodeId = pendingRevokeNodeId;
     setRevokingId(nodeId);
     try {
       const res = await fetch("/api/admin/desktop", {
@@ -105,11 +126,12 @@ export default function AdminDesktopFleet() {
       });
       if (res.ok) {
         toast.success(`Вузол ${nodeId} успішно відключено`);
+        setPendingRevokeNodeId(null);
         fetchFleet(false);
       } else {
         toast.error("Не вдалося відключити вузол");
       }
-    } catch (err) {
+    } catch {
       toast.error("Мережева помилка");
     } finally {
       setRevokingId(null);
@@ -132,19 +154,19 @@ export default function AdminDesktopFleet() {
     return "🐧 Linux";
   };
 
-  const getStateBadge = (state: string, isCapturing: boolean) => {
+  const getStateBadge = (state: string, _isCapturing: boolean) => {
     if (state === "stealth") {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-red-500/15 text-red-300 border border-red-500/30">
-          <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-emerald-500/15 text-emerald-300 border border-emerald-500/30">
+          <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
           STEALTH HUD
         </span>
       );
     }
     if (state === "ticker") {
       return (
-        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-white/10 text-zinc-100 border border-red-500/25">
-          <span className="w-1.5 h-1.5 rounded-full bg-white animate-pulse" />
+        <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full text-[10px] font-mono font-bold bg-cyan-500/15 text-cyan-200 border border-cyan-500/30">
+          <span className="w-1.5 h-1.5 rounded-full bg-cyan-400 animate-pulse" />
           TICKER STREAM
         </span>
       );
@@ -176,13 +198,13 @@ export default function AdminDesktopFleet() {
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/[0.08] pb-6">
         <div>
           <div className="flex items-center gap-3">
-            <div className="p-2.5 rounded-xl bg-white/10 border border-white/20 text-white">
+            <div className="p-2.5 rounded-xl bg-white/[0.06] border border-white/[0.12] text-white">
               <Laptop className="w-6 h-6" />
             </div>
             <div>
-              <h1 className="text-2xl font-black font-mono tracking-tight gb-crimson-display flex items-center gap-3">
+              <h1 className="text-2xl font-black font-mono tracking-tight gb-display-heading flex items-center gap-3">
                 DESKTOP FLEET TELEMETRY
-                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-red-500/15 text-red-300 border border-red-500/30 gb-solid-text" style={{ WebkitTextFillColor: 'currentColor' }}>
+                <span className="text-[10px] font-mono font-bold px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 gb-solid-text" style={{ WebkitTextFillColor: 'currentColor' }}>
                   REALTIME
                 </span>
               </h1>
@@ -194,7 +216,7 @@ export default function AdminDesktopFleet() {
         </div>
 
         <div className="flex items-center gap-3">
-          <label className="flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/[0.03] border border-white/[0.08] text-xs font-mono text-zinc-400 cursor-pointer hover:bg-white/[0.06]">
+          <label className="gb-apple-pill !rounded-xl !px-3 !py-1.5 flex items-center gap-2 text-xs font-mono text-zinc-300 cursor-pointer">
             <input
               type="checkbox"
               checked={autoRefresh}
@@ -205,9 +227,10 @@ export default function AdminDesktopFleet() {
           </label>
 
           <button
+            type="button"
             onClick={() => fetchFleet(true)}
             disabled={refreshing}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.08] text-xs font-mono text-zinc-200 transition-all cursor-pointer"
+            className="gb-apple-pill !rounded-xl !px-3.5 !py-2 flex items-center gap-2 text-xs font-mono text-zinc-200 cursor-pointer"
           >
             <RefreshCw className={`w-3.5 h-3.5 ${refreshing ? "animate-spin" : ""}`} />
             <span>Оновити</span>
@@ -218,10 +241,10 @@ export default function AdminDesktopFleet() {
       {/* Top Metrics Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Active Nodes */}
-        <div className="p-5 rounded-2xl surface-specular relative overflow-hidden">
+        <div className="p-5 rounded-2xl gb-iridescent-card relative overflow-hidden">
           <div className="flex items-center justify-between text-zinc-400 mb-2">
             <span className="text-xs font-mono uppercase tracking-wider">Active Nodes</span>
-            <Radio className="w-4 h-4 text-red-400 animate-pulse" />
+            <Radio className="w-4 h-4 text-emerald-400 animate-pulse" />
           </div>
           <div className="flex items-baseline gap-2">
             <span className="text-3xl font-black font-mono text-white">
@@ -231,8 +254,8 @@ export default function AdminDesktopFleet() {
               / {stats?.totalNodes || 0} всього
             </span>
           </div>
-          <div className="mt-3 flex items-center gap-2 text-[11px] font-mono text-red-300">
-            <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+          <div className="mt-3 flex items-center gap-2 text-[11px] font-mono text-emerald-300">
+            <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
             <span>{stats?.onlineNodes ? "Підключення стабільні" : "Очікування клієнтів"}</span>
           </div>
         </div>
@@ -309,7 +332,7 @@ export default function AdminDesktopFleet() {
               <div className="mt-3 text-[11px] font-mono text-zinc-400 flex items-center gap-1.5">
                 <CheckCircle2
                   className={`w-3.5 h-3.5 ${
-                    measuredAvgLatencyMs !== null ? "text-red-400" : "text-zinc-600"
+                    measuredAvgLatencyMs !== null ? "text-emerald-400" : "text-zinc-600"
                   }`}
                 />
                 <span>
@@ -424,7 +447,7 @@ export default function AdminDesktopFleet() {
                         <div className="flex items-center gap-1.5">
                           <span
                             className={`w-2 h-2 rounded-full ${
-                              n.micStatus === "active" ? "bg-red-500" : "bg-zinc-500"
+                              n.micStatus === "active" ? "bg-emerald-400" : "bg-zinc-500"
                             }`}
                           />
                           <span className="text-zinc-300 uppercase text-[10px]">
@@ -435,7 +458,7 @@ export default function AdminDesktopFleet() {
 
                       <td className="py-3.5 px-4 text-zinc-400 text-[11px]">
                         {isOnline ? (
-                          <span className="text-red-300">{secondsAgo}с тому</span>
+                          <span className="text-emerald-300">{secondsAgo}с тому</span>
                         ) : (
                           <span className="text-zinc-600">Offline</span>
                         )}
@@ -443,13 +466,14 @@ export default function AdminDesktopFleet() {
 
                       <td className="py-3.5 px-4 text-right">
                         <button
-                          onClick={() => handleRevoke(n.nodeId)}
+                          type="button"
+                          onClick={() => setPendingRevokeNodeId(n.nodeId)}
                           disabled={revokingId === n.nodeId}
-                          className="px-2.5 py-1 rounded-lg text-rose-400 hover:text-rose-300 hover:bg-rose-500/10 border border-rose-500/20 transition-all cursor-pointer text-[11px]"
+                          className="btn-resend-danger !px-2.5 !py-1 !rounded-lg text-[11px] cursor-pointer inline-flex items-center gap-1"
                           title="Відключити клієнт від сервера"
                         >
-                          <Trash2 className="w-3.5 h-3.5 inline mr-1" />
-                          Відключити
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>Відключити</span>
                         </button>
                       </td>
                     </tr>
@@ -460,6 +484,64 @@ export default function AdminDesktopFleet() {
           </div>
         )}
       </div>
+
+      {/* In-App Apple-Glass Revoke Confirmation Modal */}
+      {pendingRevokeNodeId && (
+        <div
+          className="fixed inset-0 z-50 bg-black/80 backdrop-blur-md flex items-center justify-center p-4"
+          onClick={() => {
+            if (!revokingId) setPendingRevokeNodeId(null);
+          }}
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="revoke-node-dialog-title"
+        >
+          <div
+            className="w-full max-w-md gb-iridescent-card bg-[#09090b]/95 rounded-3xl p-6 shadow-2xl space-y-5 font-mono"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <div className="space-y-1.5">
+              <div className="text-[10px] uppercase tracking-widest text-rose-400 font-bold">
+                Session Termination
+              </div>
+              <h2 id="revoke-node-dialog-title" className="text-base font-black text-white">
+                Відключити десктопний вузол?
+              </h2>
+              <p className="text-xs text-zinc-400 leading-relaxed">
+                Сесію вузла{" "}
+                <span className="px-1.5 py-0.5 rounded bg-white/10 text-white font-bold">
+                  {pendingRevokeNodeId}
+                </span>{" "}
+                буде негайно розірвано на сервері.
+              </p>
+            </div>
+
+            <div className="flex items-center justify-end gap-2.5">
+              <button
+                type="button"
+                disabled={Boolean(revokingId)}
+                onClick={() => setPendingRevokeNodeId(null)}
+                className="gb-apple-pill !rounded-xl !px-4 !py-2 text-xs text-zinc-200 cursor-pointer disabled:opacity-50"
+              >
+                Скасувати
+              </button>
+              <button
+                type="button"
+                disabled={Boolean(revokingId)}
+                onClick={() => void confirmRevoke()}
+                className="btn-resend-danger !rounded-xl !px-4 !py-2 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer disabled:opacity-60"
+              >
+                {revokingId === pendingRevokeNodeId ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Trash2 className="w-3.5 h-3.5" />
+                )}
+                <span>Відключити</span>
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

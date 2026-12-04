@@ -193,8 +193,8 @@ export default function AdminSystem() {
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-black font-mono text-white tracking-wider uppercase flex items-center gap-3">
-            <span className="gb-crimson-display">System Diagnostics</span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-red-500/15 text-red-300 font-bold border border-red-500/30">
+            <span className="gb-display-heading">System Diagnostics</span>
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-500/30">
               HEALTHY
             </span>
           </h1>
@@ -204,11 +204,12 @@ export default function AdminSystem() {
         </div>
 
         <button
+          type="button"
           onClick={() => fetchSystemData(true)}
           disabled={isRefreshing}
-          className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono text-zinc-300 hover:text-white transition-all cursor-pointer"
+          className="gb-apple-pill !rounded-2xl !px-4 !py-2.5 flex items-center gap-2 text-xs font-mono text-zinc-200 hover:text-white cursor-pointer"
         >
-          <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-white" : ""}`} />
+          <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-cyan-300" : ""}`} />
           <span>Оновити телеметрію</span>
         </button>
       </div>
@@ -260,9 +261,10 @@ export default function AdminSystem() {
             </div>
 
             <button
+              type="button"
               onClick={handleTestGemini}
               disabled={testingGemini}
-              className="w-full btn-resend-primary !py-2.5 font-mono text-xs flex items-center justify-center gap-2 cursor-pointer shadow-sm hover:shadow-[0_0_15px_rgba(255,255,255,0.3)] transition-all"
+              className="w-full gb-apple-primary !rounded-xl !py-2.5 font-mono text-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
             >
               {testingGemini ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <Zap className="w-3.5 h-3.5" />}
               <span>{testingGemini ? "Вимірювання..." : "Ping Gemini AI"}</span>
@@ -288,7 +290,7 @@ export default function AdminSystem() {
                   className={`mt-3 p-2.5 rounded-xl border text-[11px] ${
                     deepgramResult.error
                       ? "bg-rose-500/10 border-rose-500/20 text-rose-400"
-                      : "bg-red-500/15 border-red-500/25 text-red-200"
+                      : "bg-emerald-500/15 border-emerald-500/30 text-emerald-300"
                   }`}
                 >
                   {deepgramResult.error ? (
@@ -303,9 +305,10 @@ export default function AdminSystem() {
             </div>
 
             <button
+              type="button"
               onClick={handleTestDeepgram}
               disabled={testingDeepgram}
-              className="w-full py-2 rounded-xl bg-white/10 hover:bg-white/15 text-white font-bold flex items-center justify-center gap-2 border border-white/10 cursor-pointer transition-all"
+              className="w-full gb-apple-pill !rounded-xl !py-2 text-white font-bold flex items-center justify-center gap-2 cursor-pointer transition-all"
             >
               {testingDeepgram ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : <RefreshCw className="w-3.5 h-3.5" />}
               <span>{testingDeepgram ? "Перевірка..." : "Verify Deepgram"}</span>
@@ -328,6 +331,7 @@ export default function AdminSystem() {
             </div>
 
             <button
+              type="button"
               onClick={handleClearSyncStore}
               disabled={clearingSync}
               className="w-full py-2 rounded-xl bg-amber-500/10 hover:bg-amber-500/20 text-amber-300 border border-amber-500/30 font-bold flex items-center justify-center gap-2 cursor-pointer transition-all"
@@ -342,7 +346,7 @@ export default function AdminSystem() {
       {/* ── Services Health & Runtime Telemetry ── */}
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-8">
         {/* Core Services Status */}
-        <div className="bg-[#08080c] border border-white/[0.08] p-6 sm:p-7 rounded-3xl space-y-6">
+        <div className="gb-iridescent-card p-6 sm:p-7 rounded-3xl space-y-6">
           <h2 className="text-sm font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-2">
             <Server className="w-4 h-4 text-white" />
             <span>Статус підключених сервісів</span>
@@ -378,7 +382,7 @@ export default function AdminSystem() {
         </div>
 
         {/* Runtime & Server Specs */}
-        <div className="bg-[#08080c] border border-white/[0.08] p-6 sm:p-7 rounded-3xl space-y-6">
+        <div className="gb-iridescent-card p-6 sm:p-7 rounded-3xl space-y-6">
           <h2 className="text-sm font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-2">
             <Cpu className="w-4 h-4 text-sky-400" />
             <span>Системні ресурси & Runtime</span>
@@ -411,24 +415,24 @@ export default function AdminSystem() {
           {/* Security Posture */}
           <div className="p-4 rounded-2xl bg-white/[0.02] border border-white/[0.06] space-y-2 font-mono text-xs">
             <div className="text-[10px] text-zinc-500 uppercase tracking-widest font-bold flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-red-400" />
+              <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
               <span>Політика кібербезпеки</span>
             </div>
             <div className="grid grid-cols-2 gap-2 text-[11px] text-zinc-400 pt-1">
               <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 <span>Admin Cookie Guard: Активно</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 <span>CSP Headers: Активно</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 <span>Rate Limiting: Активно</span>
               </div>
               <div className="flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400" />
                 <span>Anti-Hotlinking: Активно</span>
               </div>
             </div>
@@ -437,7 +441,7 @@ export default function AdminSystem() {
       </div>
 
       {/* ── Masked Configuration Keys Vault ── */}
-      <div className="bg-[#08080c] border border-white/[0.08] p-6 sm:p-7 rounded-3xl space-y-6">
+      <div className="gb-iridescent-card p-6 sm:p-7 rounded-3xl space-y-6">
         <div>
           <h2 className="text-sm font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-2">
             <Key className="w-4 h-4 text-amber-400" />
@@ -502,7 +506,7 @@ function ServiceStatusRow({
       </div>
       <div className="flex items-center gap-1.5 flex-shrink-0">
         {isReady ? (
-          <span className="px-2.5 py-1 rounded-full bg-red-500/15 text-red-300 border border-red-500/25 text-[10px] font-bold flex items-center gap-1">
+          <span className="px-2.5 py-1 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 text-[10px] font-bold flex items-center gap-1">
             <CheckCircle2 className="w-3 h-3" />
             <span>OPERATIONAL</span>
           </span>
@@ -532,7 +536,7 @@ function EnvKeyCard({
         <span className="text-zinc-500 text-[10px] uppercase font-bold tracking-wider">{name}</span>
         <span
           className={`w-2 h-2 rounded-full ${
-            isConfigured ? "bg-red-500" : "bg-amber-400 animate-pulse"
+            isConfigured ? "bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.6)]" : "bg-amber-400 animate-pulse"
           }`}
         />
       </div>

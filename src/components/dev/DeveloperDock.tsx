@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Link from 'next/link';
-import { useRouter } from 'next/navigation';
+import { usePathname, useRouter } from 'next/navigation';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   Activity,
@@ -55,6 +55,8 @@ export function DeveloperDock({
   initialRole = 'developer',
   initialEffectivePlan = 'lifetime',
 }: DeveloperDockProps) {
+  const pathname = usePathname();
+  const isInterviewRoute = pathname?.startsWith('/interview');
   const router = useRouter();
   const baseId = useId();
   const [isOpen, setIsOpen] = useState(false);
@@ -246,7 +248,11 @@ export function DeveloperDock({
     : 'DEV MODE • UNLIMITED';
 
   return (
-    <div className="fixed bottom-5 right-5 z-[9990] font-mono text-xs select-none">
+    <div
+      className={`fixed right-5 z-[9990] font-mono text-xs select-none transition-all ${
+        isInterviewRoute ? 'bottom-24 sm:bottom-20' : 'bottom-5'
+      }`}
+    >
       <AnimatePresence mode="wait">
         {!isOpen ? (
           <motion.button
@@ -260,7 +266,7 @@ export function DeveloperDock({
             transition={SPRING_TRANSITION}
             onClick={() => setIsOpen(true)}
             aria-label="Open Developer Control Panel (Ctrl+Shift+D)"
-            className="flex items-center gap-2.5 px-3.5 py-2 rounded-full bg-[#090b0f]/95 backdrop-blur-xl border border-white/[0.14] shadow-[0_12px_36px_rgba(0,0,0,0.65),inset_0_1px_0_0_rgba(255,255,255,0.08)] text-zinc-100 hover:border-cyan-400/40 transition-colors cursor-pointer"
+            className="gb-apple-dock flex items-center gap-2.5 !px-3.5 !py-2 !rounded-full text-zinc-100 hover:border-cyan-400/40 transition-colors cursor-pointer"
           >
             <span className="relative flex h-2 w-2">
               <span
@@ -462,7 +468,7 @@ export function DeveloperDock({
                           key={ent.label}
                           className={`px-2 py-0.5 rounded-md text-[10px] border ${
                             ent.on
-                              ? 'bg-red-500/15 text-red-200 border-red-400/30'
+                              ? 'bg-emerald-500/15 text-emerald-300 border-emerald-400/30'
                               : 'bg-zinc-900 text-zinc-500 border-white/10 line-through'
                           }`}
                         >
@@ -483,7 +489,7 @@ export function DeveloperDock({
                           'Daily trial & AI quotas reset to 0'
                         )
                       }
-                      className="flex-1 px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 text-zinc-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
+                      className="flex-1 gb-apple-pill !rounded-xl !px-3 !py-2 text-zinc-200 font-bold text-[11px] flex items-center justify-center gap-1.5 cursor-pointer"
                     >
                       {busyAction === 'reset_quotas' ? (
                         <Loader2 className="w-3.5 h-3.5 animate-spin" />
@@ -497,7 +503,7 @@ export function DeveloperDock({
 
                     <Link
                       href="/admin"
-                      className="px-3.5 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-white font-bold text-[11px] flex items-center gap-1"
+                      className="gb-apple-pill !rounded-xl !px-3.5 !py-2 text-white font-bold text-[11px] flex items-center gap-1"
                     >
                       <span>/admin</span>
                       <ChevronRight className="w-3.5 h-3.5" />
@@ -531,7 +537,7 @@ export function DeveloperDock({
 
                     <div className="p-2.5 rounded-xl bg-white/[0.03] border border-white/[0.08]">
                       <div className="text-[10px] text-zinc-400 flex items-center gap-1">
-                        <KeyRound className="w-3 h-3 text-red-400" />
+                        <KeyRound className="w-3 h-3 text-sky-400" />
                         <span>Deepgram / Groq</span>
                       </div>
                       <div className="text-[11px] font-bold text-white mt-1">
@@ -539,7 +545,7 @@ export function DeveloperDock({
                         <span
                           className={
                             telemetry?.ai.deepgram.configured
-                              ? 'text-red-300'
+                              ? 'text-emerald-300'
                               : 'text-rose-400'
                           }
                         >
@@ -551,7 +557,7 @@ export function DeveloperDock({
                         <span
                           className={
                             telemetry?.ai.groq.configured
-                              ? 'text-red-300'
+                              ? 'text-emerald-300'
                               : 'text-zinc-500'
                           }
                         >
@@ -611,7 +617,7 @@ export function DeveloperDock({
                                 ? 'bg-rose-500/15 text-rose-300'
                                 : m.status === 'primary_fast'
                                 ? 'bg-white/10 text-zinc-100'
-                                : 'bg-red-500/15 text-red-200'
+                                : 'bg-emerald-500/15 text-emerald-300'
                             }`}
                           >
                             {m.circuitBroken ? 'COOLDOWN' : `${m.healthScore}%`}

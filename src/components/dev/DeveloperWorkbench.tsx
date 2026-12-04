@@ -213,7 +213,7 @@ export function DeveloperWorkbench({
               onClick={() => setAutoPoll((p) => !p)}
               className={`px-3 py-2 rounded-xl border text-[11px] font-bold flex items-center gap-1.5 cursor-pointer transition-colors ${
                 autoPoll
-                  ? 'bg-red-500/15 border-red-400/30 text-red-200'
+                  ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-300'
                   : 'bg-white/[0.04] border-white/10 text-zinc-400'
               }`}
             >
@@ -224,7 +224,7 @@ export function DeveloperWorkbench({
               type="button"
               onClick={() => void loadTelemetry(false)}
               disabled={loading}
-              className="px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.09] border border-white/10 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              className="gb-apple-pill !rounded-xl !px-3 !py-2 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
             >
               <RefreshCw className={`w-3.5 h-3.5 ${loading ? 'animate-spin' : ''}`} />
               <span>Refresh</span>
@@ -510,7 +510,7 @@ export function DeveloperWorkbench({
                           ? 'text-rose-400'
                           : m.status === 'primary_fast'
                           ? 'text-white'
-                          : 'text-red-300'
+                          : 'text-emerald-300'
                       }`}
                     >
                       {m.circuitBroken ? 'COOLDOWN (0%)' : `${m.healthScore}%`}
@@ -526,7 +526,7 @@ export function DeveloperWorkbench({
                           ? 'bg-rose-500'
                           : m.status === 'primary_fast'
                           ? 'bg-white'
-                          : 'bg-red-500/80'
+                          : 'bg-emerald-400/80'
                       }`}
                     />
                   </div>
@@ -626,7 +626,7 @@ export function DeveloperWorkbench({
                       </td>
                       <td className="p-3 text-zinc-200">{n.userEmail}</td>
                       <td className="p-3">
-                        <span className="px-2 py-0.5 rounded bg-red-500/15 text-red-200 text-[10px]">
+                        <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 border border-emerald-500/25 text-[10px]">
                           {n.state} ({n.sttStatus})
                         </span>
                       </td>
@@ -637,7 +637,7 @@ export function DeveloperWorkbench({
                   ))}
                   {(telemetry?.desktopFleet.handshakes ?? []).map((h) => (
                     <tr key={`hs-${h.id}`}>
-                      <td className="p-3 font-bold text-red-300">
+                      <td className="p-3 font-bold text-cyan-300">
                         HANDSHAKE {h.id.slice(0, 8)}
                       </td>
                       <td className="p-3 text-zinc-200">
@@ -647,7 +647,7 @@ export function DeveloperWorkbench({
                         <span
                           className={`px-2 py-0.5 rounded text-[10px] uppercase ${
                             h.status === 'ready'
-                              ? 'bg-red-500/15 text-red-200'
+                              ? 'bg-emerald-500/15 text-emerald-300'
                               : h.status === 'expired'
                               ? 'bg-zinc-800 text-zinc-500'
                               : 'bg-white/10 text-zinc-200'

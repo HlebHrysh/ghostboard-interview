@@ -111,14 +111,14 @@ export const StealthCommandDock: React.FC<StealthCommandDockProps> = ({
   const modifiersDisabled = !hasActiveQA || isRefining;
 
   return (
-    <div className="fixed bottom-[calc(0.85rem+env(safe-area-inset-bottom,0px))] inset-x-0 z-40 flex justify-center px-2 sm:px-4 pointer-events-none pb-safe select-none">
+    <div className="fixed bottom-[calc(0.65rem+env(safe-area-inset-bottom,0px))] inset-x-0 z-40 flex justify-center px-2 sm:px-4 pointer-events-none pb-safe select-none">
       <motion.div
         initial={{ opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={SPRING}
         className={`pointer-events-auto gb-apple-dock ${
           isCapturing ? 'gb-iridescent-beam' : ''
-        } px-2.5 sm:px-3.5 py-2 rounded-2xl flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 w-fit max-w-[calc(100vw-16px)]`}
+        } px-2 sm:px-3.5 py-1.5 sm:py-2 rounded-2xl flex flex-nowrap sm:flex-wrap items-center justify-start sm:justify-center gap-1 sm:gap-2 w-fit max-w-[calc(100vw-16px)] overflow-x-auto scrollbar-none`}
       >
         {/* 1. Primary Capture Control: Apple Tactile Start / Recording Stop */}
         {!isCapturing ? (
@@ -128,11 +128,12 @@ export const StealthCommandDock: React.FC<StealthCommandDockProps> = ({
             transition={SPRING}
             type="button"
             onClick={() => onStartCapture(audioSource)}
-            className="gb-apple-primary gap-2 px-4 py-2 rounded-xl text-xs font-sans font-semibold shrink-0"
+            className="gb-apple-primary gap-1.5 sm:gap-2 px-3 sm:px-4 py-1.5 sm:py-2 rounded-xl text-xs font-sans font-semibold shrink-0 whitespace-nowrap"
             title={hud.startSession}
           >
             <Play className="w-3.5 h-3.5 fill-current" />
-            <span>{hud.startSession}</span>
+            <span className="sm:hidden">{isUa ? 'Старт' : 'Start'}</span>
+            <span className="hidden sm:inline">{hud.startSession}</span>
           </motion.button>
         ) : (
           <motion.button
@@ -141,7 +142,7 @@ export const StealthCommandDock: React.FC<StealthCommandDockProps> = ({
             transition={SPRING}
             type="button"
             onClick={onStopCapture}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl bg-red-600/90 hover:bg-red-500 border border-red-400/50 text-white font-sans text-xs font-semibold shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.28),0_0_24px_rgba(239,68,68,0.38)] cursor-pointer shrink-0 transition-colors"
+            className="flex items-center gap-1.5 sm:gap-2 px-3 sm:px-3.5 py-1.5 sm:py-2 rounded-xl bg-red-600/90 hover:bg-red-500 border border-red-400/50 text-white font-sans text-xs font-semibold shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.28),0_0_24px_rgba(239,68,68,0.38)] cursor-pointer shrink-0 transition-colors"
             title={hud.stopSession}
           >
             <span className="w-2 h-2 rounded-full bg-white animate-pulse shrink-0" />
@@ -163,7 +164,7 @@ export const StealthCommandDock: React.FC<StealthCommandDockProps> = ({
             transition={SPRING}
             type="button"
             onClick={onAnswerNow}
-            className="gb-apple-pill px-3 py-2 rounded-xl border-sky-400/40 bg-sky-500/15 text-sky-100 text-xs font-sans font-semibold gap-1.5 shrink-0"
+            className="gb-apple-pill px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl border-sky-400/40 bg-sky-500/15 text-sky-100 text-xs font-sans font-semibold gap-1.5 shrink-0"
             title={hud.answerNow}
           >
             <span>{isUa ? 'Відповісти' : 'Answer'}</span>
@@ -179,7 +180,7 @@ export const StealthCommandDock: React.FC<StealthCommandDockProps> = ({
             transition={SPRING}
             type="button"
             onClick={onToggleFreeze}
-            className={`px-3 py-2 rounded-xl text-xs font-sans font-medium flex items-center gap-1.5 shrink-0 ${
+            className={`px-2.5 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-sans font-medium flex items-center gap-1.5 shrink-0 ${
               isFrozen
                 ? 'gb-apple-primary shadow-[0_0_22px_rgba(56,189,248,0.32)]'
                 : 'gb-apple-pill text-zinc-100'
@@ -188,7 +189,7 @@ export const StealthCommandDock: React.FC<StealthCommandDockProps> = ({
           >
             <Snowflake className={`w-3.5 h-3.5 ${isFrozen ? 'text-sky-600' : 'text-sky-300'}`} />
             <span className="hidden sm:inline">{isFrozen ? 'Frozen' : 'Freeze'}</span>
-            <kbd className={`gb-kbd ${isFrozen ? '!bg-black/10 !text-black !border-black/20' : ''}`}>
+            <kbd className={`gb-kbd hidden sm:inline-block ${isFrozen ? '!bg-black/10 !text-black !border-black/20' : ''}`}>
               Space
             </kbd>
             {pendingNewCount > 0 && (
@@ -200,7 +201,7 @@ export const StealthCommandDock: React.FC<StealthCommandDockProps> = ({
         )}
 
         {/* 3. Unified 1-5 Modifiers (High-Contrast Disabled State + Tactile Spring) */}
-        <div className="flex items-center gap-1.5 pl-1.5 sm:pl-2 border-l border-white/[0.12] flex-wrap justify-center">
+        <div className="flex items-center gap-1 sm:gap-1.5 pl-1 sm:pl-2 border-l border-white/[0.12] flex-nowrap sm:flex-wrap justify-center shrink-0">
           {modifierButtons.map((mod) => {
             const Icon = mod.Icon;
             return (
@@ -213,11 +214,11 @@ export const StealthCommandDock: React.FC<StealthCommandDockProps> = ({
                 disabled={modifiersDisabled}
                 onClick={() => onRefineQA?.(mod.key)}
                 title={mod.tooltip}
-                className="gb-apple-pill px-2.5 sm:px-3 py-2 rounded-xl text-xs font-sans font-medium gap-1.5 shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
+                className="gb-apple-pill px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-sans font-medium gap-1.5 shrink-0 disabled:opacity-60 disabled:cursor-not-allowed"
               >
                 <Icon className={`w-3.5 h-3.5 ${mod.tint}`} />
                 <span className="hidden md:inline text-zinc-100">{mod.label}</span>
-                <kbd className="gb-kbd">{mod.hotkey}</kbd>
+                <kbd className="gb-kbd hidden sm:inline-block">{mod.hotkey}</kbd>
               </motion.button>
             );
           })}
@@ -230,11 +231,11 @@ export const StealthCommandDock: React.FC<StealthCommandDockProps> = ({
               type="button"
               onClick={onTriggerBridge}
               title={isUa ? 'Миттєва фраза для виграшу часу [5]' : 'Bridge phrase to stall smoothly [5]'}
-              className="gb-apple-pill px-2.5 sm:px-3 py-2 rounded-xl text-xs font-sans font-medium gap-1.5 shrink-0"
+              className="gb-apple-pill px-2 sm:px-3 py-1.5 sm:py-2 rounded-xl text-xs font-sans font-medium gap-1.5 shrink-0"
             >
               <MessageCircle className="w-3.5 h-3.5 text-amber-300" />
               <span className="hidden md:inline text-zinc-100">{isUa ? 'Тягнути час' : 'Bridge'}</span>
-              <kbd className="gb-kbd">5</kbd>
+              <kbd className="gb-kbd hidden sm:inline-block">5</kbd>
             </motion.button>
           )}
         </div>

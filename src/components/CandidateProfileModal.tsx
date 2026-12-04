@@ -843,12 +843,12 @@ export default function CandidateProfileModal({
 
         {/* Fluid Animated Sliding Pill Dock */}
         <div className="relative z-10 px-4 sm:px-6 py-2.5 bg-white/[0.015] border-b border-white/[0.08] flex-shrink-0">
-          <div className="flex flex-nowrap overflow-x-auto scrollbar-none bg-black/50 p-1 rounded-2xl border border-white/[0.08] gap-1 relative">
+          <div className="grid grid-cols-2 sm:flex bg-black/50 p-1 rounded-2xl border border-white/[0.08] gap-1 relative">
             {[
-              { id: 'role', label: 'Target Role', icon: Code2, count: profile.techStack.length },
-              { id: 'projects', label: 'Pet Projects', icon: FolderGit2, count: profile.petProjects.length },
-              { id: 'context', label: 'Resume & Vacancy', icon: FileText, hasDot: Boolean(profile.cvContext || profile.jobDescription) },
-              { id: 'persona', label: 'AI Persona & Directives', icon: Sliders, badge: 'PRO' },
+              { id: 'role', label: 'Target Role', shortLabel: 'Target Role', icon: Code2, count: profile.techStack.length },
+              { id: 'projects', label: 'Pet Projects', shortLabel: 'Projects', icon: FolderGit2, count: profile.petProjects.length },
+              { id: 'context', label: 'Resume & Vacancy', shortLabel: 'Resume / CV', icon: FileText, hasDot: Boolean(profile.cvContext || profile.jobDescription) },
+              { id: 'persona', label: 'AI Persona & Directives', shortLabel: 'AI Persona', icon: Sliders, badge: 'PRO' },
             ].map((tab) => {
               const isActive = activeTab === tab.id;
               const Icon = tab.icon;
@@ -857,7 +857,7 @@ export default function CandidateProfileModal({
                   key={tab.id}
                   type="button"
                   onClick={() => setActiveTab(tab.id as 'role' | 'projects' | 'context' | 'persona')}
-                  className={`relative flex-none sm:flex-1 whitespace-nowrap py-2 px-3 rounded-xl text-xs font-medium transition-colors cursor-pointer flex items-center justify-center gap-2 z-10 ${
+                  className={`relative sm:flex-1 whitespace-nowrap py-2 px-2.5 sm:px-3 rounded-xl text-xs font-medium transition-colors cursor-pointer flex items-center justify-center gap-1.5 sm:gap-2 min-w-0 z-10 ${
                     isActive ? 'text-white font-semibold' : 'text-zinc-400 hover:text-zinc-200'
                   }`}
                 >
@@ -869,7 +869,8 @@ export default function CandidateProfileModal({
                     />
                   )}
                   <Icon className="w-3.5 h-3.5 shrink-0" />
-                  <span>{tab.label}</span>
+                  <span className="sm:hidden truncate">{tab.shortLabel}</span>
+                  <span className="hidden sm:inline truncate">{tab.label}</span>
                   {tab.count !== undefined && (
                     <span className={`text-xs px-1.5 py-0.5 rounded-full font-mono ${
                       isActive ? 'bg-white/20 text-white' : 'bg-white/5 text-zinc-400'

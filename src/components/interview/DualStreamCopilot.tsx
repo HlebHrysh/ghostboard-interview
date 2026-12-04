@@ -2397,15 +2397,15 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
       <div data-copilot-hud="true" className="relative w-full min-h-screen">
       {/* TOP DYNAMIC ISLAND CAPSULE — Apple Liquid Glass Bar */}
       <header className="fixed top-2 inset-x-0 z-40 px-2 sm:px-4 pointer-events-none select-none">
-        <div className="pointer-events-auto gb-apple-dock max-w-[1520px] mx-auto px-3 sm:px-4 py-1.5 rounded-2xl flex items-center justify-between gap-2">
+        <div className="pointer-events-auto gb-apple-dock max-w-[1520px] mx-auto px-2 sm:px-4 py-1.5 rounded-2xl flex items-center justify-between gap-1.5 sm:gap-2">
           {/* LEFT: Logo Quick Exit + Stack/Profile Selector + Audio Equalizer */}
-          <div className="flex items-center gap-2 min-w-0 shrink-0">
+          <div className="flex items-center gap-1 sm:gap-2 min-w-0 shrink-0">
             <Link
               href="/"
               onClick={() => {
                 if (isCapturing) handleStop();
               }}
-              className="flex items-center gap-2 px-2 py-1 rounded-xl hover:bg-white/[0.08] transition-colors shrink-0 cursor-pointer"
+              className="flex items-center gap-2 px-1 sm:px-2 py-1 rounded-xl hover:bg-white/[0.08] transition-colors shrink-0 cursor-pointer"
               title="На головну Ghostboard"
             >
               <GhostDetectiveLogo size="mini" />
@@ -2429,7 +2429,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
 
             <div
               ref={vuMeterRef}
-              className="flex items-end gap-0.5 h-4 px-1"
+              className="hidden sm:flex items-end gap-0.5 h-4 px-1"
               title="Рівень аудіо"
             >
               <span className="w-1 h-full origin-bottom bg-sky-400 rounded-full transition-transform duration-75" style={{ transform: 'scaleY(var(--vu-1, 0.2))' }} />
@@ -2445,7 +2445,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                 setAudioSource(next);
               }}
               title="Перемкнути режим каналів (Інтерв'юер / 2 Канали)"
-              className="gb-apple-pill min-h-7 py-1 px-2.5 rounded-xl text-xs font-sans font-medium text-zinc-100 gap-1.5"
+              className="gb-apple-pill min-h-7 py-1 px-2 sm:px-2.5 rounded-xl text-xs font-sans font-medium text-zinc-100 gap-1.5"
             >
               {audioSource === 'tab' ? (
                 <>
@@ -2467,14 +2467,14 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               type="button"
               onClick={handleToggleFreeze}
               title="Клікніть або натисніть Space для заморозки / розморозки суфлера"
-              className={`min-h-7 py-1 px-3 rounded-full text-xs font-sans font-medium flex items-center gap-2 truncate transition-all ${
+              className={`min-h-7 py-1 px-2 sm:px-3 rounded-full text-[11px] sm:text-xs font-sans font-medium flex items-center gap-1.5 sm:gap-2 max-w-full transition-all ${
                 isFrozen ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-100'
               }`}
             >
               {isFrozen ? (
                 <>
                   <Snowflake className="w-3.5 h-3.5 text-sky-600 shrink-0" />
-                  <span>Frozen (Space)</span>
+                  <span className="truncate">Frozen (Space)</span>
                   {pendingNewCount > 0 && (
                     <span className="px-1.5 py-0.2 rounded-full bg-sky-500 text-white font-bold text-xs tabular-nums">
                       +{pendingNewCount}
@@ -2482,7 +2482,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                   )}
                 </>
               ) : (
-                <span className="inline-flex items-center gap-2 tabular-nums">
+                <span className="inline-flex items-center gap-1.5 sm:gap-2 tabular-nums whitespace-nowrap">
                   <span className="relative flex h-2 w-2 shrink-0">
                     <span className={`absolute inline-flex h-full w-full rounded-full ${isCapturing ? 'bg-red-500 animate-ping opacity-75' : 'bg-emerald-400 opacity-0'}`} />
                     <span className={`relative inline-flex rounded-full h-2 w-2 ${isCapturing ? 'bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.9)]' : 'bg-emerald-400 shadow-[0_0_8px_rgba(0,210,148,0.8)]'}`} />
@@ -2491,9 +2491,9 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                   {typeof activeQA?.ttftMs === 'number' && activeQA.ttftMs > 0 && (
                     <>
                       <span className="text-zinc-500">·</span>
-                      <span className="inline-flex items-center gap-1 text-sky-300 font-semibold font-mono">
-                        <Zap className="w-3 h-3 text-sky-400" />
-                        {activeQA.ttftMs}ms
+                      <span className="inline-flex items-center gap-0.5 text-sky-300 font-semibold font-mono">
+                        <Zap className="w-3 h-3 text-sky-400 shrink-0" />
+                        <span>{activeQA.ttftMs}ms</span>
                       </span>
                     </>
                   )}
@@ -2503,7 +2503,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
           </div>
 
           {/* RIGHT: Mode + Focus (Tab) + Tidy Options Popover */}
-          <div className="flex items-center gap-1.5 shrink-0" ref={optionsMenuRef}>
+          <div className="flex items-center gap-1 sm:gap-1.5 shrink-0" ref={optionsMenuRef}>
             <button
               type="button"
               onClick={() => handleToggleTriggerModeRef.current()}
@@ -2517,7 +2517,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               type="button"
               onClick={() => setIsFullTeleprompter((v) => !v)}
               title="Перемкнути 100% ширину суфлера (Tab)"
-              className={`min-h-7 py-1 px-2.5 rounded-xl text-xs font-sans font-medium inline-flex items-center gap-1.5 ${
+              className={`min-h-7 py-1 px-2 sm:px-2.5 rounded-xl text-xs font-sans font-medium inline-flex items-center gap-1.5 ${
                 isFullTeleprompter ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-100'
               }`}
             >
@@ -2535,7 +2535,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
                 type="button"
                 onClick={() => setIsOptionsOpen((o) => !o)}
                 aria-expanded={isOptionsOpen}
-                className={`min-h-7 py-1 px-2.5 rounded-xl text-xs font-sans font-medium inline-flex items-center gap-1.5 ${
+                className={`min-h-7 py-1 px-2 sm:px-2.5 rounded-xl text-xs font-sans font-medium inline-flex items-center gap-1.5 ${
                   isOptionsOpen ? 'gb-apple-primary' : 'gb-apple-pill text-zinc-100'
                 }`}
               >
@@ -2735,7 +2735,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
       </header>
 
       {/* Mobile tab switcher */}
-      <div className="lg:hidden relative z-10 px-4 pt-16">
+      <div className="lg:hidden relative z-10 px-3 pt-[3.75rem]">
         <div className="gb-apple-dock grid grid-cols-2 p-1 rounded-xl text-xs font-mono">
           {(['hearing', 'prompter'] as const).map((tab) => (
             <button
@@ -2751,7 +2751,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
       </div>
 
       <main
-        className="relative z-10 mx-auto w-full max-w-[1560px] px-3 sm:px-6 pt-3 lg:pt-16 pb-36 sm:pb-28 h-[calc(100dvh-2rem)] lg:h-[calc(100dvh-0.5rem)] min-h-[460px]"
+        className="relative z-10 mx-auto w-full max-w-[1560px] px-3 sm:px-6 pt-2.5 lg:pt-16 pb-[5.25rem] sm:pb-24 lg:pb-28 h-[calc(100dvh-6.75rem)] lg:h-[calc(100dvh-0.5rem)] min-h-[420px]"
         style={{ opacity: hudOpacity / 100 }}
       >
         <div className="hidden lg:flex h-full gap-4">
@@ -2789,11 +2789,6 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         onRefineQA={(key) => {
           if (key === 'code') setIsCodeExpanded(true);
           if (activeQA) handleRefineQA(activeQA.id, key);
-        }}
-        onToggleAudioSource={() => {
-          const next = audioSource === 'tab' ? 'mic' : 'tab';
-          setAudioSource(next);
-          toast.info(next === 'tab' ? '2 Канали: Meeting tab + Microphone' : 'Інтервʼюер: Microphone only');
         }}
         onAnswerNow={() => handleManualEnterTriggerRef.current()}
         onStartCapture={handleStartCaptureRequest}

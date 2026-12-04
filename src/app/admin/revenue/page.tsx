@@ -313,8 +313,8 @@ export default function AdminRevenue() {
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-black font-mono text-white tracking-wider uppercase flex flex-wrap items-center gap-3">
-            <span className="gb-crimson-display">Multi-Gateway Revenue Ledger</span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-red-500/15 text-red-200 font-bold border border-red-500/30">
+            <span className="gb-display-heading">Multi-Gateway Revenue Ledger</span>
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 font-bold border border-emerald-500/30">
               ${grossUsd.toFixed(2)} USD Normalized
             </span>
           </h1>
@@ -326,7 +326,7 @@ export default function AdminRevenue() {
         <button
           type="button"
           onClick={exportCSV}
-          className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono text-zinc-200 transition-all cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
+          className="gb-apple-pill !rounded-2xl !px-3.5 !py-2.5 flex items-center gap-2 text-xs font-mono text-zinc-200 cursor-pointer focus-visible:outline-2 focus-visible:outline-white"
         >
           <Download className="w-3.5 h-3.5 text-zinc-400" />
           <span>Export CSV</span>
@@ -335,7 +335,7 @@ export default function AdminRevenue() {
 
       {/* Top KPI Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
-        <div className="p-5 rounded-3xl bg-[#0d0f12] border border-white/[0.08] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] flex items-center justify-between font-mono">
+        <div className="p-5 rounded-3xl gb-iridescent-card flex items-center justify-between font-mono">
           <div>
             <div className="text-[10px] text-zinc-400 uppercase tracking-widest font-bold">
               Net Active Revenue
@@ -348,7 +348,7 @@ export default function AdminRevenue() {
               {summary?.refundedTransactions ?? 0} refunded
             </div>
           </div>
-          <div className="p-3 rounded-2xl bg-red-500/15 border border-red-500/25 text-red-400">
+          <div className="p-3 rounded-2xl bg-emerald-500/15 border border-emerald-500/30 text-emerald-400">
             <DollarSign className="w-6 h-6" />
           </div>
         </div>
@@ -429,7 +429,7 @@ export default function AdminRevenue() {
                     {stat.count} tx
                   </div>
                 </div>
-                <div className="text-xs font-bold text-red-300">
+                <div className="text-xs font-bold text-emerald-300">
                   ${(stat.grossUsdCents / 100).toFixed(2)}
                 </div>
               </div>
@@ -627,7 +627,7 @@ export default function AdminRevenue() {
                       <span
                         className={`inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full border ${
                           sigMeta.verified
-                            ? "bg-red-500/15 text-red-200 border-red-500/30"
+                            ? "bg-emerald-500/15 text-emerald-300 border-emerald-500/30"
                             : "bg-white/10 text-zinc-300 border-white/20"
                         }`}
                       >
@@ -648,7 +648,7 @@ export default function AdminRevenue() {
                           <span>failed</span>
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-red-500/15 text-red-200 border border-red-500/30 font-bold">
+                        <span className="inline-flex items-center gap-1 text-[10px] px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 font-bold">
                           <CheckCircle2 className="w-3 h-3" />
                           <span>{p.status}</span>
                         </span>

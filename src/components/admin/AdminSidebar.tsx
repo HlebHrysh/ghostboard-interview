@@ -93,8 +93,10 @@ export function AdminSidebar({ mobileOpen, onMobileClose }: AdminSidebarProps) {
           {/* Mobile close button */}
           {onMobileClose && (
             <button
+              type="button"
               onClick={onMobileClose}
-              className="md:hidden p-1.5 rounded-lg bg-white/5 text-zinc-400 hover:text-white"
+              aria-label="Close Navigation"
+              className="md:hidden p-1.5 rounded-lg bg-white/5 text-zinc-400 hover:text-white cursor-pointer"
             >
               <X className="w-5 h-5" />
             </button>
@@ -114,10 +116,10 @@ export function AdminSidebar({ mobileOpen, onMobileClose }: AdminSidebarProps) {
                 key={n.name}
                 href={n.path}
                 onClick={onMobileClose}
-                className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl font-mono text-xs tracking-wider transition-all group ${
+                className={`flex items-center justify-between px-3.5 py-2.5 rounded-xl font-mono text-xs tracking-wider transition-all group cursor-pointer ${
                   isActive
-                    ? "bg-white text-black font-bold shadow-[0_0_20px_rgba(255,255,255,0.25)]"
-                    : "text-zinc-400 hover:text-white hover:bg-white/[0.05]"
+                    ? "gb-apple-primary !rounded-xl !px-3.5 !py-2.5 font-bold"
+                    : "text-zinc-400 hover:text-white hover:bg-white/[0.06] border border-transparent hover:border-white/[0.08]"
                 }`}
               >
                 <div className="flex items-center gap-3">
@@ -128,8 +130,8 @@ export function AdminSidebar({ mobileOpen, onMobileClose }: AdminSidebarProps) {
                   <span
                     className={`text-[9px] px-1.5 py-0.5 rounded font-bold uppercase tracking-wider ${
                       isActive
-                        ? "bg-black/20 text-black"
-                        : "bg-white/10 text-white border border-white/20"
+                        ? "bg-black/15 text-black"
+                        : "bg-white/[0.08] text-zinc-200 border border-white/[0.14]"
                     }`}
                   >
                     {n.badge}
@@ -144,10 +146,10 @@ export function AdminSidebar({ mobileOpen, onMobileClose }: AdminSidebarProps) {
       {/* Footer & Security Status */}
       <div className="p-4 border-t border-white/[0.08] space-y-3">
         {/* Status Pill */}
-        <div className="px-3 py-2 rounded-xl bg-white/[0.02] border border-white/[0.06] flex items-center justify-between text-[11px] font-mono">
+        <div className="px-3 py-2 rounded-xl bg-white/[0.03] border border-white/[0.08] flex items-center justify-between text-[11px] font-mono">
           <div className="flex items-center gap-2">
-            <span className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)] animate-pulse" />
-            <span className="text-zinc-400">Vault Secure</span>
+            <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)] animate-pulse" />
+            <span className="text-zinc-300">Vault Secure</span>
           </div>
           <span className="text-[9px] text-zinc-300 uppercase font-bold">256-BIT</span>
         </div>
@@ -156,7 +158,7 @@ export function AdminSidebar({ mobileOpen, onMobileClose }: AdminSidebarProps) {
         <Link
           href="/"
           target="_blank"
-          className="flex items-center justify-between px-3 py-2 rounded-xl font-mono text-xs text-zinc-400 hover:text-white hover:bg-white/5 transition-all"
+          className="flex items-center justify-between px-3 py-2 rounded-xl font-mono text-xs text-zinc-400 hover:text-white hover:bg-white/[0.05] transition-all cursor-pointer"
         >
           <span className="flex items-center gap-2">
             <ExternalLink className="w-3.5 h-3.5" />
@@ -167,8 +169,9 @@ export function AdminSidebar({ mobileOpen, onMobileClose }: AdminSidebarProps) {
 
         {/* Logout */}
         <button
+          type="button"
           onClick={handleLogout}
-          className="flex items-center justify-center gap-2 w-full px-3 py-2.5 rounded-xl font-mono text-xs tracking-wider text-rose-400 hover:bg-rose-500/10 hover:text-rose-300 border border-rose-500/20 transition-all cursor-pointer"
+          className="btn-resend-danger flex items-center justify-center gap-2 w-full px-3 py-2.5 rounded-xl font-mono text-xs tracking-wider cursor-pointer"
         >
           <LogOut className="w-3.5 h-3.5" />
           <span>SIGN OUT</span>

@@ -342,8 +342,8 @@ export default function AdminUsers() {
       <div className="flex flex-col md:flex-row items-start md:items-center justify-between gap-4">
         <div>
           <h1 className="text-xl sm:text-2xl font-black font-mono text-white tracking-wider uppercase flex items-center gap-3">
-            <span className="gb-crimson-display">Users Directory</span>
-            <span className="text-xs px-2.5 py-0.5 rounded-full bg-red-500/15 border border-red-500/25 text-red-200 font-normal">
+            <span className="gb-display-heading">Users Directory</span>
+            <span className="text-xs px-2.5 py-0.5 rounded-full bg-white/[0.08] border border-white/[0.14] text-zinc-200 font-normal">
               {filteredUsers.length} of {users.length}
             </span>
           </h1>
@@ -354,16 +354,18 @@ export default function AdminUsers() {
 
         <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
           <button
+            type="button"
             onClick={exportCSV}
-            className="flex items-center gap-2 px-3.5 py-2.5 rounded-2xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/[0.08] text-xs font-mono text-zinc-300 hover:text-white transition-all cursor-pointer"
+            className="gb-apple-pill !rounded-2xl !px-3.5 !py-2.5 flex items-center gap-2 text-xs font-mono text-zinc-200 hover:text-white cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-zinc-400" />
             <span>Export CSV</span>
           </button>
 
           <button
+            type="button"
             onClick={() => setIsCreateModalOpen(true)}
-            className="flex items-center gap-2 px-4 py-2.5 rounded-2xl bg-white text-black text-xs font-mono font-bold tracking-wider hover:shadow-[0_0_25px_rgba(196,181,253,0.35)] transition-all active:scale-95 cursor-pointer ml-auto sm:ml-0"
+            className="gb-apple-primary !rounded-2xl !px-4 !py-2.5 flex items-center gap-2 text-xs font-mono font-bold tracking-wider cursor-pointer ml-auto sm:ml-0"
           >
             <Plus className="w-4 h-4" />
             <span>Додати юзера</span>
@@ -372,7 +374,7 @@ export default function AdminUsers() {
       </div>
 
       {/* ── Search, Filters & Sort Bar ── */}
-      <div className="bg-[#08080c] border border-white/[0.08] p-4 rounded-3xl flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
+      <div className="gb-iridescent-card p-4 rounded-3xl flex flex-col md:flex-row items-stretch md:items-center justify-between gap-3">
         {/* Search Input */}
         <div className="relative flex-1">
           <Search className="w-4 h-4 text-zinc-500 absolute left-3.5 top-3" />
@@ -381,7 +383,7 @@ export default function AdminUsers() {
             value={search}
             onChange={(e) => setSearch(e.target.value)}
             placeholder="Пошук за email, ім'ям або спеціалізацією..."
-            className="w-full bg-black/40 border border-white/10 rounded-2xl py-2.5 pl-10 pr-4 text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-red-500/50 transition-all"
+            className="w-full bg-black/40 border border-white/10 rounded-2xl py-2.5 pl-10 pr-4 text-xs font-mono text-white placeholder-zinc-600 focus:outline-none focus:border-cyan-400/50 transition-all"
           />
         </div>
 

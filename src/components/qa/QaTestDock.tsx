@@ -1,6 +1,7 @@
 'use client';
 
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { usePathname } from 'next/navigation';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
   FlaskConical,
@@ -78,6 +79,9 @@ const SPRING_TRANSITION = {
 };
 
 export function QaTestDock() {
+  const pathname = usePathname();
+  const isInterviewRoute = pathname?.startsWith('/interview');
+
   // Only render when NEXT_PUBLIC_QA_MODE is explicitly enabled in non-production environments
   const isQaEnabled =
     process.env.NODE_ENV !== 'production' &&
@@ -245,12 +249,17 @@ export function QaTestDock() {
   const plan = probeData?.currentUser?.plan || 'GUEST';
 
   return (
-    <div className="fixed bottom-4 left-4 z-[9999] select-none font-mono">
+    <div
+      className={`fixed left-4 z-[9999] select-none font-mono transition-all ${
+        isInterviewRoute ? 'bottom-24 sm:bottom-20' : 'bottom-4'
+      }`}
+    >
       {/* ─────────────────────────────────────────────────────────────
           COMPACT PILL (Collapsed State)
       ───────────────────────────────────────────────────────────── */}
       {!isOpen && (
         <motion.button
+          type="button"
           initial={{ opacity: 0, scale: 0.9, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.9 }}
@@ -258,7 +267,7 @@ export function QaTestDock() {
           whileTap={{ scale: 0.97 }}
           transition={SPRING_TRANSITION}
           onClick={() => setIsOpen(true)}
-          className="flex items-center gap-2.5 px-3.5 py-2 rounded-full bg-[#08090a]/90 backdrop-blur-xl border border-white/10 text-xs text-zinc-300 shadow-2xl hover:border-cyan-500/40 hover:text-white transition-all cursor-pointer group"
+          className="gb-apple-dock flex items-center gap-2.5 !px-3.5 !py-2 !rounded-full text-xs text-zinc-200 hover:text-white cursor-pointer group"
           title="Відкрити QA Sandbox / God-Mode Dock (Ctrl+Shift+K)"
         >
           <span className="flex items-center gap-1.5 font-semibold text-cyan-400">
@@ -273,7 +282,7 @@ export function QaTestDock() {
             <span
               className={`w-1.5 h-1.5 rounded-full ${
                 dbStatus === 'connected'
-                  ? 'bg-red-500'
+                  ? 'bg-emerald-400 shadow-[0_0_6px_rgba(52,211,153,0.7)]'
                   : dbStatus === 'fallback_memory'
                   ? 'bg-amber-400'
                   : 'bg-rose-500'
@@ -363,7 +372,7 @@ export function QaTestDock() {
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                         dbStatus === 'connected'
-                          ? 'bg-red-500/15 text-red-300 border border-red-500/25'
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
                           : dbStatus === 'fallback_memory'
                           ? 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                           : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
@@ -376,13 +385,13 @@ export function QaTestDock() {
                   {/* Redis */}
                   <div className="p-2 rounded-xl bg-black/40 border border-white/6 flex items-center justify-between">
                     <span className="flex items-center gap-1.5 text-zinc-300">
-                      <Server className="w-3.5 h-3.5 text-rose-400" />
+                      <Server className="w-3.5 h-3.5 text-violet-400" />
                       <span>Upstash</span>
                     </span>
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                         probeData?.infrastructure.redis.status === 'connected'
-                          ? 'bg-red-500/15 text-red-300 border border-red-500/25'
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
                           : 'bg-amber-500/10 text-amber-400 border border-amber-500/20'
                       }`}
                     >
@@ -401,7 +410,7 @@ export function QaTestDock() {
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                         probeData?.infrastructure.gemini.configured
-                          ? 'bg-red-500/15 text-red-300 border border-red-500/25'
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
                           : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                       }`}
                     >
@@ -412,13 +421,13 @@ export function QaTestDock() {
                   {/* Deepgram STT */}
                   <div className="p-2 rounded-xl bg-black/40 border border-white/6 flex items-center justify-between">
                     <span className="flex items-center gap-1.5 text-zinc-300">
-                      <Radio className="w-3.5 h-3.5 text-red-400" />
+                      <Radio className="w-3.5 h-3.5 text-sky-400" />
                       <span>Deepgram</span>
                     </span>
                     <span
                       className={`px-1.5 py-0.5 rounded text-[10px] font-bold ${
                         probeData?.infrastructure.deepgram.configured
-                          ? 'bg-red-500/15 text-red-300 border border-red-500/25'
+                          ? 'bg-emerald-500/15 text-emerald-300 border border-emerald-500/25'
                           : 'bg-rose-500/10 text-rose-400 border border-rose-500/20'
                       }`}
                     >
@@ -436,7 +445,7 @@ export function QaTestDock() {
                   </span>
                   <span className="text-zinc-400">
                     {probeData?.currentUser ? (
-                      <span className="text-red-300 font-mono">
+                      <span className="text-cyan-300 font-mono">
                         {probeData.currentUser.email}
                       </span>
                     ) : (
@@ -520,7 +529,7 @@ export function QaTestDock() {
                     title="Виконати повний пайплайн Stripe webhook checkout.session.completed з логуванням платежу"
                     className="py-1.5 px-2.5 rounded-lg bg-black/40 hover:bg-white/5 border border-white/6 text-zinc-300 flex items-center justify-center gap-1.5 text-[11px] transition cursor-pointer"
                   >
-                    <CreditCard className="w-3 h-3 text-red-400" />
+                    <CreditCard className="w-3 h-3 text-emerald-400" />
                     <span>💳 Test Webhook Sim</span>
                   </button>
                 </div>

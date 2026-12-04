@@ -14,6 +14,7 @@ interface AdminHeaderProps {
 
 const ROUTE_TITLES: Record<string, { title: string; subtitle: string }> = {
   "/admin": { title: "Executive Dashboard", subtitle: "Live metrics, user growth & system overview" },
+  "/admin/desktop": { title: "Desktop Fleet", subtitle: "Connected desktop stealth clients & telemetry" },
   "/admin/users": { title: "User Directory", subtitle: "Manage accounts, tier entitlements & access" },
   "/admin/sessions": { title: "Interview Logs", subtitle: "Inspect candidate recordings, duration & scorecards" },
   "/admin/revenue": { title: "Financial Terminal", subtitle: "Monitor Stripe payments, MRR & customer purchases" },
@@ -46,12 +47,13 @@ export function AdminHeader({ onRefresh, isRefreshing, onMobileMenuToggle }: Adm
   };
 
   return (
-    <header className="border-b border-white/[0.08] bg-[#040406]/80 backdrop-blur-xl sticky top-0 z-30 px-4 md:px-8 py-4 flex items-center justify-between gap-4">
+    <header className="border-b border-white/[0.08] bg-[#050507]/85 backdrop-blur-2xl sticky top-0 z-30 px-4 md:px-8 py-4 flex items-center justify-between gap-4">
       {/* Mobile Menu Button + Title */}
       <div className="flex items-center gap-3">
         <button
+          type="button"
           onClick={onMobileMenuToggle}
-          className="md:hidden p-2 rounded-xl bg-white/5 border border-white/10 text-zinc-300 hover:text-white hover:bg-white/10"
+          className="md:hidden gb-apple-pill !p-2 !rounded-xl text-zinc-300 hover:text-white cursor-pointer"
           aria-label="Open Navigation"
         >
           <Menu className="w-5 h-5" />
@@ -62,9 +64,9 @@ export function AdminHeader({ onRefresh, isRefreshing, onMobileMenuToggle }: Adm
         </div>
 
         <div>
-          <h1 className="text-base sm:text-lg font-black font-mono tracking-wider text-white uppercase flex items-center gap-2">
+          <h1 className="text-base sm:text-lg font-black font-mono tracking-wider gb-display-heading uppercase flex items-center gap-2">
             <span>{meta.title}</span>
-            <span className="hidden lg:inline-flex text-[9px] px-2 py-0.5 rounded-full bg-white/10 text-zinc-200 border border-white/20">
+            <span className="hidden lg:inline-flex text-[9px] px-2 py-0.5 rounded-full bg-white/[0.08] text-zinc-200 border border-white/[0.14]">
               PROD
             </span>
           </h1>
@@ -77,20 +79,21 @@ export function AdminHeader({ onRefresh, isRefreshing, onMobileMenuToggle }: Adm
       {/* Action Controls & Clock */}
       <div className="flex items-center gap-2 sm:gap-3">
         {/* Live Clock */}
-        <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white/[0.03] border border-white/[0.08] text-xs font-mono text-zinc-400">
-          <span className="w-2 h-2 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)] animate-pulse" />
+        <div className="hidden sm:flex items-center gap-2 px-3 py-1.5 rounded-full bg-white/[0.03] border border-white/[0.08] text-xs font-mono text-zinc-300">
+          <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.7)] animate-pulse" />
           <span>{time || "--:--:--"}</span>
         </div>
 
         {/* Refresh button */}
         {onRefresh && (
           <button
+            type="button"
             onClick={onRefresh}
             disabled={isRefreshing}
-            className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-xs font-mono text-zinc-300 hover:text-white transition-all active:scale-95 disabled:opacity-50"
+            className="gb-apple-pill !rounded-xl !px-3 !py-1.5 flex items-center gap-1.5 text-xs font-mono text-zinc-200 hover:text-white disabled:opacity-50 cursor-pointer"
             title="Оновити дані"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-white" : ""}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${isRefreshing ? "animate-spin text-cyan-300" : ""}`} />
             <span className="hidden md:inline">Refresh</span>
           </button>
         )}
@@ -99,7 +102,7 @@ export function AdminHeader({ onRefresh, isRefreshing, onMobileMenuToggle }: Adm
         <Link
           href="/interview"
           target="_blank"
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-xs font-mono font-bold text-white transition-all hover:shadow-[0_0_15px_rgba(255,255,255,0.2)] active:scale-95"
+          className="gb-apple-primary !rounded-xl !px-3.5 !py-1.5 flex items-center gap-1.5 text-xs font-mono font-bold cursor-pointer"
         >
           <span>Live App</span>
           <ExternalLink className="w-3.5 h-3.5" />

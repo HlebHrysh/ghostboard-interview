@@ -162,6 +162,38 @@ export function AdminDashboard() {
     fetchUsers();
   }, [fetchUsers]);
 
+  // ── External Header Refresh Listener ──
+  useEffect(() => {
+    const onGlobalRefresh = () => {
+      fetchMetrics(true);
+      fetchUsers();
+    };
+    window.addEventListener("gb-admin-refresh", onGlobalRefresh);
+    return () => window.removeEventListener("gb-admin-refresh", onGlobalRefresh);
+  }, [fetchMetrics, fetchUsers]);
+
+  // ── Close Action Menu on Outside Click or Escape ──
+  useEffect(() => {
+    if (!activeActionMenuId) return;
+    const onMouseDown = (e: MouseEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (!target?.closest("[data-admin-action-menu]")) {
+        setActiveActionMenuId(null);
+      }
+    };
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        setActiveActionMenuId(null);
+      }
+    };
+    document.addEventListener("mousedown", onMouseDown);
+    document.addEventListener("keydown", onKeyDown);
+    return () => {
+      document.removeEventListener("mousedown", onMouseDown);
+      document.removeEventListener("keydown", onKeyDown);
+    };
+  }, [activeActionMenuId]);
+
   // ── Auto-refresh Interval Timer ──
   useEffect(() => {
     if (!autoRefresh) return;
@@ -284,62 +316,63 @@ export function AdminDashboard() {
         )}
 
       {/* ── Executive Header Strip ── */}
-      <div className="p-6 sm:p-7 rounded-3xl surface-specular bg-gradient-to-r from-[#060609] via-[#0F090C] to-[#060609] relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-5 shadow-2xl">
-        <div className="absolute top-0 right-1/4 w-96 h-full bg-red-500/[0.04] blur-3xl pointer-events-none" />
-
+      <div className="p-6 sm:p-7 rounded-3xl gb-iridescent-card gb-iridescent-beam relative overflow-hidden flex flex-col md:flex-row items-start md:items-center justify-between gap-5 shadow-2xl">
         <div className="space-y-1.5 relative z-10">
           <div className="flex items-center gap-2.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shadow-[0_0_10px_rgba(239,68,68,0.85)]" />
-            <span className="text-[11px] font-mono tracking-widest text-red-400 uppercase font-black">
+            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_10px_rgba(52,211,153,0.75)]" />
+            <span className="text-[11px] font-mono tracking-widest text-emerald-300 uppercase font-black">
               LIVE MISSION TELEMETRY
             </span>
             <span className="text-zinc-600 font-mono text-xs">•</span>
             <span className="text-zinc-400 font-mono text-[11px]">Sub-Second Aggregations</span>
           </div>
-          <h1 className="text-2xl sm:text-3xl font-black font-mono tracking-tight gb-crimson-display uppercase">
+          <h1 className="text-2xl sm:text-3xl font-black font-mono tracking-tight gb-display-heading uppercase">
             Ghostboard Command Vault
           </h1>
           <p className="text-xs text-zinc-400 font-mono">
             {summary?.totalUsers.toLocaleString() || "..."} total registered candidates •{" "}
             <span className="text-white font-bold">{summary?.dau || 0} active daily</span> •{" "}
-            <span className="text-red-400 font-bold">{summary?.liveActiveNow || 0} online now</span>
+            <span className="text-cyan-300 font-bold">{summary?.liveActiveNow || 0} online now</span>
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-3 relative z-10">
+        <div className="flex flex-wrap items-center gap-2.5 relative z-10">
           {/* Live countdown pill */}
           <button
+            type="button"
             onClick={() => setAutoRefresh(!autoRefresh)}
-            className={`flex items-center gap-2 px-3.5 py-2 rounded-2xl border text-xs font-mono transition-all ${
+            className={`gb-apple-pill !rounded-2xl !px-3.5 !py-2 flex items-center gap-2 text-xs font-mono cursor-pointer ${
               autoRefresh
-                ? "bg-white/[0.04] border-white/10 text-zinc-300 hover:text-white"
-                : "bg-zinc-900 border-zinc-800 text-zinc-500"
+                ? "text-zinc-200 hover:text-white"
+                : "text-zinc-500 opacity-75"
             }`}
             title="Toggle 30-second background polling"
           >
             <div
-              className={`w-2 h-2 rounded-full ${autoRefresh ? "bg-red-500 animate-ping" : "bg-zinc-600"}`}
+              className={`w-2 h-2 rounded-full ${autoRefresh ? "bg-emerald-400 animate-ping" : "bg-zinc-600"}`}
             />
             <span>{autoRefresh ? `Live Sync (${countdown}s)` : "Sync Paused"}</span>
           </button>
 
           {/* Manual Refresh button */}
           <button
+            type="button"
             onClick={() => {
               fetchMetrics(true);
               fetchUsers();
             }}
             disabled={metricsLoading}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-mono text-zinc-300 hover:text-white transition-all cursor-pointer active:scale-95"
+            className="gb-apple-pill !rounded-2xl !px-3.5 !py-2 flex items-center gap-2 text-xs font-mono text-zinc-200 hover:text-white cursor-pointer disabled:opacity-60"
           >
-            <RefreshCw className={`w-3.5 h-3.5 ${metricsLoading ? "animate-spin text-white" : ""}`} />
+            <RefreshCw className={`w-3.5 h-3.5 ${metricsLoading ? "animate-spin text-cyan-300" : ""}`} />
             <span className="hidden sm:inline">Refresh</span>
           </button>
 
           {/* Export CSV button */}
           <button
+            type="button"
             onClick={handleExportCSV}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-2xl bg-white/[0.05] hover:bg-white/[0.1] border border-white/10 text-xs font-mono text-zinc-300 hover:text-white transition-all cursor-pointer active:scale-95"
+            className="gb-apple-pill !rounded-2xl !px-3.5 !py-2 flex items-center gap-2 text-xs font-mono text-zinc-200 hover:text-white cursor-pointer"
           >
             <Download className="w-3.5 h-3.5 text-zinc-400" />
             <span>Export CSV</span>
@@ -371,8 +404,8 @@ export function AdminDashboard() {
           delta={summary ? (summary.signupsTodayDelta >= 0 ? `+${summary.signupsTodayDelta}%` : `${summary.signupsTodayDelta}%`) : undefined}
           deltaPositive={summary ? summary.signupsTodayDelta >= 0 : true}
           subtext={`vs. ${summary?.signupsYesterday ?? 0} yesterday`}
-          icon={<TrendingUp className="w-4 h-4 text-red-400" />}
-          glow="crimson"
+          icon={<TrendingUp className="w-4 h-4 text-emerald-400" />}
+          glow="emerald"
         />
 
         {/* Card 3: DAU */}
@@ -392,8 +425,8 @@ export function AdminDashboard() {
           title="Live Right Now"
           value={summary ? String(summary.liveActiveNow) : "..."}
           subtext="Active in last 5m"
-          icon={<span className="w-2.5 h-2.5 rounded-full bg-red-500 animate-pulse shadow-[0_0_12px_#ef4444]" />}
-          glow="crimson"
+          icon={<span className="w-2.5 h-2.5 rounded-full bg-emerald-400 animate-pulse shadow-[0_0_12px_rgba(52,211,153,0.85)]" />}
+          glow="emerald"
           isPulsing={true}
         />
 
@@ -405,8 +438,8 @@ export function AdminDashboard() {
           deltaLabel="Conversion"
           deltaPositive={true}
           subtext={`${summary?.lifetimeUsers || 0} VIP Founder`}
-          icon={<ShieldCheck className="w-4 h-4 text-red-300" />}
-          glow="crimson"
+          icon={<ShieldCheck className="w-4 h-4 text-violet-300" />}
+          glow="cyan"
         />
 
         {/* Card 6: Total Revenue */}
@@ -414,19 +447,19 @@ export function AdminDashboard() {
           title="Total Revenue"
           value={summary ? `$${Math.round(summary.totalRevenueCents / 100).toLocaleString()}` : "..."}
           subtext={`MRR: $${Math.round((summary?.mrrCents || 0) / 100)}`}
-          icon={<DollarSign className="w-4 h-4 text-red-400" />}
-          glow="crimson"
+          icon={<DollarSign className="w-4 h-4 text-amber-300" />}
+          glow="amber"
         />
       </div>
 
       {/* ── ROW 2: DUAL-AXIS RETENTION & ACQUISITION CHART ── */}
-      <div className="bg-[#0A0A0D] border border-white/[0.08] p-6 sm:p-7 rounded-3xl space-y-6 shadow-2xl relative overflow-hidden">
+      <div className="gb-iridescent-card p-6 sm:p-7 rounded-3xl space-y-6 shadow-2xl relative overflow-hidden">
         {/* Chart Header & Controls */}
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
-              <Activity className="w-4 h-4 text-red-400" />
-              <h2 className="text-sm font-bold font-mono gb-crimson-display uppercase tracking-wider">
+              <Activity className="w-4 h-4 text-cyan-400" />
+              <h2 className="text-sm font-bold font-mono gb-display-heading uppercase tracking-wider">
                 User Acquisition vs. True Daily Active Engagement
               </h2>
             </div>
@@ -439,11 +472,12 @@ export function AdminDashboard() {
           <div className="flex items-center gap-1.5 p-1 rounded-2xl bg-white/[0.03] border border-white/[0.08] font-mono text-xs">
             {(["24h", "7d", "30d", "90d", "all"] as const).map((r) => (
               <button
+                type="button"
                 key={r}
                 onClick={() => setRange(r)}
                 className={`px-3 py-1.5 rounded-xl text-[10px] uppercase font-bold tracking-wider transition-all cursor-pointer ${
                   range === r
-                    ? "bg-white text-black shadow-[0_0_15px_rgba(255,255,255,0.4)]"
+                    ? "gb-apple-primary !rounded-xl !px-3 !py-1.5"
                     : "text-zinc-400 hover:text-white hover:bg-white/[0.06]"
                 }`}
               >
@@ -468,11 +502,11 @@ export function AdminDashboard() {
               <span className="text-zinc-300">New Signups (Bars)</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-3 h-1.5 rounded-full bg-red-500" />
+              <span className="w-3 h-1.5 rounded-full bg-cyan-400" />
               <span className="text-zinc-300">Daily Active Users (Area)</span>
             </div>
             <div className="flex items-center gap-2">
-              <span className="w-2 h-2 rounded-full bg-rose-300" />
+              <span className="w-2 h-2 rounded-full bg-violet-400" />
               <span className="text-zinc-300">Interview Questions (Overlay)</span>
             </div>
           </div>
@@ -486,7 +520,7 @@ export function AdminDashboard() {
       {/* ── ROW 3: AI & INFRASTRUCTURE HEALTH METRICS ── */}
       <div className="grid grid-cols-1 md:grid-cols-4 gap-4">
         {/* Metric 1: Total Questions Answered */}
-        <div className="bg-[#08080c] border border-white/[0.08] p-5 rounded-3xl space-y-2">
+        <div className="gb-iridescent-card p-5 rounded-3xl space-y-2">
           <div className="flex items-center justify-between text-zinc-500 text-[10px] font-mono uppercase tracking-widest">
             <span>Interview Q&A Answered</span>
             <Sparkles className="w-4 h-4 text-cyan-400" />
@@ -500,16 +534,16 @@ export function AdminDashboard() {
         </div>
 
         {/* Metric 2: AI Response Latency (P50 / P95) */}
-        <div className="bg-[#0A0A0D] border border-white/[0.08] p-5 rounded-3xl space-y-2">
+        <div className="gb-iridescent-card p-5 rounded-3xl space-y-2">
           <div className="flex items-center justify-between text-zinc-500 text-[10px] font-mono uppercase tracking-widest">
             <span>AI Response Latency</span>
-            <Clock className="w-4 h-4 text-red-400" />
+            <Clock className="w-4 h-4 text-sky-400" />
           </div>
           <div className="text-2xl font-black font-mono tracking-tight flex items-baseline gap-2">
             {summary ? (
               summary.aiLatencyP50 !== null ? (
                 <>
-                  <span className="text-red-400">{summary.aiLatencyP50}s</span>
+                  <span className="text-cyan-300">{summary.aiLatencyP50}s</span>
                   <span className="text-xs text-zinc-500 font-normal">P50</span>
                 </>
               ) : (
@@ -527,10 +561,10 @@ export function AdminDashboard() {
         </div>
 
         {/* Metric 3: Streaming Practice Time */}
-        <div className="bg-[#0A0A0D] border border-white/[0.08] p-5 rounded-3xl space-y-2">
+        <div className="gb-iridescent-card p-5 rounded-3xl space-y-2">
           <div className="flex items-center justify-between text-zinc-500 text-[10px] font-mono uppercase tracking-widest">
             <span>Practice Audio Streamed</span>
-            <Headphones className="w-4 h-4 text-red-300" />
+            <Headphones className="w-4 h-4 text-violet-300" />
           </div>
           <div className="text-2xl font-black font-mono text-white tracking-tight">
             {summary ? `${summary.totalAudioMinutes.toLocaleString()} min` : "..."}
@@ -541,15 +575,17 @@ export function AdminDashboard() {
         </div>
 
         {/* Metric 4: Gemini / Deepgram Error Rate */}
-        <div className="bg-[#0A0A0D] border border-white/[0.08] p-5 rounded-3xl space-y-2">
+        <div className="gb-iridescent-card p-5 rounded-3xl space-y-2">
           <div className="flex items-center justify-between text-zinc-500 text-[10px] font-mono uppercase tracking-widest">
             <span>AI Provider Error Rate</span>
-            <ShieldCheck className="w-4 h-4 text-red-400" />
+            <ShieldCheck className="w-4 h-4 text-emerald-400" />
           </div>
           <div className="text-2xl font-black font-mono tracking-tight">
             {summary ? (
               summary.systemErrorRate !== null ? (
-                <span className="text-red-300">{summary.systemErrorRate}%</span>
+                <span className={summary.systemErrorRate > 1.5 ? "text-rose-400" : "text-emerald-400"}>
+                  {summary.systemErrorRate}%
+                </span>
               ) : (
                 <span className="text-zinc-500 text-lg font-bold">No data yet</span>
               )
@@ -566,7 +602,7 @@ export function AdminDashboard() {
       </div>
 
       {/* ── ROW 4: INTERACTIVE USER DIRECTORY & MANAGEMENT ── */}
-      <div className="bg-[#08080c] border border-white/[0.08] rounded-3xl overflow-hidden shadow-2xl space-y-4 p-6 sm:p-7">
+      <div className="gb-iridescent-card rounded-3xl shadow-2xl space-y-4 p-6 sm:p-7">
         {/* Controls Bar: Search, Filters, Sorting */}
         <div className="flex flex-col lg:flex-row items-stretch lg:items-center justify-between gap-4">
           <div>
@@ -642,7 +678,7 @@ export function AdminDashboard() {
         </div>
 
         {/* Directory Data Table */}
-        <div className="overflow-x-auto rounded-2xl border border-white/[0.06]">
+        <div className={`overflow-x-auto rounded-2xl border border-white/[0.06] ${activeActionMenuId ? "pb-36" : ""}`}>
           <table className="w-full text-left font-mono text-xs whitespace-nowrap">
             <thead className="bg-white/[0.02] border-b border-white/[0.06] text-zinc-400">
               <tr>
@@ -670,8 +706,9 @@ export function AdminDashboard() {
                   </td>
                 </tr>
               ) : (
-                users.map((u) => {
+                users.map((u, idx) => {
                   const isMenuOpen = activeActionMenuId === u.id;
+                  const openUpwards = users.length > 2 && idx >= users.length - 2;
                   const joinedDate = u.createdAt ? new Date(u.createdAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : "-";
                   const lastActiveDate = u.lastActiveAt ? new Date(u.lastActiveAt).toLocaleDateString("en-US", { month: "short", day: "numeric" }) : joinedDate;
 
@@ -735,10 +772,11 @@ export function AdminDashboard() {
 
                       {/* Quick 1-Click Actions */}
                       <td className="p-3.5 text-center" onClick={(e) => e.stopPropagation()}>
-                        <div className="relative inline-block text-left">
+                        <div className="relative inline-block text-left" data-admin-action-menu>
                           <button
+                            type="button"
                             onClick={() => setActiveActionMenuId(isMenuOpen ? null : u.id)}
-                            className="p-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] text-zinc-400 hover:text-white transition-all cursor-pointer"
+                            className="p-1.5 rounded-xl bg-white/[0.04] hover:bg-white/[0.1] border border-white/[0.08] text-zinc-400 hover:text-white transition-all cursor-pointer"
                             title="Admin Actions"
                           >
                             <MoreVertical className="w-4 h-4" />
@@ -746,9 +784,14 @@ export function AdminDashboard() {
 
                           {/* Action Dropdown Menu */}
                           {isMenuOpen && (
-                            <div className="absolute right-0 mt-2 w-48 rounded-2xl bg-[#0e0e14] border border-white/10 shadow-2xl z-50 p-1.5 space-y-1 font-mono text-xs">
+                            <div
+                              className={`absolute right-0 w-52 gb-apple-dock !rounded-2xl shadow-2xl z-50 p-1.5 space-y-1 font-mono text-xs ${
+                                openUpwards ? "bottom-full mb-2" : "top-full mt-2"
+                              }`}
+                            >
                               {u.plan !== "lifetime" && (
                                 <button
+                                  type="button"
                                   onClick={() => executeUserAction(u.id, "grant_vip")}
                                   className="w-full text-left px-3 py-2 rounded-xl text-amber-400 hover:bg-amber-400/10 flex items-center gap-2 cursor-pointer font-bold"
                                 >
@@ -759,6 +802,7 @@ export function AdminDashboard() {
 
                               {u.plan !== "pro" && (
                                 <button
+                                  type="button"
                                   onClick={() => executeUserAction(u.id, "grant_pro")}
                                   className="w-full text-left px-3 py-2 rounded-xl text-zinc-200 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
                                 >
@@ -769,6 +813,7 @@ export function AdminDashboard() {
 
                               {u.plan !== "free" && (
                                 <button
+                                  type="button"
                                   onClick={() => executeUserAction(u.id, "revoke_plan")}
                                   className="w-full text-left px-3 py-2 rounded-xl text-zinc-400 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
                                 >
@@ -778,6 +823,7 @@ export function AdminDashboard() {
                               )}
 
                               <button
+                                type="button"
                                 onClick={() => executeUserAction(u.id, "reset_sessions")}
                                 className="w-full text-left px-3 py-2 rounded-xl text-zinc-300 hover:bg-white/10 flex items-center gap-2 cursor-pointer"
                               >
@@ -788,10 +834,11 @@ export function AdminDashboard() {
                               <div className="border-t border-white/[0.06] my-1" />
 
                               <button
+                                type="button"
                                 onClick={() => executeUserAction(u.id, "toggle_ban")}
                                 className={`w-full text-left px-3 py-2 rounded-xl flex items-center gap-2 cursor-pointer font-bold ${
                                   u.isBanned
-                                    ? "text-red-300 hover:bg-red-500/10"
+                                    ? "text-emerald-300 hover:bg-emerald-500/10"
                                     : "text-rose-400 hover:bg-rose-500/10"
                                 }`}
                               >
@@ -957,6 +1004,7 @@ export function AdminDashboard() {
 
               <div className="grid grid-cols-2 gap-2">
                 <button
+                  type="button"
                   disabled={actionLoading}
                   onClick={() => executeUserAction(selectedUser.id, "grant_vip")}
                   className="p-3 rounded-2xl bg-amber-400/10 hover:bg-amber-400/20 border border-amber-400/30 text-amber-400 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
@@ -966,30 +1014,33 @@ export function AdminDashboard() {
                 </button>
 
                 <button
+                  type="button"
                   disabled={actionLoading}
                   onClick={() => executeUserAction(selectedUser.id, "grant_pro")}
-                  className="p-3 rounded-2xl bg-white/10 hover:bg-white/20 border border-white/20 text-white font-bold text-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
+                  className="gb-apple-pill !rounded-2xl !p-3 font-bold text-xs flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <Zap className="w-4 h-4" />
+                  <Zap className="w-4 h-4 text-sky-400" />
                   <span>Grant Pro</span>
                 </button>
 
                 <button
+                  type="button"
                   disabled={actionLoading}
                   onClick={() => executeUserAction(selectedUser.id, "reset_sessions")}
-                  className="p-3 rounded-2xl bg-white/[0.03] hover:bg-white/[0.08] border border-white/[0.08] text-zinc-300 text-xs flex items-center justify-center gap-2 cursor-pointer transition-all"
+                  className="gb-apple-pill !rounded-2xl !p-3 text-zinc-300 text-xs flex items-center justify-center gap-2 cursor-pointer"
                 >
                   <RotateCcw className="w-4 h-4" />
                   <span>Reset Limits</span>
                 </button>
 
                 <button
+                  type="button"
                   disabled={actionLoading}
                   onClick={() => executeUserAction(selectedUser.id, "toggle_ban")}
                   className={`p-3 rounded-2xl border text-xs font-bold flex items-center justify-center gap-2 cursor-pointer transition-all ${
                     selectedUser.isBanned
-                      ? "bg-red-500/15 border-red-500/30 text-red-300"
-                      : "bg-rose-500/10 border-rose-500/20 text-rose-400"
+                      ? "bg-emerald-500/15 border-emerald-500/30 text-emerald-300 hover:bg-emerald-500/20"
+                      : "btn-resend-danger !rounded-2xl !p-3"
                   }`}
                 >
                   {selectedUser.isBanned ? <Unlock className="w-4 h-4" /> : <Lock className="w-4 h-4" />}
@@ -1023,7 +1074,7 @@ function StatCard({
   subtext,
   icon,
   glow = "white",
-  isPulsing = false,
+  isPulsing: _isPulsing = false,
 }: {
   title: string;
   value: string;
@@ -1036,17 +1087,17 @@ function StatCard({
   isPulsing?: boolean;
 }) {
   const glowBorder = {
-    crimson: "hover:border-red-500/35 hover:shadow-[0_0_25px_rgba(239,68,68,0.16)]",
-    sky: "hover:border-red-400/30 hover:shadow-[0_0_25px_rgba(239,68,68,0.12)]",
-    emerald: "hover:border-red-500/35 hover:shadow-[0_0_25px_rgba(239,68,68,0.16)]",
-    cyan: "hover:border-white/30 hover:shadow-[0_0_25px_rgba(255,255,255,0.12)]",
-    amber: "hover:border-red-400/30 hover:shadow-[0_0_25px_rgba(239,68,68,0.12)]",
+    crimson: "hover:border-violet-400/35 hover:shadow-[0_0_25px_rgba(167,139,250,0.14)]",
+    sky: "hover:border-sky-400/35 hover:shadow-[0_0_25px_rgba(56,189,248,0.14)]",
+    emerald: "hover:border-emerald-400/35 hover:shadow-[0_0_25px_rgba(52,211,153,0.14)]",
+    cyan: "hover:border-cyan-400/35 hover:shadow-[0_0_25px_rgba(34,211,238,0.14)]",
+    amber: "hover:border-amber-400/35 hover:shadow-[0_0_25px_rgba(251,191,36,0.12)]",
     white: "hover:border-white/30 hover:shadow-[0_0_25px_rgba(255,255,255,0.12)]",
   }[glow];
 
   return (
     <div
-      className={`surface-specular bg-[#0A0A0D] p-5 rounded-3xl flex flex-col justify-between transition-all duration-300 group ${glowBorder}`}
+      className={`gb-iridescent-card p-5 rounded-3xl flex flex-col justify-between transition-all duration-300 group ${glowBorder}`}
     >
       <div className="flex items-center justify-between mb-2">
         <span className="text-[10px] font-mono text-zinc-500 uppercase tracking-widest font-bold">
@@ -1064,7 +1115,7 @@ function StatCard({
             <span
               className={`text-[10px] font-mono font-bold px-1.5 py-0.5 rounded-md flex items-center gap-0.5 ${
                 deltaPositive
-                  ? "bg-red-500/15 text-red-300 border border-red-500/25"
+                  ? "bg-emerald-500/15 text-emerald-300 border border-emerald-500/25"
                   : "bg-rose-400/10 text-rose-400 border border-rose-400/20"
               }`}
               title={deltaLabel || "Change"}
@@ -1091,8 +1142,8 @@ function StatusPill({ status, isLive }: { status: string; isLive?: boolean }) {
   }
   if (status === "active_desktop" || (isLive && status.includes("desktop"))) {
     return (
-      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-red-500/15 text-red-300 border border-red-500/30 flex items-center gap-1 w-fit">
-        <span className="w-1.5 h-1.5 rounded-full bg-red-500 animate-pulse" />
+      <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase tracking-wider bg-emerald-500/15 text-emerald-300 border border-emerald-500/30 flex items-center gap-1 w-fit">
+        <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 animate-pulse" />
         <span>Desktop Live</span>
       </span>
     );
@@ -1173,8 +1224,9 @@ function DualAxisChart({
       >
         <defs>
           <linearGradient id="activeGradient" x1="0" y1="0" x2="0" y2="1">
-            <stop offset="0%" stopColor="#ef4444" stopOpacity="0.28" />
-            <stop offset="100%" stopColor="#ef4444" stopOpacity="0.0" />
+            <stop offset="0%" stopColor="#22d3ee" stopOpacity="0.28" />
+            <stop offset="55%" stopColor="#a78bfa" stopOpacity="0.12" />
+            <stop offset="100%" stopColor="#22d3ee" stopOpacity="0.0" />
           </linearGradient>
           <linearGradient id="barGradient" x1="0" y1="0" x2="0" y2="1">
             <stop offset="0%" stopColor="#ffffff" stopOpacity="0.8" />
@@ -1227,7 +1279,7 @@ function DualAxisChart({
         <path
           d={linePath}
           fill="none"
-          stroke="#ef4444"
+          stroke="#22d3ee"
           strokeWidth="2"
           strokeLinecap="round"
           strokeLinejoin="round"
@@ -1240,7 +1292,7 @@ function DualAxisChart({
               cx={p.x}
               cy={p.y}
               r={hoveredPoint?.date === p.pt.date ? 5 : 2.5}
-              fill="#f87171"
+              fill="#67e8f9"
               stroke="#050507"
               strokeWidth="2"
               className="cursor-pointer transition-all"
@@ -1251,17 +1303,17 @@ function DualAxisChart({
 
       {/* Floating Hover Tooltip */}
       {hoveredPoint && (
-        <div className="absolute top-2 right-4 bg-[#0d0a0d] border border-red-500/25 p-3 rounded-2xl shadow-2xl font-mono text-xs space-y-1 pointer-events-none z-20">
+        <div className="absolute top-2 right-4 bg-[#090b10]/95 backdrop-blur-xl border border-cyan-400/25 p-3 rounded-2xl shadow-2xl font-mono text-xs space-y-1 pointer-events-none z-20">
           <div className="text-white font-bold">{hoveredPoint.label} ({hoveredPoint.date})</div>
           <div className="flex items-center justify-between gap-4 text-zinc-300">
             <span>New Signups:</span>
             <span className="text-white font-bold">{hoveredPoint.signups}</span>
           </div>
-          <div className="flex items-center justify-between gap-4 text-red-400">
+          <div className="flex items-center justify-between gap-4 text-cyan-300">
             <span>Daily Active Users:</span>
             <span className="font-bold">{hoveredPoint.activeUsers}</span>
           </div>
-          <div className="flex items-center justify-between gap-4 text-cyan-400">
+          <div className="flex items-center justify-between gap-4 text-violet-300">
             <span>Questions Asked:</span>
             <span className="font-bold">{hoveredPoint.questionsCount}</span>
           </div>

@@ -423,7 +423,7 @@ export function BlackHoleCanvas() {
 
       const drawCost = performance.now() - tStart;
       avgDrawMs = avgDrawMs === 0 ? drawCost : avgDrawMs * 0.8 + drawCost * 0.2;
-      adaptiveMinFrameMs = avgDrawMs > 6.5 ? Math.max(baseMinFrameMs, 33) : baseMinFrameMs;
+      adaptiveMinFrameMs = avgDrawMs > 12 ? Math.max(baseMinFrameMs, 33) : baseMinFrameMs;
     }
 
     // Loop (sleeps when settled) -------------------------------------------
@@ -431,7 +431,7 @@ export function BlackHoleCanvas() {
       raf = 0;
       if (document.hidden || capturing) return;
 
-      const effectiveMinMs = now < scrollPauseUntil ? Math.max(adaptiveMinFrameMs, 33) : adaptiveMinFrameMs;
+      const effectiveMinMs = adaptiveMinFrameMs;
       if (effectiveMinMs > 0 && lastDraw > 0 && now - lastDraw < effectiveMinMs) {
         raf = requestAnimationFrame(frame);
         return;
@@ -619,7 +619,6 @@ export function BlackHoleCanvas() {
 
     resize();
     window.addEventListener("resize", resize);
-    window.addEventListener("scroll", onScrollCooldown, { passive: true });
     if (profile.enableFocusWormhole) {
       window.addEventListener("scroll", syncFocal, { passive: true });
       document.addEventListener("focusin", onFocusIn);
@@ -632,6 +631,7 @@ export function BlackHoleCanvas() {
     window.addEventListener("blur", onLeave);
     window.addEventListener(SHOCKWAVE_EVENT, onWave);
     if (coarse) {
+      window.addEventListener("scroll", onScrollCooldown, { passive: true });
       window.addEventListener("deviceorientation", onTilt, { passive: true });
     }
     document.documentElement.addEventListener("pointerleave", onLeave);
@@ -642,7 +642,6 @@ export function BlackHoleCanvas() {
       attrObs.disconnect();
       if (raf) cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
-      window.removeEventListener("scroll", onScrollCooldown);
       if (profile.enableFocusWormhole) {
         window.removeEventListener("scroll", syncFocal);
         document.removeEventListener("focusin", onFocusIn);
@@ -655,6 +654,7 @@ export function BlackHoleCanvas() {
       window.removeEventListener("blur", onLeave);
       window.removeEventListener(SHOCKWAVE_EVENT, onWave);
       if (coarse) {
+        window.removeEventListener("scroll", onScrollCooldown);
         window.removeEventListener("deviceorientation", onTilt);
       }
       document.documentElement.removeEventListener("pointerleave", onLeave);

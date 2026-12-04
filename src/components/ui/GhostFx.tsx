@@ -37,7 +37,6 @@ export function GhostFx() {
 
     let pendingMove: PointerEvent | null = null;
     let rafId = 0;
-    let scrollPauseUntil = 0;
 
     let cachedCard: HTMLElement | null = null;
     let cachedCardRect: DOMRect | null = null;
@@ -47,14 +46,13 @@ export function GhostFx() {
     const invalidateRects = () => {
       cachedCardRect = null;
       cachedBtnRect = null;
-      scrollPauseUntil = performance.now() + 120;
     };
 
     const flushMove = () => {
       rafId = 0;
       const e = pendingMove;
       pendingMove = null;
-      if (!e || performance.now() < scrollPauseUntil) return;
+      if (!e) return;
       const t = e.target as HTMLElement | null;
       const card = t?.closest<HTMLElement>(CARD_SELECTOR) ?? null;
       if (card && !card.classList.contains("bento-spotlight-card")) {

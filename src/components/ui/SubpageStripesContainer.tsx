@@ -12,7 +12,7 @@ interface SubpageStripesContainerProps {
   children: React.ReactNode;
 }
 
-const CONE_HALF_PX = 640;
+const CONE_HALF_PX = 320;
 const MASK_HALF_HORIZON = 800;
 const MASK_HALF_BLUEPRINT = 700;
 
@@ -42,11 +42,12 @@ export function SubpageStripesContainer({
     let lastY = 0;
     let committedX = -9999;
     let committedY = -9999;
-    let scrollPauseUntil = 0;
+    let maskX = -9999;
+    let maskY = -9999;
+    let lastMaskTs = 0;
 
     const flush = () => {
       rafId = 0;
-      if (performance.now() < scrollPauseUntil) return;
       if (Math.abs(lastX - committedX) < 2 && Math.abs(lastY - committedY) < 2) {
         return;
       }
@@ -54,12 +55,21 @@ export function SubpageStripesContainer({
       committedY = lastY;
 
       if (coneEl) {
-        coneEl.style.transform = `translate3d(${lastX - CONE_HALF_PX}px, ${lastY - CONE_HALF_PX}px, 0)`;
+        coneEl.style.transform = `translate3d(${lastX - CONE_HALF_PX}px, ${lastY - CONE_HALF_PX}px, 0) scale(2)`;
       }
       if (usesCursorMask && linesEl) {
-        const pos = `${lastX - maskHalf}px ${lastY - maskHalf}px`;
-        linesEl.style.maskPosition = pos;
-        linesEl.style.webkitMaskPosition = pos;
+        const now = performance.now();
+        if (
+          now - lastMaskTs >= 40 &&
+          (Math.abs(lastX - maskX) >= 10 || Math.abs(lastY - maskY) >= 10)
+        ) {
+          lastMaskTs = now;
+          maskX = lastX;
+          maskY = lastY;
+          const pos = `${lastX - maskHalf}px ${lastY - maskHalf}px`;
+          linesEl.style.maskPosition = pos;
+          linesEl.style.webkitMaskPosition = pos;
+        }
       }
     };
 
@@ -72,14 +82,9 @@ export function SubpageStripesContainer({
       }
     };
 
-    const handleScroll = () => {
-      scrollPauseUntil = performance.now() + 120;
-    };
-
     const handleReduceChange = () => {
       if (mqReduce.matches) {
         window.removeEventListener("pointermove", handlePointerMove);
-        window.removeEventListener("scroll", handleScroll);
         if (rafId) {
           window.cancelAnimationFrame(rafId);
           rafId = 0;
@@ -96,12 +101,10 @@ export function SubpageStripesContainer({
     };
 
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
-    window.addEventListener("scroll", handleScroll, { passive: true });
     mqReduce.addEventListener("change", handleReduceChange);
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener("pointermove", handlePointerMove);
-      window.removeEventListener("scroll", handleScroll);
       mqReduce.removeEventListener("change", handleReduceChange);
     };
   }, [interactive, usesCursorMask, maskHalf]);
@@ -202,7 +205,7 @@ export function SubpageStripesContainer({
           ref={coneRef}
           className="sg-specular-cone-sprite pointer-events-none absolute left-0 top-0"
           style={{
-            transform: "translate3d(calc(50vw - 640px), calc(28vh - 640px), 0)",
+            transform: "translate3d(calc(50vw - 320px), calc(28vh - 320px), 0) scale(2)",
           }}
         />
       </div>

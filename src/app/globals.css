@@ -509,7 +509,8 @@ html[data-theme="light"] .gb-apple-dock {
 }
 
 /* 60fps-safe deep obsidian card (zero backdrop-filter) */
-.gb-iridescent-card {
+.gb-iridescent-card,
+.gb-iridescent-card-static {
   position: relative;
   background:
     linear-gradient(165deg, rgba(255, 255, 255, 0.032) 0%, rgba(20, 21, 23, 0.35) 55%, rgba(0, 0, 0, 0.24) 100%),
@@ -537,7 +538,8 @@ html[data-theme="light"] .gb-apple-dock {
   transition: opacity 0.25s ease;
 }
 .gb-iridescent-card:hover,
-.gb-iridescent-card[data-active="true"] {
+.gb-iridescent-card[data-active="true"],
+.gb-iridescent-card-static:hover {
   border-color: var(--gb-border-highlight);
   box-shadow:
     inset 0 1px 0.5px rgba(255, 255, 255, 0.2),
@@ -549,7 +551,8 @@ html[data-theme="light"] .gb-apple-dock {
   opacity: 1;
 }
 
-html[data-theme="light"] .gb-iridescent-card {
+html[data-theme="light"] .gb-iridescent-card,
+html[data-theme="light"] .gb-iridescent-card-static {
   background: var(--gb-surface-1);
   border-color: rgba(10, 10, 12, 0.11);
   box-shadow:
@@ -557,7 +560,8 @@ html[data-theme="light"] .gb-iridescent-card {
     0 18px 40px -16px rgba(10, 10, 12, 0.12);
 }
 html[data-theme="light"] .gb-iridescent-card:hover,
-html[data-theme="light"] .gb-iridescent-card[data-active="true"] {
+html[data-theme="light"] .gb-iridescent-card[data-active="true"],
+html[data-theme="light"] .gb-iridescent-card-static:hover {
   border-color: rgba(10, 10, 12, 0.24);
   box-shadow:
     inset 0 1px 0.5px rgba(255, 255, 255, 1),
@@ -601,6 +605,60 @@ html[data-theme="light"] .gb-iridescent-card[data-active="true"] {
   }
 }
 html[data-gb-capturing="true"] .gb-iridescent-beam::before {
+  animation-play-state: paused !important;
+}
+
+/* 100% GPU-composited 1px iridescent beam layer (zero mask-composite RenderPass on large stages) */
+.gb-beam-gpu-layer {
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  overflow: hidden;
+  container-type: size;
+  pointer-events: none;
+  z-index: 0;
+}
+.gb-beam-gpu-inner {
+  position: relative;
+  z-index: 10;
+  background:
+    linear-gradient(165deg, rgba(255, 255, 255, 0.032) 0%, rgba(20, 21, 23, 0.35) 55%, rgba(0, 0, 0, 0.24) 100%),
+    #09090b;
+}
+html[data-theme="light"] .gb-beam-gpu-inner {
+  background: #ffffff;
+}
+.gb-beam-gpu-spinner {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: max(48cqw, 48cqh);
+  height: max(48cqw, 48cqh);
+  background: conic-gradient(
+    from 0deg,
+    transparent 0deg,
+    transparent 215deg,
+    rgba(255, 89, 89, 0.58) 246deg,
+    rgba(255, 179, 71, 0.62) 270deg,
+    rgba(0, 210, 148, 0.72) 296deg,
+    rgba(48, 128, 255, 0.8) 322deg,
+    rgba(141, 84, 255, 0.78) 342deg,
+    rgba(246, 51, 154, 0.65) 355deg,
+    transparent 360deg
+  );
+  transform: translate3d(-50%, -50%, 0) scale(3.1);
+}
+@media (prefers-reduced-motion: no-preference) {
+  @keyframes gbBeamGpuSpin {
+    from { transform: translate3d(-50%, -50%, 0) scale(3.1) rotate(0deg); }
+    to { transform: translate3d(-50%, -50%, 0) scale(3.1) rotate(360deg); }
+  }
+  .gb-beam-gpu-spinner {
+    animation: gbBeamGpuSpin 7s linear infinite;
+    will-change: transform;
+  }
+}
+html[data-gb-capturing="true"] .gb-beam-gpu-spinner {
   animation-play-state: paused !important;
 }
 
@@ -1614,14 +1672,15 @@ html[data-theme="light"] .sg-specular-cone {
   );
 }
 
-/* GPU-composited specular cone sprites (moved via transform: translate3d with 0 repaint) */
+/* GPU-composited specular cone sprites (half-res 2x upscaled on GPU, moved via translate3d with 0 repaint) */
 .sg-specular-cone-sprite {
-  width: 1280px;
-  height: 1280px;
+  width: 640px;
+  height: 640px;
   contain: strict;
   will-change: transform;
+  transform-origin: center center;
   background: radial-gradient(
-    640px circle at 50% 50%,
+    320px circle at 50% 50%,
     rgba(48, 128, 255, calc(var(--sg-glow, 0.025) * 1.45)),
     rgba(141, 84, 255, calc(var(--sg-glow, 0.025) * 0.95)) 26%,
     rgba(0, 210, 148, calc(var(--sg-glow, 0.025) * 0.65)) 44%,
@@ -1631,7 +1690,7 @@ html[data-theme="light"] .sg-specular-cone {
 }
 html[data-theme="light"] .sg-specular-cone-sprite {
   background: radial-gradient(
-    640px circle at 50% 50%,
+    320px circle at 50% 50%,
     rgba(48, 128, 255, calc(var(--sg-glow, 0.025) * 1.35)),
     rgba(141, 84, 255, calc(var(--sg-glow, 0.025) * 0.85)) 32%,
     rgba(9, 9, 11, calc(var(--sg-glow, 0.025) * 0.55)) 54%,
@@ -1660,12 +1719,13 @@ html[data-theme="light"] .sg-specular-cone-pct {
 }
 
 .sg-specular-cone-pct-sprite {
-  width: 1440px;
-  height: 1440px;
+  width: 720px;
+  height: 720px;
   contain: strict;
   will-change: transform;
+  transform-origin: center center;
   background: radial-gradient(
-    720px circle at 50% 50%,
+    360px circle at 50% 50%,
     rgba(48, 128, 255, calc(var(--glow-opacity, 0.025) * 1.1)),
     rgba(141, 84, 255, calc(var(--glow-opacity, 0.025) * 0.72)) 28%,
     rgba(0, 210, 148, calc(var(--glow-opacity, 0.025) * 0.48)) 48%,
@@ -1675,7 +1735,7 @@ html[data-theme="light"] .sg-specular-cone-pct {
 }
 html[data-theme="light"] .sg-specular-cone-pct-sprite {
   background: radial-gradient(
-    720px circle at 50% 50%,
+    360px circle at 50% 50%,
     rgba(48, 128, 255, calc(var(--glow-opacity, 0.025) * 1.0)),
     rgba(141, 84, 255, calc(var(--glow-opacity, 0.025) * 0.65)) 34%,
     rgba(9, 9, 11, calc(var(--glow-opacity, 0.025) * 0.45)) 56%,
@@ -1845,13 +1905,12 @@ html[data-theme="light"] .bg-white.text-zinc-950,
 html[data-theme="light"] .bg-white .text-zinc-950,
 html[data-theme="light"] .bg-white .text-zinc-900,
 html[data-theme="light"] .bg-white.absolute + *,
-html[data-theme="light"] .bg-white.absolute + * *,
-html[data-theme="light"] :has(> .bg-white.absolute).text-zinc-950 {
+html[data-theme="light"] .bg-white.absolute + * * {
   color: #fafafa !important;
 }
 html[data-theme="light"] .bg-white .text-zinc-600,
 html[data-theme="light"] .bg-white .text-zinc-700,
-html[data-theme="light"] :has(> .bg-white.absolute) .text-zinc-600 {
+html[data-theme="light"] .bg-white.absolute + * .text-zinc-600 {
   color: #d4d4d8 !important;
 }
 html[data-theme="light"] .bg-white .border-zinc-200 { border-color: rgba(255, 255, 255, 0.18) !important; }
@@ -1903,8 +1962,8 @@ html[data-theme="light"] button[class*="bg-[#F8FAFC]"]:not(.cinema-stage button)
 }
 html[data-theme="light"] .gb-btn-primary *,
 html[data-theme="light"] div[class*="bg-[#F8FAFC]"]:not(.cinema-stage div) *,
-html[data-theme="light"] button:has(> span[class*="bg-[#F8FAFC]"]):not(.cinema-stage button),
-html[data-theme="light"] button:has(> span[class*="bg-[#F8FAFC]"]):not(.cinema-stage button) * {
+html[data-theme="light"] span[class*="bg-[#F8FAFC]"].absolute + *,
+html[data-theme="light"] span[class*="bg-[#F8FAFC]"].absolute + * * {
   color: #fafafa !important;
 }
 html[data-theme="light"] .gb-btn-primary .text-zinc-600,
@@ -1931,10 +1990,10 @@ html[data-theme="light"] .cinema-stage [class*="bg-[#F8FAFC]"] svg {
 }
 
 /* Preserve white text inside selected gradient annual pricing toggle */
-html[data-theme="light"] button:has(> span[class*="from-red-600"]),
-html[data-theme="light"] button:has(> span[class*="from-red-600"]) *,
-html[data-theme="light"] button:has(> span[class*="from-[#3080ff]"]),
-html[data-theme="light"] button:has(> span[class*="from-[#3080ff]"]) * {
+html[data-theme="light"] span[class*="from-red-600"].absolute + *,
+html[data-theme="light"] span[class*="from-red-600"].absolute + * *,
+html[data-theme="light"] span[class*="from-[#3080ff]"].absolute + *,
+html[data-theme="light"] span[class*="from-[#3080ff]"].absolute + * * {
   color: #ffffff !important;
 }
 
@@ -1950,7 +2009,6 @@ html[data-theme="light"] nav button:not(.gb-btn-primary):not(.gb-apple-primary) 
 }
 
 .sg-float-theme { position: fixed; left: max(12px, env(safe-area-inset-left)); bottom: max(12px, env(safe-area-inset-bottom)); z-index: 60; }
-body:has(nav) .sg-float-theme { display: none; }
 @media print { .sg-float-theme { display: none; } }
 
 /* =========================================================================

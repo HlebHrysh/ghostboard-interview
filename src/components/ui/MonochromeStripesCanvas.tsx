@@ -14,7 +14,7 @@ interface MonochromeStripesCanvasProps {
   children?: React.ReactNode;
 }
 
-const CONE_HALF_PX = 720;
+const CONE_HALF_PX = 360;
 const MASK_HALF_PX = 800;
 
 export function MonochromeStripesCanvas({
@@ -50,7 +50,7 @@ export function MonochromeStripesCanvas({
         const defX = Math.round(cachedRect.width * 0.5);
         const defY = Math.round(cachedRect.height * 0.25);
         if (coneEl) {
-          coneEl.style.transform = `translate3d(${defX - CONE_HALF_PX}px, ${defY - CONE_HALF_PX}px, 0)`;
+          coneEl.style.transform = `translate3d(${defX - CONE_HALF_PX}px, ${defY - CONE_HALF_PX}px, 0) scale(2)`;
         }
         if (linesEl) {
           const pos = `${defX - MASK_HALF_PX}px ${defY - MASK_HALF_PX}px`;
@@ -65,11 +65,11 @@ export function MonochromeStripesCanvas({
     if (coarse || mqReduce.matches) return;
 
     let rafId = 0;
+    let hasPointer = false;
     let lastClientX = 0;
     let lastClientY = 0;
     let committedX = -9999;
     let committedY = -9999;
-    let scrollPauseUntil = 0;
 
     const markDirty = () => {
       rectDirty = true;
@@ -80,7 +80,7 @@ export function MonochromeStripesCanvas({
 
     const flush = () => {
       rafId = 0;
-      if (performance.now() < scrollPauseUntil) return;
+      if (!hasPointer) return;
       if (rectDirty || !cachedRect) {
         cachedRect = el.getBoundingClientRect();
         rectDirty = false;
@@ -96,7 +96,7 @@ export function MonochromeStripesCanvas({
       committedY = relY;
 
       if (coneEl) {
-        coneEl.style.transform = `translate3d(${relX - CONE_HALF_PX}px, ${relY - CONE_HALF_PX}px, 0)`;
+        coneEl.style.transform = `translate3d(${relX - CONE_HALF_PX}px, ${relY - CONE_HALF_PX}px, 0) scale(2)`;
       }
       if (linesEl) {
         const pos = `${relX - MASK_HALF_PX}px ${relY - MASK_HALF_PX}px`;
@@ -107,6 +107,7 @@ export function MonochromeStripesCanvas({
 
     const handlePointerMove = (e: PointerEvent) => {
       if (e.pointerType === "touch") return;
+      hasPointer = true;
       lastClientX = e.clientX;
       lastClientY = e.clientY;
       if (!rafId) {
@@ -116,7 +117,9 @@ export function MonochromeStripesCanvas({
 
     const handleScroll = () => {
       rectDirty = true;
-      scrollPauseUntil = performance.now() + 120;
+      if (hasPointer && !rafId) {
+        rafId = window.requestAnimationFrame(flush);
+      }
     };
 
     const handleReduceChange = () => {
@@ -203,7 +206,7 @@ export function MonochromeStripesCanvas({
           ref={coneRef}
           className="sg-specular-cone-pct-sprite pointer-events-none absolute left-0 top-0"
           style={{
-            transform: "translate3d(calc(50vw - 720px), calc(25vh - 720px), 0)",
+            transform: "translate3d(calc(50vw - 360px), calc(25vh - 360px), 0) scale(2)",
           }}
         />
 

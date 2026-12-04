@@ -18,7 +18,11 @@ export function FooterSmartCta({ t }: Props) {
 
   return (
     <section className="relative py-20 sm:py-28 px-4 sm:px-6 overflow-x-clip border-t border-white/[0.06]">
-      <div className="gb-iridescent-card gb-iridescent-beam max-w-4xl mx-auto text-center rounded-3xl p-8 sm:p-14 relative overflow-hidden">
+      <div className="gb-iridescent-card-static max-w-4xl mx-auto text-center rounded-3xl relative overflow-hidden p-[1px]">
+        <span aria-hidden="true" className="gb-beam-gpu-layer">
+          <span className="gb-beam-gpu-spinner" />
+        </span>
+        <div className="gb-beam-gpu-inner rounded-[calc(1.5rem-1px)] p-8 sm:p-14 relative overflow-hidden">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-x-0 bottom-0 h-48 bg-[radial-gradient(ellipse_65%_100%_at_50%_100%,rgba(48,128,255,0.14),rgba(141,84,255,0.08)_45%,transparent_75%)]"
@@ -66,6 +70,7 @@ export function FooterSmartCta({ t }: Props) {
             <ShieldCheck className="w-4 h-4 text-emerald-400" />
             <span>{t.footerCta.guaranteeNote}</span>
           </div>
+        </div>
         </div>
       </div>
     </section>

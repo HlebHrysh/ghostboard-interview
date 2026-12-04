@@ -861,7 +861,11 @@ function TrackStagePanel({
     : (activeChapterIdx + 1) / Math.max(1, chapters.length);
 
   return (
-    <div className="gb-iridescent-card gb-iridescent-beam rounded-3xl overflow-hidden">
+    <div className="gb-iridescent-card-static rounded-3xl overflow-hidden relative p-[1px]">
+      <span aria-hidden="true" className="gb-beam-gpu-layer">
+        <span className="gb-beam-gpu-spinner" />
+      </span>
+      <div className="gb-beam-gpu-inner rounded-[calc(1.5rem-1px)] overflow-hidden">
       {/* Top Apple-Grade Chrome Bar */}
       <div className="flex flex-wrap items-center justify-between gap-2 px-4 sm:px-5 py-3 border-b border-white/[0.08] bg-white/[0.02] text-xs font-mono">
         <div className="flex items-center gap-2 min-w-0">
@@ -1168,6 +1172,7 @@ function TrackStagePanel({
             );
           })}
         </div>
+      </div>
       </div>
     </div>
   );

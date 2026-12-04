@@ -671,8 +671,18 @@ export function InteractiveHudSimulator({ t }: Props) {
   const [splitPercent, setSplitPercent] = useState<number>(100);
   const viewMode: ViewMode = splitPercent >= 92 ? 'candidate' : splitPercent <= 8 ? 'recruiter' : 'split';
   const stageGridRef = useRef<HTMLDivElement>(null);
-  const splitRafRef = useRef<number>(0);
-  const pendingSplitRef = useRef<number>(100);
+  const stageRectRef = useRef<DOMRect | null>(null);
+  const layer1ContainerRef = useRef<HTMLDivElement>(null);
+  const layer2Ref = useRef<HTMLDivElement>(null);
+  const dividerTrackRef = useRef<HTMLDivElement>(null);
+  const dividerHandleRef = useRef<HTMLDivElement>(null);
+  const lastDividerEdgeRef = useRef<'right' | 'left' | 'mid'>('right');
+  const candidateBadgeRef = useRef<HTMLDivElement>(null);
+  const recruiterBadgeRef = useRef<HTMLDivElement>(null);
+  const splitRangeRef = useRef<HTMLInputElement>(null);
+  const splitReadoutRef = useRef<HTMLSpanElement>(null);
+  const currentSplitRef = useRef<number>(100);
+  const commitSplitTimerRef = useRef<number>(0);
   const isDraggingCurtainRef = useRef(false);
 
   // HUD Controls
@@ -795,24 +805,85 @@ export function InteractiveHudSimulator({ t }: Props) {
     };
   }, [isListening, isGenerating]);
 
-  // Update X-Ray split curtain position smoothly via rAF + CSS variable
-  const applySplitPercent = useCallback((nextPct: number) => {
-    const clamped = Math.max(0, Math.min(100, Math.round(nextPct)));
-    pendingSplitRef.current = clamped;
-    if (stageGridRef.current) {
-      stageGridRef.current.style.setProperty('--split', `${clamped}%`);
+  const paintSplitImperative = useCallback((clamped: number, forceReadout = false) => {
+    currentSplitRef.current = clamped;
+    const hidePct = 100 - clamped;
+    const wipeTransform = hidePct === 0 ? 'translate3d(0, 0, 0)' : `translate3d(${-hidePct}%, 0, 0)`;
+
+    if (layer2Ref.current) {
+      layer2Ref.current.style.clipPath = hidePct === 0 ? 'none' : `inset(0 ${hidePct}% 0 0)`;
+      layer2Ref.current.style.pointerEvents = clamped <= 2 ? 'none' : 'auto';
     }
-    if (!splitRafRef.current) {
-      splitRafRef.current = requestAnimationFrame(() => {
-        splitRafRef.current = 0;
-        setSplitPercent(pendingSplitRef.current);
-      });
+    if (dividerTrackRef.current) {
+      dividerTrackRef.current.style.transform = wipeTransform;
+    }
+    if (dividerHandleRef.current) {
+      const nextEdge: 'right' | 'left' | 'mid' = clamped > 96 ? 'right' : clamped < 4 ? 'left' : 'mid';
+      if (nextEdge !== lastDividerEdgeRef.current) {
+        lastDividerEdgeRef.current = nextEdge;
+        if (nextEdge === 'right') {
+          dividerHandleRef.current.style.transform = 'translateX(0)';
+          dividerHandleRef.current.style.justifyContent = 'flex-end';
+        } else if (nextEdge === 'left') {
+          dividerHandleRef.current.style.transform = 'translateX(100%)';
+          dividerHandleRef.current.style.justifyContent = 'flex-start';
+        } else {
+          dividerHandleRef.current.style.transform = 'translateX(50%)';
+          dividerHandleRef.current.style.justifyContent = 'center';
+        }
+      }
+    }
+    const showBadges = clamped > 12 && clamped < 88;
+    if (candidateBadgeRef.current) {
+      candidateBadgeRef.current.style.opacity = showBadges ? '1' : '0';
+    }
+    if (recruiterBadgeRef.current) {
+      recruiterBadgeRef.current.style.opacity = showBadges ? '1' : '0';
+    }
+    if (splitRangeRef.current) {
+      if (splitRangeRef.current.value !== String(clamped)) {
+        splitRangeRef.current.value = String(clamped);
+      }
+    }
+    if (splitReadoutRef.current && forceReadout) {
+      splitReadoutRef.current.textContent = `${clamped}%`;
     }
   }, []);
 
+  // Update X-Ray split curtain imperatively on GPU compositor (zero React re-render during drag)
+  const applySplitPercent = useCallback(
+    (nextPct: number, commitReact = false) => {
+      const clamped = Math.max(0, Math.min(100, Math.round(nextPct)));
+      paintSplitImperative(clamped, commitReact);
+      if (commitSplitTimerRef.current) {
+        window.clearTimeout(commitSplitTimerRef.current);
+        commitSplitTimerRef.current = 0;
+      }
+      if (commitReact) {
+        setSplitPercent(clamped);
+      } else {
+        commitSplitTimerRef.current = window.setTimeout(() => {
+          commitSplitTimerRef.current = 0;
+          if (splitReadoutRef.current) {
+            splitReadoutRef.current.textContent = `${currentSplitRef.current}%`;
+          }
+          setSplitPercent(currentSplitRef.current);
+        }, 140);
+      }
+    },
+    [paintSplitImperative]
+  );
+
   useEffect(() => {
+    const invalidateRect = () => {
+      stageRectRef.current = null;
+    };
+    window.addEventListener('scroll', invalidateRect, { passive: true });
+    window.addEventListener('resize', invalidateRect, { passive: true });
     return () => {
-      if (splitRafRef.current) cancelAnimationFrame(splitRafRef.current);
+      if (commitSplitTimerRef.current) window.clearTimeout(commitSplitTimerRef.current);
+      window.removeEventListener('scroll', invalidateRect);
+      window.removeEventListener('resize', invalidateRect);
     };
   }, []);
 
@@ -820,10 +891,11 @@ export function InteractiveHudSimulator({ t }: Props) {
     (clientX: number) => {
       const el = stageGridRef.current;
       if (!el) return;
-      const rect = el.getBoundingClientRect();
+      const rect = stageRectRef.current || el.getBoundingClientRect();
+      stageRectRef.current = rect;
       if (rect.width <= 0) return;
       const pct = ((clientX - rect.left) / rect.width) * 100;
-      applySplitPercent(pct);
+      applySplitPercent(pct, false);
     },
     [applySplitPercent]
   );
@@ -833,6 +905,7 @@ export function InteractiveHudSimulator({ t }: Props) {
       e.preventDefault();
       e.stopPropagation();
       isDraggingCurtainRef.current = true;
+      stageRectRef.current = stageGridRef.current?.getBoundingClientRect() ?? null;
       e.currentTarget.setPointerCapture(e.pointerId);
       updateSplitFromClientX(e.clientX);
     },
@@ -850,6 +923,8 @@ export function InteractiveHudSimulator({ t }: Props) {
   const handleCurtainPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDraggingCurtainRef.current) return;
     isDraggingCurtainRef.current = false;
+    stageRectRef.current = null;
+    setSplitPercent(currentSplitRef.current);
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
     } catch {
@@ -916,8 +991,8 @@ export function InteractiveHudSimulator({ t }: Props) {
       hasUserInteractedRef.current = true;
 
       // Ensure HUD is visible if user triggers a prompt while in pure Recruiter view
-      if (pendingSplitRef.current < 20) {
-        applySplitPercent(100);
+      if (currentSplitRef.current < 20) {
+        applySplitPercent(100, true);
       }
 
       if (frozenRef.current) {
@@ -1305,7 +1380,7 @@ export function InteractiveHudSimulator({ t }: Props) {
 
   const setPresetMode = (mode: ViewMode) => {
     const nextPct = mode === 'candidate' ? 100 : mode === 'split' ? 54 : 0;
-    applySplitPercent(nextPct);
+    applySplitPercent(nextPct, true);
     trackFunnelEvent('stealth_toggle_switched', {
       locale,
       mode: mode === 'recruiter' ? 'recruiter' : 'candidate',
@@ -1397,7 +1472,11 @@ export function InteractiveHudSimulator({ t }: Props) {
         </div>
 
         {/* Workspace Stage with Interactive X-Ray Split Curtain */}
-        <div className="gb-iridescent-card gb-iridescent-beam rounded-3xl overflow-hidden">
+        <div className="gb-iridescent-card-static rounded-3xl overflow-hidden relative p-[1px]">
+          <span aria-hidden="true" className="gb-beam-gpu-layer">
+            <span className="gb-beam-gpu-spinner" />
+          </span>
+          <div className="gb-beam-gpu-inner rounded-[calc(1.5rem-1px)] overflow-hidden">
           {/* Top Desktop IDE & Webcam Chrome */}
           <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.08] bg-white/[0.02] text-xs font-mono">
             <div className="flex items-center gap-2 text-zinc-400">
@@ -1422,11 +1501,11 @@ export function InteractiveHudSimulator({ t }: Props) {
           {/* Interactive Single-Cell Split Curtain Grid */}
           <div
             ref={stageGridRef}
-            style={{ '--split': `${splitPercent}%` } as React.CSSProperties}
             className="relative grid grid-cols-1 overflow-hidden bg-[#050507]"
           >
             {/* LAYER 1 (Bottom / Full Width): Clean VS Code Screen Share (Recruiter View) */}
             <div
+              ref={layer1ContainerRef}
               aria-hidden={splitPercent > 95}
               className="col-start-1 row-start-1 p-3 sm:p-6 flex flex-col justify-between min-h-[500px] sm:min-h-[540px] select-none"
             >
@@ -1468,8 +1547,9 @@ export function InteractiveHudSimulator({ t }: Props) {
               </div>
             </div>
 
-            {/* LAYER 2 (Top / Clipped via --split): Floating Ghostboard Eyeline HUD (Candidate View) */}
+            {/* LAYER 2 (Top / Direct clip-path with zero nested RenderPass): Floating Ghostboard Eyeline HUD */}
             <div
+              ref={layer2Ref}
               onMouseEnter={() => setHovered(true)}
               onMouseLeave={() => setHovered(false)}
               onFocus={() => setIsHudFocused(true)}
@@ -1479,14 +1559,15 @@ export function InteractiveHudSimulator({ t }: Props) {
                 }
               }}
               style={{
-                clipPath: 'inset(0 calc(100% - var(--split, 100%)) 0 0)',
+                clipPath: 'none',
                 pointerEvents: splitPercent <= 2 ? 'none' : 'auto',
+                willChange: 'clip-path',
               }}
               className="col-start-1 row-start-1 relative z-10 p-2.5 sm:p-5 flex items-stretch justify-center bg-[#050608]/82"
             >
               <div
                 style={{ opacity: hudOpacity / 100 }}
-                className="w-full max-w-4xl rounded-2xl border border-white/[0.12] bg-[#0A0C10] shadow-[0_28px_80px_rgba(0,0,0,0.92)] flex flex-col justify-between overflow-hidden"
+                className="w-full max-w-4xl rounded-2xl border border-white/[0.12] bg-[#0A0C10] shadow-[0_18px_40px_rgba(0,0,0,0.88)] flex flex-col justify-between overflow-hidden"
               >
                 {/* Decluttered 3-Item HUD Top Bar */}
                 <div className="flex flex-wrap items-center justify-between gap-2 px-4 py-2.5 border-b border-white/[0.08] bg-white/[0.02] select-none">
@@ -1886,22 +1967,19 @@ export function InteractiveHudSimulator({ t }: Props) {
               className="pointer-events-none absolute inset-0 z-30 overflow-hidden"
             >
               <div
-                style={{ transform: 'translate3d(calc(var(--split, 100%) - 100%), 0, 0)' }}
+                ref={dividerTrackRef}
+                style={{ transform: 'translate3d(0, 0, 0)' }}
                 className="relative w-full h-full will-change-transform"
               >
                 {/* Glowing Prism Vertical Curtain Line */}
                 <div
+                  ref={dividerHandleRef}
                   onPointerDown={handleCurtainPointerDown}
                   onPointerMove={handleCurtainPointerMove}
                   onPointerUp={handleCurtainPointerUp}
                   onPointerCancel={handleCurtainPointerUp}
-                  className={`pointer-events-auto absolute top-0 bottom-0 right-0 w-7 cursor-ew-resize flex items-center justify-center touch-none group ${
-                    splitPercent > 96
-                      ? 'translate-x-0 justify-end'
-                      : splitPercent < 4
-                      ? 'translate-x-full justify-start'
-                      : 'translate-x-1/2 justify-center'
-                  }`}
+                  style={{ transform: 'translateX(0)', justifyContent: 'flex-end' }}
+                  className="pointer-events-auto absolute top-0 bottom-0 right-0 w-7 cursor-ew-resize flex items-center touch-none group"
                 >
                   <div className="w-[2px] h-full bg-gradient-to-b from-sky-400 via-violet-400 to-emerald-400 shadow-[0_0_16px_rgba(48,128,255,0.85)]" />
                   <div className="gb-apple-pill absolute top-1/2 -translate-y-1/2 w-8 h-8 rounded-full border-sky-400/80 text-white shadow-[0_0_20px_rgba(48,128,255,0.45)] flex items-center justify-center transition-transform group-hover:scale-110">
@@ -1912,38 +1990,51 @@ export function InteractiveHudSimulator({ t }: Props) {
             </div>
 
             {/* Dynamic Side Labels visible during X-Ray split */}
-            {splitPercent > 12 && splitPercent < 88 && (
-              <>
-                <div className="pointer-events-none hidden sm:flex items-center gap-1.5 absolute top-3 left-3 z-20 px-2.5 py-1 rounded-full bg-[#09090b]/90 border border-sky-400/40 backdrop-blur-md text-[10px] font-mono text-sky-200">
-                  <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
-                  <span>{ui.xrayCandidateSide}</span>
-                </div>
-                <div className="pointer-events-none hidden sm:flex items-center gap-1.5 absolute top-3 right-3 z-20 px-2.5 py-1 rounded-full bg-[#09090b]/90 border border-white/[0.12] backdrop-blur-md text-[10px] font-mono text-zinc-200">
-                  <Monitor className="w-3 h-3 text-zinc-400" />
-                  <span>{ui.xrayRecruiterSide}</span>
-                </div>
-              </>
-            )}
+            <div
+              ref={candidateBadgeRef}
+              style={{ opacity: splitPercent > 12 && splitPercent < 88 ? 1 : 0 }}
+              className="pointer-events-none hidden sm:flex items-center gap-1.5 absolute top-3 left-3 z-20 px-2.5 py-1 rounded-full bg-[#09090b]/92 border border-sky-400/40 text-[10px] font-mono text-sky-200 transition-opacity duration-150"
+            >
+              <span className="w-1.5 h-1.5 rounded-full bg-sky-400" />
+              <span>{ui.xrayCandidateSide}</span>
+            </div>
+            <div
+              ref={recruiterBadgeRef}
+              style={{ opacity: splitPercent > 12 && splitPercent < 88 ? 1 : 0 }}
+              className="pointer-events-none hidden sm:flex items-center gap-1.5 absolute top-3 right-3 z-20 px-2.5 py-1 rounded-full bg-[#09090b]/92 border border-white/[0.12] text-[10px] font-mono text-zinc-200 transition-opacity duration-150"
+            >
+              <Monitor className="w-3 h-3 text-zinc-400" />
+              <span>{ui.xrayRecruiterSide}</span>
+            </div>
           </div>
 
           {/* Accessible Native Range Scrubber Bar (Outside clip-path so focus ring is never clipped) */}
           <div className="px-4 py-2.5 border-t border-white/[0.08] bg-[#080A0F] flex items-center gap-3 text-[11px] font-mono">
             <span className="text-zinc-400 hidden sm:inline shrink-0">{ui.recruiterToggleLabel}</span>
             <input
+              ref={splitRangeRef}
               type="range"
               aria-label={ui.xrayScrubberLabel}
               aria-valuetext={`${splitPercent}% Candidate HUD, ${100 - splitPercent}% Recruiter View`}
               min={0}
               max={100}
               step={1}
-              value={splitPercent}
-              onChange={(e) => applySplitPercent(Number(e.target.value))}
+              defaultValue={100}
+              onInput={(e) => applySplitPercent(Number(e.currentTarget.value), false)}
+              onPointerUp={() => setSplitPercent(currentSplitRef.current)}
+              onKeyUp={() => setSplitPercent(currentSplitRef.current)}
+              onBlur={() => setSplitPercent(currentSplitRef.current)}
               className="gb-xray-range flex-1"
             />
             <span className="text-sky-300 hidden sm:inline shrink-0">{ui.candidateToggleLabel}</span>
-            <span className="text-zinc-300 tabular-nums shrink-0 w-10 text-right">
+            <span
+              ref={splitReadoutRef}
+              style={{ contain: 'strict', width: '2.6rem', height: '1.15rem' }}
+              className="inline-block leading-[1.15rem] text-zinc-300 tabular-nums shrink-0 text-right"
+            >
               {splitPercent}%
             </span>
+          </div>
           </div>
         </div>
 

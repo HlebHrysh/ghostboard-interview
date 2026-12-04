@@ -48,7 +48,7 @@ export const PaywallCard: React.FC<PaywallCardProps> = ({
     >
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 left-1/2 -translate-x-1/2 w-72 h-72 rounded-full bg-gradient-to-tr from-[#3080ff]/14 via-[#8d54ff]/10 to-[#00d294]/10 blur-3xl"
+        className="pointer-events-none absolute -top-28 left-1/2 -translate-x-1/2 w-88 h-88 rounded-full bg-[radial-gradient(circle,rgba(48,128,255,0.14)_0%,rgba(141,84,255,0.10)_38%,rgba(0,210,148,0.06)_58%,transparent_74%)]"
       />
 
       <div className="relative z-10 flex flex-col items-center">

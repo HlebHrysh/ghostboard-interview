@@ -47,7 +47,7 @@ export function AdminHeader({ onRefresh, isRefreshing, onMobileMenuToggle }: Adm
   };
 
   return (
-    <header className="border-b border-white/[0.08] bg-[#050507]/85 backdrop-blur-2xl sticky top-0 z-30 px-4 md:px-8 py-4 flex items-center justify-between gap-4">
+    <header className="border-b border-white/[0.08] bg-[#050507]/85 backdrop-blur-md sticky top-0 z-30 px-4 md:px-8 py-4 flex items-center justify-between gap-4">
       {/* Mobile Menu Button + Title */}
       <div className="flex items-center gap-3">
         <button

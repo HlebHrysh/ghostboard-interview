@@ -205,7 +205,7 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
             {/* High-Contrast Frosted Glass Card */}
             <div
               style={layout ? { width: `${layout.width}px` } : undefined}
-              className="relative rounded-[24px] sm:rounded-[28px] bg-[#09090b]/96 backdrop-blur-3xl border border-[var(--gb-border-subtle)] shadow-[0_30px_80px_rgba(0,0,0,0.92),inset_0_1px_0.5px_rgba(255,255,255,0.16)] p-4 sm:p-6 text-left overflow-hidden w-[min(340px,calc(100vw-1.5rem))] sm:w-[min(560px,calc(100vw-2rem))]"
+              className="relative rounded-[24px] sm:rounded-[28px] bg-[#09090b]/96 backdrop-blur-lg border border-[var(--gb-border-subtle)] shadow-[0_30px_80px_rgba(0,0,0,0.92),inset_0_1px_0.5px_rgba(255,255,255,0.16)] p-4 sm:p-6 text-left overflow-hidden w-[min(340px,calc(100vw-1.5rem))] sm:w-[min(560px,calc(100vw-2rem))]"
             >
               {/* Pointing caret arrow */}
               <div

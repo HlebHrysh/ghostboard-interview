@@ -12,6 +12,10 @@ interface SubpageStripesContainerProps {
   children: React.ReactNode;
 }
 
+const CONE_HALF_PX = 640;
+const MASK_HALF_HORIZON = 800;
+const MASK_HALF_BLUEPRINT = 700;
+
 export function SubpageStripesContainer({
   pattern = "blueprint",
   className = "",
@@ -19,11 +23,15 @@ export function SubpageStripesContainer({
   interactive = true,
   children,
 }: SubpageStripesContainerProps) {
-  const containerRef = useRef<HTMLDivElement>(null);
+  const linesRef = useRef<HTMLDivElement>(null);
+  const coneRef = useRef<HTMLDivElement>(null);
+  const usesCursorMask = pattern === "horizon" || pattern === "blueprint";
+  const maskHalf = pattern === "horizon" ? MASK_HALF_HORIZON : MASK_HALF_BLUEPRINT;
 
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el || !interactive) return;
+    const linesEl = linesRef.current;
+    const coneEl = coneRef.current;
+    if ((!linesEl && !coneEl) || !interactive) return;
 
     const mqReduce = window.matchMedia("(prefers-reduced-motion: reduce)");
     const coarse = window.matchMedia("(pointer: coarse)").matches;
@@ -32,14 +40,31 @@ export function SubpageStripesContainer({
     let rafId = 0;
     let lastX = 0;
     let lastY = 0;
+    let committedX = -9999;
+    let committedY = -9999;
+    let scrollPauseUntil = 0;
 
     const flush = () => {
       rafId = 0;
-      el.style.setProperty("--cursor-x", `${lastX}px`);
-      el.style.setProperty("--cursor-y", `${lastY}px`);
+      if (performance.now() < scrollPauseUntil) return;
+      if (Math.abs(lastX - committedX) < 2 && Math.abs(lastY - committedY) < 2) {
+        return;
+      }
+      committedX = lastX;
+      committedY = lastY;
+
+      if (coneEl) {
+        coneEl.style.transform = `translate3d(${lastX - CONE_HALF_PX}px, ${lastY - CONE_HALF_PX}px, 0)`;
+      }
+      if (usesCursorMask && linesEl) {
+        const pos = `${lastX - maskHalf}px ${lastY - maskHalf}px`;
+        linesEl.style.maskPosition = pos;
+        linesEl.style.webkitMaskPosition = pos;
+      }
     };
 
     const handlePointerMove = (e: PointerEvent) => {
+      if (e.pointerType === "touch") return;
       lastX = e.clientX;
       lastY = e.clientY;
       if (!rafId) {
@@ -47,43 +72,64 @@ export function SubpageStripesContainer({
       }
     };
 
+    const handleScroll = () => {
+      scrollPauseUntil = performance.now() + 120;
+    };
+
     const handleReduceChange = () => {
       if (mqReduce.matches) {
         window.removeEventListener("pointermove", handlePointerMove);
+        window.removeEventListener("scroll", handleScroll);
         if (rafId) {
           window.cancelAnimationFrame(rafId);
           rafId = 0;
         }
-        el.style.removeProperty("--cursor-x");
-        el.style.removeProperty("--cursor-y");
+        if (linesEl && usesCursorMask) {
+          const defPos = `calc(50vw - ${maskHalf}px) calc(28vh - ${maskHalf}px)`;
+          linesEl.style.maskPosition = defPos;
+          linesEl.style.webkitMaskPosition = defPos;
+        }
+        if (coneEl) {
+          coneEl.style.removeProperty("transform");
+        }
       }
     };
 
     window.addEventListener("pointermove", handlePointerMove, { passive: true });
+    window.addEventListener("scroll", handleScroll, { passive: true });
     mqReduce.addEventListener("change", handleReduceChange);
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       window.removeEventListener("pointermove", handlePointerMove);
+      window.removeEventListener("scroll", handleScroll);
       mqReduce.removeEventListener("change", handleReduceChange);
     };
-  }, [interactive]);
+  }, [interactive, usesCursorMask, maskHalf]);
 
   const getBackgroundStyle = (): React.CSSProperties => {
     switch (pattern) {
       case "horizon":
         return {
+          contain: "strict",
           backgroundImage: `
             linear-gradient(to right, rgba(215,239,248,0.022) 1px, transparent 1px),
             linear-gradient(to bottom, rgba(176,199,217,0.015) 1px, transparent 1px)
           `,
           backgroundSize: "24px 64px",
           maskImage:
-            "radial-gradient(circle 800px at var(--cursor-x, 50vw) var(--cursor-y, 30vh), black 30%, transparent 90%)",
+            "radial-gradient(circle 800px at 50% 50%, black 30%, transparent 90%)",
           WebkitMaskImage:
-            "radial-gradient(circle 800px at var(--cursor-x, 50vw) var(--cursor-y, 30vh), black 30%, transparent 90%)",
+            "radial-gradient(circle 800px at 50% 50%, black 30%, transparent 90%)",
+          maskSize: "1600px 1600px",
+          WebkitMaskSize: "1600px 1600px",
+          maskRepeat: "no-repeat",
+          WebkitMaskRepeat: "no-repeat",
+          maskPosition: "calc(50vw - 800px) calc(30vh - 800px)",
+          WebkitMaskPosition: "calc(50vw - 800px) calc(30vh - 800px)",
         };
       case "spine":
         return {
+          contain: "strict",
           backgroundImage:
             "repeating-linear-gradient(to right, rgba(215,239,248,0.018) 0px, rgba(215,239,248,0.018) 1px, transparent 1px, transparent 48px)",
           maskImage:
@@ -94,6 +140,7 @@ export function SubpageStripesContainer({
       case "telemetry":
       case "dots":
         return {
+          contain: "strict",
           backgroundImage: `
             radial-gradient(circle, rgba(215,239,248,0.032) 1px, transparent 1px),
             linear-gradient(to bottom, rgba(176,199,217,0.015) 1px, transparent 1px)
@@ -102,6 +149,7 @@ export function SubpageStripesContainer({
         };
       case "fracture":
         return {
+          contain: "strict",
           backgroundImage:
             "repeating-linear-gradient(0deg, rgba(215,239,248,0.02) 0px, rgba(215,239,248,0.02) 1px, transparent 2px, transparent 8px)",
           maskImage:
@@ -112,37 +160,52 @@ export function SubpageStripesContainer({
       case "blueprint":
       default:
         return {
+          contain: "strict",
           backgroundImage: `
             linear-gradient(to right, rgba(215,239,248,0.024) 1px, transparent 1px),
             linear-gradient(to bottom, rgba(176,199,217,0.02) 1px, transparent 1px)
           `,
           backgroundSize: "40px 40px",
           maskImage:
-            "radial-gradient(circle 700px at var(--cursor-x, 50vw) var(--cursor-y, 28vh), black 25%, transparent 85%)",
+            "radial-gradient(circle 700px at 50% 50%, black 25%, transparent 85%)",
           WebkitMaskImage:
-            "radial-gradient(circle 700px at var(--cursor-x, 50vw) var(--cursor-y, 28vh), black 25%, transparent 85%)",
+            "radial-gradient(circle 700px at 50% 50%, black 25%, transparent 85%)",
+          maskSize: "1400px 1400px",
+          WebkitMaskSize: "1400px 1400px",
+          maskRepeat: "no-repeat",
+          WebkitMaskRepeat: "no-repeat",
+          maskPosition: "calc(50vw - 700px) calc(28vh - 700px)",
+          WebkitMaskPosition: "calc(50vw - 700px) calc(28vh - 700px)",
         };
     }
   };
 
   return (
     <div
-      ref={containerRef}
-      style={{ "--sg-glow": glowIntensity } as React.CSSProperties}
       className={`relative w-full min-h-screen bg-transparent text-[var(--text-primary)] overflow-x-clip ${className}`}
     >
-      {/* Viewport-bound procedural hairline grid (zero full-page GPU texture allocation) */}
+      {/* Viewport-bound procedural hairline grid (isolated leaf node, zero parent style cascade) */}
       <div
+        ref={linesRef}
         aria-hidden="true"
         className="sg-lines pointer-events-none fixed inset-0 z-0 opacity-80 transition-opacity duration-500"
         style={getBackgroundStyle()}
       />
 
-      {/* Viewport-bound Iridescent Prism specular pointer light cone */}
+      {/* GPU-composited Iridescent Prism specular pointer light cone (0ms paint, translate3d only) */}
       <div
         aria-hidden="true"
-        className="sg-specular-cone pointer-events-none fixed inset-0 z-0 opacity-65"
-      />
+        style={{ "--sg-glow": glowIntensity, contain: "strict" } as React.CSSProperties}
+        className="pointer-events-none fixed inset-0 z-0 overflow-hidden opacity-65"
+      >
+        <div
+          ref={coneRef}
+          className="sg-specular-cone-sprite pointer-events-none absolute left-0 top-0"
+          style={{
+            transform: "translate3d(calc(50vw - 640px), calc(28vh - 640px), 0)",
+          }}
+        />
+      </div>
 
       {/* Foreground Content */}
       <div className="relative z-10 w-full">{children}</div>

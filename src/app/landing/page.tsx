@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect } from "react";
 import dynamic from "next/dynamic";
 import { MotionConfig } from "framer-motion";
 import { UnifiedNavbar } from "@/components/ui/UnifiedNavbar";
@@ -66,6 +66,19 @@ const InteractiveHudSimulator = dynamic(
 export default function HomePage() {
   const { locale } = useLocale();
   const t = getHomeTranslations(locale);
+
+  useEffect(() => {
+    const onCvChange = (e: Event) => {
+      const target = e.target as HTMLElement | null;
+      if (!target || !target.classList?.contains("gb-deferred-section")) return;
+      const skipped = (e as Event & { skipped?: boolean }).skipped;
+      if (skipped) target.setAttribute("data-paused", "true");
+      else target.removeAttribute("data-paused");
+    };
+    document.addEventListener("contentvisibilityautostatechange", onCvChange, { capture: true });
+    return () =>
+      document.removeEventListener("contentvisibilityautostatechange", onCvChange, { capture: true });
+  }, []);
 
   return (
     <MotionConfig reducedMotion="user">

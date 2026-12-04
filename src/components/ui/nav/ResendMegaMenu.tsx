@@ -205,7 +205,7 @@ export function ResendMegaMenu() {
             className="absolute top-full left-1/2 -translate-x-1/2 pt-3 z-50 pointer-events-auto"
           >
             {/* Obsidian Specular Glass MegaMenu */}
-            <div className="spatial-glass-window surface-specular relative rounded-3xl bg-[#09090b]/96 backdrop-blur-3xl border border-[var(--gb-border-subtle)] shadow-[0_30px_80px_rgba(0,0,0,0.92)] p-5 sm:p-6 text-left overflow-hidden w-[750px] max-w-[94vw]">
+            <div className="spatial-glass-window surface-specular relative rounded-3xl bg-[#09090b]/96 backdrop-blur-lg border border-[var(--gb-border-subtle)] shadow-[0_30px_80px_rgba(0,0,0,0.92)] p-5 sm:p-6 text-left overflow-hidden w-[750px] max-w-[94vw]">
               {/* Pointing caret arrow */}
               <div
                 aria-hidden="true"
@@ -325,7 +325,7 @@ export function ResendMegaMenu() {
                 <div className="col-span-4 relative overflow-hidden flex flex-col justify-between p-4 rounded-2xl gb-iridescent-card bg-[#050507] border border-[var(--gb-border-subtle)] shadow-inner">
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -top-12 -right-12 w-36 h-36 rounded-full bg-gradient-to-tr from-[#3080ff] via-[#00d294] to-[#8d54ff] opacity-[0.09] blur-2xl"
+                    className="pointer-events-none absolute -top-14 -right-14 w-44 h-44 rounded-full bg-[radial-gradient(circle,rgba(48,128,255,0.12)_0%,rgba(0,210,148,0.08)_40%,rgba(141,84,255,0.06)_62%,transparent_75%)]"
                   />
                   <div className="relative z-10 space-y-2.5">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/30 text-[10px] font-mono font-bold text-emerald-200 uppercase tracking-wider">

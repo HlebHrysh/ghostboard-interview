@@ -264,7 +264,7 @@ export function SpecializationTab({
   return (
     <div className="space-y-6">
       {/* ── 0. Profile Completeness Progress Status Banner ── */}
-      <div className="p-5 sm:p-6 rounded-3xl surface-specular bg-gradient-to-r from-[#08080b] via-[#0F090C] to-[#08080b] backdrop-blur-2xl space-y-4 shadow-xl">
+      <div className="p-5 sm:p-6 rounded-3xl surface-specular bg-gradient-to-r from-[#08080b] via-[#0F090C] to-[#08080b] backdrop-blur-md space-y-4 shadow-xl">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
           <div className="space-y-1">
             <div className="flex items-center gap-2">
@@ -465,7 +465,7 @@ export function SpecializationTab({
       </div>
 
       {/* ── 3. Target Role & Persona Card ── */}
-      <div className="relative overflow-hidden rounded-3xl surface-specular bg-[#0A0A0D]/80 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
+      <div className="relative overflow-hidden rounded-3xl surface-specular bg-[#0A0A0D]/80 p-6 sm:p-8 backdrop-blur-md shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">
@@ -645,7 +645,7 @@ export function SpecializationTab({
       </div>
 
       {/* ── 4. Adaptive Resume & Project Context Injection ── */}
-      <div className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-zinc-950/70 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-4">
+      <div className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-zinc-950/75 p-6 sm:p-8 backdrop-blur-md shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-4">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
           <div>
             <div className="flex items-center gap-2">

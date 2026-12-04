@@ -149,14 +149,14 @@ export function SubscriptionStatusCard({
       initial={false}
       animate={{ y: 0 }}
       transition={{ type: "spring", stiffness: 350, damping: 28, mass: 0.6 }}
-      className={`relative overflow-hidden rounded-3xl surface-specular backdrop-blur-xl shadow-[0_24px_56px_rgba(0,0,0,0.75)] ${
+      className={`relative overflow-hidden rounded-3xl surface-specular backdrop-blur-md shadow-[0_24px_56px_rgba(0,0,0,0.75)] ${
         compact ? "p-5 sm:p-6" : "p-6 sm:p-7"
       }`}
     >
       {/* Subtle Crimson Silk atmosphere */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute -top-24 -right-24 h-56 w-56 rounded-full bg-gradient-to-br from-red-500/15 via-white/[0.04] to-transparent blur-2xl"
+        className="pointer-events-none absolute -top-28 -right-28 h-72 w-72 rounded-full bg-[radial-gradient(circle,rgba(239,68,68,0.14)_0%,rgba(255,255,255,0.03)_42%,transparent_72%)]"
       />
 
       {/* Top Row: Section label + Live Plan Pill */}

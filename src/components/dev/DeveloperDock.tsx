@@ -296,7 +296,7 @@ export function DeveloperDock({
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 14, scale: 0.96 }}
             transition={SPRING_TRANSITION}
-            className="w-[430px] max-w-[calc(100vw-2rem)] bg-[#08090c]/96 backdrop-blur-2xl border border-white/[0.12] rounded-2xl shadow-[0_24px_70px_rgba(0,0,0,0.85),inset_0_1px_0_0_rgba(255,255,255,0.08)] overflow-hidden text-zinc-200"
+            className="w-[430px] max-w-[calc(100vw-2rem)] bg-[#08090c]/96 backdrop-blur-md border border-white/[0.12] rounded-2xl shadow-[0_24px_70px_rgba(0,0,0,0.85),inset_0_1px_0_0_rgba(255,255,255,0.08)] overflow-hidden text-zinc-200"
           >
             <div className="px-4 py-3 border-b border-white/[0.08] bg-gradient-to-r from-cyan-500/[0.06] via-transparent to-violet-500/[0.06] flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">

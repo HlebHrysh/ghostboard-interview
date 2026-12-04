@@ -41,12 +41,43 @@ export const FluidAudioWaveform: React.FC<FluidAudioWaveformProps> = ({
     const ctx = canvas.getContext('2d');
     if (!ctx) return;
 
-    let animId: number;
+    let animId = 0;
+    let inView = true;
+    let lastDraw = 0;
+    const reduce =
+      typeof window !== 'undefined' &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
-    const render = () => {
+    const waves = [
+      {
+        freq: 0.045,
+        speed: 1,
+        phaseOffset: 0,
+        lineWidth: 2,
+      },
+      {
+        freq: 0.035,
+        speed: 1.3,
+        phaseOffset: Math.PI / 3,
+        lineWidth: 1.5,
+      },
+    ];
+
+    const drawFrame = (now: number) => {
+      animId = 0;
+      if (document.hidden || !inView) return;
+
+      // Throttle idle waves to ~24fps; run active capture at 60fps
+      const minInterval = isCapturing ? 15 : 42;
+      if (lastDraw > 0 && now - lastDraw < minInterval) {
+        if (!reduce) animId = requestAnimationFrame(drawFrame);
+        return;
+      }
+      lastDraw = now;
+
       // Smooth lerp volume transition
       currentVolRef.current += (targetVolRef.current - currentVolRef.current) * 0.14;
-      phaseRef.current += 0.05 + (currentVolRef.current / 100) * 0.08;
+      phaseRef.current += (isCapturing ? 0.05 : 0.08) + (currentVolRef.current / 100) * 0.08;
 
       ctx.clearRect(0, 0, width, height);
 
@@ -54,68 +85,84 @@ export const FluidAudioWaveform: React.FC<FluidAudioWaveformProps> = ({
       const normalizedVol = currentVolRef.current / 100;
       const maxAmplitude = Math.min(height / 2 - 2, 4 + normalizedVol * (height / 2 - 4));
 
-      // Draw 2 harmonic organic sine waves with iridescent prism glow
-      if (isCapturing) {
-        ctx.shadowColor = 'rgba(56, 189, 248, 0.55)';
-        ctx.shadowBlur = 8;
-      } else {
-        ctx.shadowBlur = 0;
-      }
+      const primaryColor = isCapturing
+        ? normalizedVol > 0.4
+          ? 'rgba(56, 189, 248, 0.95)'
+          : 'rgba(167, 139, 250, 0.9)'
+        : 'rgba(113, 113, 122, 0.25)';
+      const secondaryColor = isCapturing
+        ? 'rgba(0, 210, 148, 0.7)'
+        : 'rgba(82, 82, 91, 0.15)';
 
-      const waves = [
-        {
-          color: isCapturing
-            ? normalizedVol > 0.4
-              ? 'rgba(56, 189, 248, 0.95)'
-              : 'rgba(167, 139, 250, 0.9)'
-            : 'rgba(113, 113, 122, 0.25)',
-          freq: 0.045,
-          speed: 1,
-          phaseOffset: 0,
-          lineWidth: 2,
-        },
-        {
-          color: isCapturing
-            ? 'rgba(0, 210, 148, 0.7)'
-            : 'rgba(82, 82, 91, 0.15)',
-          freq: 0.035,
-          speed: 1.3,
-          phaseOffset: Math.PI / 3,
-          lineWidth: 1.5,
-        },
-      ];
+      ctx.lineCap = 'round';
 
-      waves.forEach((w) => {
+      waves.forEach((w, idx) => {
+        const strokeColor = idx === 0 ? primaryColor : secondaryColor;
         ctx.beginPath();
-        ctx.lineWidth = w.lineWidth;
-        ctx.strokeStyle = w.color;
-        ctx.lineCap = 'round';
-
         for (let x = 0; x < width; x += 2) {
-          // Envelope function: attenuate ends so waves pinch at canvas boundaries
           const env = Math.sin((x / width) * Math.PI);
           const y =
             midY +
             Math.sin(x * w.freq + phaseRef.current * w.speed + w.phaseOffset) *
               maxAmplitude *
               env;
-
-          if (x === 0) {
-            ctx.moveTo(x, y);
-          } else {
-            ctx.lineTo(x, y);
-          }
+          if (x === 0) ctx.moveTo(x, y);
+          else ctx.lineTo(x, y);
         }
+
+        // Fast two-pass glow instead of expensive canvas shadowBlur
+        if (isCapturing && idx === 0) {
+          ctx.lineWidth = w.lineWidth + 3;
+          ctx.strokeStyle = 'rgba(56, 189, 248, 0.22)';
+          ctx.stroke();
+        }
+        ctx.lineWidth = w.lineWidth;
+        ctx.strokeStyle = strokeColor;
         ctx.stroke();
       });
 
-      animId = requestAnimationFrame(render);
+      if (!reduce && !document.hidden && inView) {
+        animId = requestAnimationFrame(drawFrame);
+      }
     };
 
-    render();
+    const wake = () => {
+      if (!animId && !document.hidden && inView && !reduce) {
+        animId = requestAnimationFrame(drawFrame);
+      }
+    };
+
+    const onVis = () => {
+      if (document.hidden && animId) {
+        cancelAnimationFrame(animId);
+        animId = 0;
+      } else {
+        wake();
+      }
+    };
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          inView = entry.isIntersecting;
+          if (inView) wake();
+          else if (animId) {
+            cancelAnimationFrame(animId);
+            animId = 0;
+          }
+        }
+      });
+      io.observe(canvas);
+    }
+
+    document.addEventListener('visibilitychange', onVis);
+    drawFrame(performance.now());
 
     return () => {
-      cancelAnimationFrame(animId);
+      if (animId) cancelAnimationFrame(animId);
+      io?.disconnect();
+      document.removeEventListener('visibilitychange', onVis);
     };
   }, [width, height, isCapturing]);
 
@@ -127,7 +174,7 @@ export const FluidAudioWaveform: React.FC<FluidAudioWaveformProps> = ({
       de: { active: 'Audiostream aktiv', idle: 'Audiostream inaktiv' },
       fr: { active: 'Flux audio actif', idle: 'Flux audio inactif' },
       es: { active: 'Flujo de audio activo', idle: 'Flujo de audio inactivo' },
-      pt: { active: 'Fluxo de áudio ativo', idle: 'Fluxo de áudio inativo' },
+      pt: { active: 'Fluxo de áudio ativo', idle: 'Flujo de áudio inativo' },
       it: { active: 'Flusso audio attivo', idle: 'Flusso audio inattivo' },
       cs: { active: 'Zvukový stream aktivní', idle: 'Zvukový stream neaktivní' },
       nl: { active: 'Audiostream actief', idle: 'Audiostream inactief' },

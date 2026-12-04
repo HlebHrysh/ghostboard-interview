@@ -134,7 +134,7 @@ export function SeniorRubricTrapView({
 
   return (
     <div className="flex flex-col gap-6 animate-in fade-in zoom-in-95 duration-200">
-      <div className="p-6 sm:p-8 rounded-3xl bg-zinc-950/95 border-2 border-white/15 shadow-2xl relative overflow-hidden backdrop-blur-2xl">
+      <div className="p-6 sm:p-8 rounded-3xl bg-zinc-950/95 border-2 border-white/15 shadow-2xl relative overflow-hidden backdrop-blur-md">
         {/* Specular highlight */}
         <div className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-white/25 to-transparent" />
 

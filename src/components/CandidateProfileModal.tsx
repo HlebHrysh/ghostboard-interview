@@ -777,9 +777,9 @@ export default function CandidateProfileModal({
   );
 
   return (
-    <div className="fixed inset-0 z-[500] flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-2xl animate-in fade-in duration-200">
+    <div className="fixed inset-0 z-[500] flex items-center justify-center p-3 sm:p-5 bg-black/80 backdrop-blur-md animate-in fade-in duration-200">
       {/* Outer Apple Spatial Glass Modal Window */}
-      <div className="spatial-glass-window relative w-full max-w-4xl bg-[#090b10]/92 backdrop-blur-3xl border border-white/[0.12] rounded-3xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_30px_90px_rgba(0,0,0,0.9)] text-zinc-100 max-h-[92dvh] flex flex-col overflow-hidden">
+      <div className="spatial-glass-window relative w-full max-w-4xl bg-[#090b10]/92 backdrop-blur-lg border border-white/[0.12] rounded-3xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.14),0_30px_90px_rgba(0,0,0,0.9)] text-zinc-100 max-h-[92dvh] flex flex-col overflow-hidden">
         
         {/* Subtle Kinetic Pinstripe Canvas Layer */}
         <div

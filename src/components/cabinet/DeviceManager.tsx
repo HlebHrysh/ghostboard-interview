@@ -72,7 +72,7 @@ export function DeviceManager({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-zinc-950/70 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
+    <div className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-zinc-950/75 p-6 sm:p-8 backdrop-blur-md shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
       {/* Header and Bulk Action */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>

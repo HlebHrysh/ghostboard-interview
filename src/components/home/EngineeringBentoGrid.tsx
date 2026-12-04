@@ -63,6 +63,7 @@ export function EngineeringBentoGrid({ t }: Props) {
   const rectsDirtyRef = useRef(true);
   const rafRef = useRef<number>(0);
   const pointerPosRef = useRef<{ x: number; y: number } | null>(null);
+  const [inView, setInView] = useState(true);
 
   const [kernelOs, setKernelOs] = useState<KernelOsId>('windows');
   const [raceSeed, setRaceSeed] = useState(1);
@@ -82,11 +83,26 @@ export function EngineeringBentoGrid({ t }: Props) {
     };
     const ro = new ResizeObserver(markDirty);
     if (gridRef.current) ro.observe(gridRef.current);
+
+    let io: IntersectionObserver | null = null;
+    if (gridRef.current && typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            setInView(entry.isIntersecting);
+          }
+        },
+        { rootMargin: '150px 0px' }
+      );
+      io.observe(gridRef.current);
+    }
+
     window.addEventListener('scroll', markDirty, { passive: true });
     window.addEventListener('resize', markDirty, { passive: true });
     return () => {
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       ro.disconnect();
+      io?.disconnect();
       window.removeEventListener('scroll', markDirty);
       window.removeEventListener('resize', markDirty);
     };
@@ -407,19 +423,22 @@ export function EngineeringBentoGrid({ t }: Props) {
                   </span>
                   <span className="text-sky-300">16kHz PCM</span>
                 </div>
-                <div className="flex items-center gap-1.5 h-8 px-2.5 py-1.5 rounded-xl bg-white/[0.02] border border-white/[0.06]">
+                <div
+                  data-paused={!inView ? 'true' : undefined}
+                  className="flex items-center gap-1.5 h-8 px-2.5 py-1.5 rounded-xl bg-white/[0.02] border border-white/[0.06]"
+                >
                   {WAVE_DELAYS.map((delay, i) => (
-                    <motion.span
+                    <span
                       key={i}
-                      animate={{ scaleY: [0.25, 0.45 + ((i * 19) % 55) / 100, 0.3] }}
-                      transition={{
-                        duration: 1.35,
-                        repeat: Infinity,
-                        repeatType: 'mirror',
-                        delay,
-                        ease: 'easeInOut',
-                      }}
-                      className="flex-1 max-w-[3px] mx-auto h-full origin-center rounded-full bg-gradient-to-t from-sky-400 via-violet-400 to-emerald-300"
+                      style={
+                        {
+                          ['--wave-min' as string]: '0.25',
+                          ['--wave-max' as string]: String(0.45 + ((i * 19) % 55) / 100),
+                          animationDelay: `${delay}s`,
+                          animationDuration: '1.35s',
+                        } as React.CSSProperties
+                      }
+                      className="gb-wave-bar-dyn flex-1 max-w-[3px] mx-auto h-full origin-center rounded-full bg-gradient-to-t from-sky-400 via-violet-400 to-emerald-300"
                     />
                   ))}
                 </div>

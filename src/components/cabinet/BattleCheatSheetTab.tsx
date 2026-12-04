@@ -200,7 +200,7 @@ export function BattleCheatSheetTab({
   return (
     <div className="space-y-6">
       {/* ── Top Header & Generation Strip ── */}
-      <div className="relative overflow-hidden rounded-3xl surface-specular bg-gradient-to-r from-[#08080b] via-[#0F090C] to-[#08080b] p-6 sm:p-8 backdrop-blur-2xl shadow-xl space-y-6">
+      <div className="relative overflow-hidden rounded-3xl surface-specular bg-gradient-to-r from-[#08080b] via-[#0F090C] to-[#08080b] p-6 sm:p-8 shadow-xl space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
           <div className="space-y-1">
             <div className="flex items-center gap-2">

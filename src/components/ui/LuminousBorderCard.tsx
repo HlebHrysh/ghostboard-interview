@@ -19,16 +19,21 @@ export function LuminousBorderCard({
     <div
       className={`group relative overflow-hidden rounded-2xl bg-white/[0.04] p-px transition-shadow duration-300 hover:shadow-[0_0_40px_rgba(48,128,255,0.14),0_0_24px_rgba(141,84,255,0.12)] ${className}`}
     >
-      {/* Animated rotating Iridescent Prism border beam */}
+      {/* Animated rotating Iridescent Prism border beam (sized to cover card diagonal without 3x overscan) */}
       {animated && (
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute -inset-[100%] z-0 opacity-55 transition-opacity duration-500 group-hover:opacity-100 animate-border-spin"
-          style={{
-            background:
-              "conic-gradient(from 0deg at 50% 50%, transparent 0deg, transparent 215deg, rgba(255,89,89,0.72) 248deg, rgba(255,179,71,0.72) 272deg, rgba(0,210,148,0.82) 298deg, rgba(48,128,255,0.85) 324deg, rgba(141,84,255,0.85) 342deg, rgba(246,51,154,0.78) 354deg, transparent 360deg)",
-          }}
-        />
+          style={{ width: "240%", aspectRatio: "1", left: "50%", top: "50%", translate: "-50% -50%" }}
+          className="pointer-events-none absolute z-0 opacity-55 transition-opacity duration-500 group-hover:opacity-100 animate-border-spin"
+        >
+          <div
+            className="w-full h-full"
+            style={{
+              background:
+                "conic-gradient(from 0deg at 50% 50%, transparent 0deg, transparent 215deg, rgba(255,89,89,0.72) 248deg, rgba(255,179,71,0.72) 272deg, rgba(0,210,148,0.82) 298deg, rgba(48,128,255,0.85) 324deg, rgba(141,84,255,0.85) 342deg, rgba(246,51,154,0.78) 354deg, transparent 360deg)",
+            }}
+          />
+        </div>
       )}
 
       {/* Crystalline micro-border */}

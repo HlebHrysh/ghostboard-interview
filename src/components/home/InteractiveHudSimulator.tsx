@@ -1605,7 +1605,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                       </button>
 
                       {isOptionsOpen && (
-                        <div className="absolute right-0 mt-2 w-68 p-4 rounded-2xl bg-[#0A0C10]/95 border border-white/[0.14] backdrop-blur-xl shadow-2xl z-40 space-y-3.5 text-xs">
+                        <div className="absolute right-0 mt-2 w-68 p-4 rounded-2xl bg-[#0A0C10]/95 border border-white/[0.14] backdrop-blur-md shadow-2xl z-40 space-y-3.5 text-xs">
                           <div className="space-y-1.5">
                             <span className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider block">
                               {ui.responseLangLabel}

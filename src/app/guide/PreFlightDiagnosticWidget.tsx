@@ -197,9 +197,9 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
 
   return (
     <div className="surface-specular relative overflow-hidden rounded-3xl p-6 sm:p-8">
-      {/* Background crimson ambient mesh glow */}
-      <div className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-red-500/12 blur-3xl" />
-      <div className="pointer-events-none absolute -bottom-24 -left-24 h-64 w-64 rounded-full bg-rose-500/10 blur-3xl" />
+      {/* Background crimson ambient mesh glow (pure radial-gradient, zero CSS blur filter cost) */}
+      <div className="pointer-events-none absolute -top-28 -right-28 h-80 w-80 rounded-full bg-[radial-gradient(circle,rgba(239,68,68,0.12)_0%,transparent_70%)]" />
+      <div className="pointer-events-none absolute -bottom-28 -left-28 h-80 w-80 rounded-full bg-[radial-gradient(circle,rgba(244,63,94,0.10)_0%,transparent_70%)]" />
 
       {/* Header bar */}
       <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-white/10">

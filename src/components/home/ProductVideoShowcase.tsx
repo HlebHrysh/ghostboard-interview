@@ -291,22 +291,22 @@ function InteractiveChapterStage({
                         </span>
                       </div>
 
-                      {/* Slim Crystalline Spectrum Line (No cheap fat red bars) */}
+                      {/* Slim Crystalline Spectrum Line (Compositor-only CSS scaleY, 0 JS rAF) */}
                       <div className="flex items-center gap-1 h-7 px-2.5 rounded-lg bg-white/[0.02] border border-white/[0.06]">
                         {[0.28, 0.52, 0.86, 0.64, 0.95, 0.72, 0.44, 0.88, 0.62, 0.36, 0.78, 0.92, 0.54, 0.4, 0.7, 0.32].map(
                           (height, i) => (
-                            <motion.span
+                            <span
                               key={i}
-                              animate={{ scaleY: [0.35, height, 0.45] }}
-                              transition={{
-                                duration: 1.4,
-                                repeat: Infinity,
-                                repeatType: 'mirror',
-                                delay: i * 0.07,
-                                ease: 'easeInOut',
-                              }}
-                              style={{ height: '100%' }}
-                              className="flex-1 max-w-[3px] mx-auto origin-center rounded-full bg-gradient-to-t from-sky-500 via-violet-400 to-emerald-300 opacity-85"
+                              style={
+                                {
+                                  height: '100%',
+                                  ['--wave-min' as string]: '0.35',
+                                  ['--wave-max' as string]: String(height),
+                                  animationDelay: `${(i * 0.07).toFixed(2)}s`,
+                                  animationDuration: '1.4s',
+                                } as React.CSSProperties
+                              }
+                              className="gb-wave-bar-dyn flex-1 max-w-[3px] mx-auto origin-center rounded-full bg-gradient-to-t from-sky-500 via-violet-400 to-emerald-300 opacity-85"
                             />
                           )
                         )}
@@ -1422,6 +1422,7 @@ export function ProductVideoShowcase() {
                 aria-labelledby={`demo-video-tab-${track}`}
                 tabIndex={isSelected ? 0 : undefined}
                 hidden={isSelected ? undefined : ('until-found' as unknown as boolean)}
+                data-paused={!isSelected ? 'true' : undefined}
                 className="col-start-1 row-start-1"
               >
                 <TrackStagePanel

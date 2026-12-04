@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, type HTMLAttributes, type PointerEvent as RPointerEvent, type ReactNode } from "react";
+import { useEffect, useRef, useState, type HTMLAttributes, type PointerEvent as RPointerEvent, type ReactNode } from "react";
 import { motion, useMotionValue, useSpring, useReducedMotion, AnimatePresence } from "framer-motion";
 
 interface GravitationalCardProps extends Omit<HTMLAttributes<HTMLDivElement>, "onDrag" | "onDragStart" | "onDragEnd" | "onAnimationStart"> {
@@ -27,14 +27,39 @@ export function GravitationalCard({ children, className = "", tilt = 5, shockwav
   const ry = useSpring(useMotionValue(0), { stiffness: 180, damping: 18 });
   const [hover, setHover] = useState(false);
   const [rings, setRings] = useState<{ id: number; x: number; y: number }[]>([]);
+  const rectRef = useRef<DOMRect | null>(null);
+  const cardRef = useRef<HTMLDivElement>(null);
+  const borderRef = useRef<HTMLSpanElement>(null);
+  const glareRef = useRef<HTMLSpanElement>(null);
+
+  useEffect(() => {
+    const invalidate = () => {
+      rectRef.current = null;
+    };
+    window.addEventListener("scroll", invalidate, { passive: true });
+    window.addEventListener("resize", invalidate, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", invalidate);
+      window.removeEventListener("resize", invalidate);
+    };
+  }, []);
 
   const onMove = (e: RPointerEvent<HTMLDivElement>) => {
     if (e.pointerType === "touch") return;
-    const r = e.currentTarget.getBoundingClientRect();
+    const r = rectRef.current || e.currentTarget.getBoundingClientRect();
+    rectRef.current = r;
     const px = (e.clientX - r.left) / r.width;
     const py = (e.clientY - r.top) / r.height;
-    e.currentTarget.style.setProperty("--gx", `${(px * 100).toFixed(1)}%`);
-    e.currentTarget.style.setProperty("--gy", `${(py * 100).toFixed(1)}%`);
+    const gx = `${(px * 100).toFixed(1)}%`;
+    const gy = `${(py * 100).toFixed(1)}%`;
+    if (borderRef.current) {
+      borderRef.current.style.setProperty("--gx", gx);
+      borderRef.current.style.setProperty("--gy", gy);
+    }
+    if (glareRef.current) {
+      glareRef.current.style.setProperty("--gx", gx);
+      glareRef.current.style.setProperty("--gy", gy);
+    }
     if (!reduce && tilt > 0) {
       ry.set((px - 0.5) * 2 * tilt);
       rx.set((0.5 - py) * 2 * tilt);
@@ -42,13 +67,15 @@ export function GravitationalCard({ children, className = "", tilt = 5, shockwav
   };
   const onLeave = () => {
     setHover(false);
+    rectRef.current = null;
     rx.set(0);
     ry.set(0);
   };
   const onDown = (e: RPointerEvent<HTMLDivElement>) => {
     if (!shockwave || reduce) return;
     if (e.target instanceof Element && e.target.closest(INTERACTIVE)) return;
-    const r = e.currentTarget.getBoundingClientRect();
+    const r = rectRef.current || e.currentTarget.getBoundingClientRect();
+    rectRef.current = r;
     const id = performance.now();
     setRings((p) => [...p, { id, x: e.clientX - r.left, y: e.clientY - r.top }]);
     window.setTimeout(() => setRings((p) => p.filter((q) => q.id !== id)), 420);
@@ -56,8 +83,12 @@ export function GravitationalCard({ children, className = "", tilt = 5, shockwav
 
   return (
     <motion.div
+      ref={cardRef}
       {...(rest as object)}
-      onPointerEnter={() => setHover(true)}
+      onPointerEnter={() => {
+        setHover(true);
+        if (cardRef.current) rectRef.current = cardRef.current.getBoundingClientRect();
+      }}
       onPointerMove={onMove}
       onPointerLeave={onLeave}
       onPointerDown={onDown}
@@ -66,9 +97,7 @@ export function GravitationalCard({ children, className = "", tilt = 5, shockwav
         rotateY: tilt === 0 ? 0 : ry,
         transformPerspective: tilt === 0 ? undefined : 1000,
         transformStyle: tilt === 0 ? undefined : "preserve-3d",
-        willChange: tilt === 0 ? undefined : "transform",
-        ["--gx" as string]: "50%",
-        ["--gy" as string]: "50%",
+        willChange: hover && tilt > 0 ? "transform" : undefined,
       }}
       className={`group relative isolate overflow-hidden rounded-2xl surface-specular ${className}`}
     >
@@ -76,11 +105,14 @@ export function GravitationalCard({ children, className = "", tilt = 5, shockwav
       <span aria-hidden className="pointer-events-none absolute inset-0 rounded-[inherit] border border-white/[0.08]" />
       {/* Kinetic 1px Iridescent Prism light-wrap */}
       <span
+        ref={borderRef}
         aria-hidden
         className="pointer-events-none absolute inset-0 rounded-[inherit] transition-opacity duration-300 motion-reduce:transition-none"
         style={{
           opacity: ignited ? 1 : hover ? 1 : 0,
           padding: 1,
+          ["--gx" as string]: "50%",
+          ["--gy" as string]: "50%",
           background:
             "radial-gradient(280px circle at var(--gx) var(--gy), rgba(215, 239, 248, 0.88), rgba(48, 128, 255, 0.56) 38%, rgba(141, 84, 255, 0.36) 58%, transparent 75%)",
           WebkitMask: "linear-gradient(#000 0 0) content-box, linear-gradient(#000 0 0)",
@@ -91,10 +123,13 @@ export function GravitationalCard({ children, className = "", tilt = 5, shockwav
       />
       {/* Interior glare */}
       <span
+        ref={glareRef}
         aria-hidden
         className="pointer-events-none absolute inset-0 rounded-[inherit] transition-opacity duration-300 motion-reduce:transition-none"
         style={{
           opacity: hover ? 1 : 0,
+          ["--gx" as string]: "50%",
+          ["--gy" as string]: "50%",
           background:
             "radial-gradient(360px circle at var(--gx) var(--gy), rgba(48, 128, 255, 0.09), rgba(141, 84, 255, 0.05) 38%, rgba(0, 210, 148, 0.03) 56%, transparent 72%)",
         }}

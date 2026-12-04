@@ -30,7 +30,7 @@ export function ThemedToaster() {
       closeButton
       richColors
       toastOptions={{
-        className: "gb-iridescent-card backdrop-blur-2xl",
+        className: "gb-iridescent-card backdrop-blur-md",
         style: {
           background: "var(--sg-glass-strong)",
           borderColor: "var(--gb-border-highlight)",

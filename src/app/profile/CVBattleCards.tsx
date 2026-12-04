@@ -216,9 +216,21 @@ export function CVBattleCards({ candidateProfile, resumeContext = '', locale }: 
   return (
     <div className="space-y-6">
       {/* ── Section Header Bento ── */}
-      <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-zinc-950 via-[#0e1017] to-zinc-900/90 p-6 sm:p-8 shadow-2xl backdrop-blur-xl">
-        <div className="pointer-events-none absolute -top-24 -right-24 h-64 w-64 rounded-full bg-amber-500/10 blur-3xl" />
-        <div className="pointer-events-none absolute -bottom-24 -left-24 h-64 w-64 rounded-full bg-cyan-500/10 blur-3xl" />
+      <div className="relative overflow-hidden rounded-3xl border border-white/10 bg-gradient-to-br from-zinc-950 via-[#0e1017] to-zinc-900/90 p-6 sm:p-8 shadow-2xl">
+        <div
+          className="pointer-events-none absolute -top-28 -right-28 h-80 w-80 rounded-full"
+          style={{
+            background:
+              "radial-gradient(circle, rgba(245, 158, 11, 0.1) 0%, transparent 70%)",
+          }}
+        />
+        <div
+          className="pointer-events-none absolute -bottom-28 -left-28 h-80 w-80 rounded-full"
+          style={{
+            background:
+              "radial-gradient(circle, rgba(6, 182, 212, 0.1) 0%, transparent 70%)",
+          }}
+        />
 
         <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-white/10">
           <div className="space-y-1">

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import Image from 'next/image';
 import { motion, AnimatePresence, useMotionValue, useSpring, useTransform, useReducedMotion } from 'framer-motion';
 
@@ -37,13 +37,14 @@ const AURA_THEMES = [
 ] as const;
 
 // ── Stealth Telemetry Wraith (Obsidian & Iridescent Prism) ──
-// Pure mascot with 60 FPS GPU-composited levitation, magnetic 3D cursor tracking,
-// hover lift, and interactive click stealth-phase shift.
+// Pure mascot with 60 FPS GPU-composited CSS levitation, magnetic 3D cursor tracking,
+// hover lift, and interactive click stealth-phase shift. Pauses automatically offscreen.
 export function GhostDetective3D({ className }: { className?: string } = {}) {
   const containerRef = useRef<HTMLDivElement>(null);
   const rectRef = useRef<DOMRect | null>(null);
   const [hovered, setHovered] = useState(false);
   const [phasePulse, setPhasePulse] = useState(0);
+  const [inView, setInView] = useState(true);
   const prefersReducedMotion = useReducedMotion();
 
   const mouseX = useMotionValue(0);
@@ -57,6 +58,36 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
   const rotateX = useTransform(smoothY, [-0.5, 0.5], [10, -10]);
   const shiftX = useTransform(smoothX, [-0.5, 0.5], [-12, 12]);
   const shiftY = useTransform(smoothY, [-0.5, 0.5], [-8, 8]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!el) return;
+
+    const invalidateRect = () => {
+      rectRef.current = null;
+    };
+    window.addEventListener('scroll', invalidateRect, { passive: true });
+    window.addEventListener('resize', invalidateRect, { passive: true });
+
+    let observer: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      observer = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            setInView(entry.isIntersecting);
+          }
+        },
+        { rootMargin: '120px 0px' }
+      );
+      observer.observe(el);
+    }
+
+    return () => {
+      observer?.disconnect();
+      window.removeEventListener('scroll', invalidateRect);
+      window.removeEventListener('resize', invalidateRect);
+    };
+  }, []);
 
   const handleMouseEnter = () => {
     setHovered(true);
@@ -88,6 +119,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
   return (
     <div
       ref={containerRef}
+      data-paused={!inView ? 'true' : undefined}
       onMouseMove={handleMouseMove}
       onMouseEnter={handleMouseEnter}
       onMouseLeave={handleMouseLeave}
@@ -98,27 +130,13 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
         'relative w-full h-full flex items-center justify-center cursor-pointer select-none pointer-events-auto'
       }
     >
-      {/* Soft ambient aura that reacts to hover & click */}
+      {/* Soft ambient aura (pure CSS compositor pulse, 0 JS rAF) */}
       <motion.div
         aria-hidden="true"
-        animate={
-          prefersReducedMotion
-            ? { opacity: 0.55, scale: 1 }
-            : {
-                opacity: hovered ? 0.9 : [0.45, 0.7, 0.45],
-                scale: hovered ? 1.06 : [0.97, 1.03, 0.97],
-              }
-        }
-        transition={
-          prefersReducedMotion
-            ? undefined
-            : {
-                opacity: { duration: hovered ? 0.3 : 5.5, repeat: hovered ? 0 : Infinity, ease: 'easeInOut' },
-                scale: { duration: hovered ? 0.35 : 5.5, repeat: hovered ? 0 : Infinity, ease: 'easeInOut' },
-              }
-        }
         style={{ background: auraBackground, x: shiftX, y: shiftY }}
-        className="pointer-events-none absolute w-[76%] h-[76%] rounded-full"
+        className={`pointer-events-none absolute w-[76%] h-[76%] rounded-full ${
+          prefersReducedMotion ? 'opacity-55' : 'gb-aura-pulse'
+        } ${hovered ? 'opacity-90 scale-105 transition-[opacity,transform] duration-300' : ''}`}
       />
 
       {/* Interactive Stealth Phase Shockwave on Click */}
@@ -136,7 +154,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
         )}
       </AnimatePresence>
 
-      {/* 3D Cursor-Tracking + Weightless Levitation */}
+      {/* 3D Cursor-Tracking + Weightless CSS Compositor Levitation */}
       <motion.div
         style={{
           x: prefersReducedMotion ? 0 : shiftX,
@@ -156,26 +174,11 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
         transition={{ duration: 0.55, ease: [0.22, 1, 0.36, 1] }}
         className="relative z-10 w-full h-full flex items-center justify-center"
       >
-        <motion.div
-          animate={
-            prefersReducedMotion
-              ? { y: 0, rotateZ: 0, scale: 1 }
-              : {
-                  y: hovered ? [-6, -14, -6] : [0, -9, 0],
-                  rotateZ: hovered ? [-1.5, 1.5, -1.5] : [-0.8, 0.8, -0.8],
-                  scale: hovered ? 1.03 : 1,
-                }
-          }
-          transition={
-            prefersReducedMotion
-              ? undefined
-              : {
-                  y: { duration: hovered ? 3.2 : 5.2, repeat: Infinity, ease: 'easeInOut' },
-                  rotateZ: { duration: hovered ? 3.6 : 6.0, repeat: Infinity, ease: 'easeInOut' },
-                  scale: { duration: 0.35, ease: 'easeOut' },
-                }
-          }
-          className="relative w-full h-full flex flex-col items-center justify-center"
+        <div
+          data-hovered={hovered ? 'true' : 'false'}
+          className={`relative w-full h-full flex flex-col items-center justify-center transition-transform duration-300 ease-out ${
+            prefersReducedMotion ? '' : 'gb-mascot-float'
+          } ${hovered ? 'scale-[1.03]' : ''}`}
         >
           <div className="gb-ghost-stage-frame relative w-[84%] max-w-[380px] aspect-square rounded-full flex items-center justify-center overflow-hidden">
             <Image
@@ -195,7 +198,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
               className="w-full h-full object-contain rounded-full select-none"
             />
           </div>
-        </motion.div>
+        </div>
       </motion.div>
     </div>
   );

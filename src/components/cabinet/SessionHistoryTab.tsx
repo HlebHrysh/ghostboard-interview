@@ -203,7 +203,7 @@ export function SessionHistoryTab({ locale, onRefreshStats }: SessionHistoryTabP
   return (
     <div className="space-y-6">
       {/* ── Top Header & Stats Strip ── */}
-      <div className="relative overflow-hidden rounded-3xl surface-specular bg-[#0A0A0D]/80 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
+      <div className="relative overflow-hidden rounded-3xl surface-specular bg-[#0A0A0D]/85 p-6 sm:p-8 backdrop-blur-md shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
         <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4 pb-6 border-b border-white/[0.08]">
           <div>
             <div className="flex items-center gap-2">

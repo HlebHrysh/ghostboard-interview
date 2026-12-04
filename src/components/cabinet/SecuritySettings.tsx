@@ -63,7 +63,7 @@ export function SecuritySettings({
   };
 
   return (
-    <div className="relative overflow-hidden rounded-3xl surface-specular bg-[#0A0A0D]/80 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
+    <div className="relative overflow-hidden rounded-3xl surface-specular bg-[#0A0A0D]/85 p-6 sm:p-8 backdrop-blur-md shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
       <div className="flex items-center justify-between">
         <div>
           <div className="flex items-center gap-2">

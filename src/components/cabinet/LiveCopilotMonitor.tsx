@@ -272,7 +272,7 @@ export function LiveCopilotMonitor({ locale }: LiveCopilotMonitorProps) {
   return (
     <div className="space-y-4">
       {/* ── Header Bar ── */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-zinc-950/80 border border-white/[0.08] backdrop-blur-xl">
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 p-4 rounded-2xl bg-zinc-950/80 border border-white/[0.08] backdrop-blur-md">
         <div className="flex items-center gap-3">
           <div className="relative flex items-center justify-center w-9 h-9 rounded-xl bg-cyan-500/10 border border-cyan-500/20 text-cyan-400">
             <Radio

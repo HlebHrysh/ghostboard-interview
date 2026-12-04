@@ -106,10 +106,25 @@ export function DeveloperDockLoader({
       }
     };
 
-    void probeSession();
+    let idleTimer: number | null = null;
+    const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+    if (ric) {
+      idleTimer = ric(() => {
+        if (!cancelled) void probeSession();
+      }, { timeout: 600 });
+    } else {
+      idleTimer = window.setTimeout(() => {
+        if (!cancelled) void probeSession();
+      }, 200);
+    }
 
     return () => {
       cancelled = true;
+      if (idleTimer !== null) {
+        const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+        if (cic) cic(idleTimer);
+        else clearTimeout(idleTimer);
+      }
       controller.abort();
     };
   }, [pathname, initialEffectivePlan]);

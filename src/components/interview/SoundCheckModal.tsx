@@ -232,8 +232,8 @@ export const SoundCheckModal: React.FC<SoundCheckModalProps> = ({
           className="fixed inset-0 bg-black/85  "
           onClick={onClose}
         >
-          <div className="absolute top-1/4 left-1/4 w-96 h-96 bg-white/[0.03] rounded-full blur-[140px] pointer-events-none" />
-          <div className="absolute bottom-1/4 right-1/4 w-96 h-96 bg-white/[0.02] rounded-full blur-[140px] pointer-events-none" />
+          <div className="absolute top-1/4 left-1/4 w-[28rem] h-[28rem] rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.03)_0%,transparent_70%)] pointer-events-none" />
+          <div className="absolute bottom-1/4 right-1/4 w-[28rem] h-[28rem] rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.02)_0%,transparent_70%)] pointer-events-none" />
         </motion.div>
 
         {/* Modal Container */}

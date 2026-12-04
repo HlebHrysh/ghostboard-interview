@@ -3,7 +3,6 @@
 import React, { useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
 import {
   ArrowRight,
   ShieldCheck,
@@ -280,8 +279,20 @@ export default function LoginPage() {
       {/* ── Left Showcase Panel ── */}
       <div className="md:w-7/12 bg-gradient-to-b from-[#0A0A0D] via-[#050507] to-[#050507] p-8 md:p-14 flex flex-col justify-between relative overflow-hidden border-b md:border-b-0 md:border-r border-white/[0.08]">
         {/* Crimson Silk ambient light cones */}
-        <div className="absolute -top-32 -left-32 w-96 h-96 bg-red-600/[0.09] rounded-full blur-[140px] pointer-events-none" />
-        <div className="absolute bottom-10 right-10 w-80 h-80 bg-white/[0.03] rounded-full blur-[140px] pointer-events-none" />
+        <div
+          className="absolute -top-40 -left-40 w-[560px] h-[560px] rounded-full pointer-events-none"
+          style={{
+            background:
+              "radial-gradient(circle, rgba(220, 38, 38, 0.09) 0%, rgba(220, 38, 38, 0.03) 38%, transparent 72%)",
+          }}
+        />
+        <div
+          className="absolute bottom-0 right-0 w-[480px] h-[480px] rounded-full pointer-events-none"
+          style={{
+            background:
+              "radial-gradient(circle, rgba(255, 255, 255, 0.03) 0%, transparent 70%)",
+          }}
+        />
 
         {/* Blueprint background grid lines */}
         <div
@@ -317,12 +328,10 @@ export default function LoginPage() {
         {/* Hero Quote + Floating Mascot Badge */}
         <div className="my-12 md:my-auto max-w-xl relative z-10">
           <div className="mb-6 inline-flex items-center gap-3 p-2.5 pr-4 rounded-2xl spatial-glass border border-white/[0.12]">
-            <motion.img
+            <img
               src="/hero-ghost-stealth-monolith.jpg"
               alt="Ghostboard Mascot"
-              animate={{ y: [0, -6, 0], rotateZ: [-1.5, 1.5, -1.5] }}
-              transition={{ duration: 4.5, repeat: Infinity, ease: "easeInOut" }}
-              className="w-10 h-10 rounded-xl object-cover border border-white/10"
+              className="w-10 h-10 rounded-xl object-cover border border-white/10 gb-mascot-float"
             />
             <div className="text-left">
               <div className="text-xs font-mono text-white font-semibold flex items-center gap-1.5">

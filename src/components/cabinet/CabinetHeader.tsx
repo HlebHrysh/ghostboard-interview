@@ -35,10 +35,10 @@ export function CabinetHeader({
   const maskedId = user?.id ? `${user.id.slice(0, 6)}...${user.id.slice(-4)}` : "usr_live";
 
   return (
-    <header className="relative w-full overflow-hidden rounded-3xl border border-white/[0.08] bg-zinc-950/70 p-6 sm:p-8 backdrop-blur-2xl shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)]">
-      {/* Ambient background glows */}
-      <div className="pointer-events-none absolute -right-16 -top-16 h-72 w-72 rounded-full bg-red-500/[0.07] blur-3xl" />
-      <div className="pointer-events-none absolute -left-16 -bottom-16 h-64 w-64 rounded-full bg-white/[0.02] blur-3xl" />
+    <header className="relative w-full overflow-hidden rounded-3xl border border-white/[0.08] bg-zinc-950/75 p-6 sm:p-8 backdrop-blur-md shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)]">
+      {/* Ambient background glows (radial-gradient, zero CSS filter blur) */}
+      <div className="pointer-events-none absolute -right-24 -top-24 h-88 w-88 rounded-full bg-[radial-gradient(circle,rgba(239,68,68,0.08)_0%,transparent_70%)]" />
+      <div className="pointer-events-none absolute -left-24 -bottom-24 h-80 w-80 rounded-full bg-[radial-gradient(circle,rgba(255,255,255,0.025)_0%,transparent_70%)]" />
 
       <div className="relative z-10 flex flex-col gap-6 md:flex-row md:items-center md:justify-between">
         {/* Left: Avatar & Identity Block */}

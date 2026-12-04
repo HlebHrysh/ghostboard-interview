@@ -49,6 +49,7 @@ export const HologramScorecard3D: React.FC<HologramScorecard3DProps> = ({
   const { locale } = useLocale();
   const sc = getModalsTranslations(locale).scorecard;
   const cardRef = useRef<HTMLDivElement>(null);
+  const rectRef = useRef<DOMRect | null>(null);
   const [copied, setCopied] = useState(false);
   const [showQr, setShowQr] = useState(false);
 
@@ -64,7 +65,8 @@ export const HologramScorecard3D: React.FC<HologramScorecard3DProps> = ({
     const card = cardRef.current;
     if (!card) return;
 
-    const rect = card.getBoundingClientRect();
+    const rect = rectRef.current || card.getBoundingClientRect();
+    rectRef.current = rect;
     const x = e.clientX - rect.left;
     const y = e.clientY - rect.top;
 
@@ -86,10 +88,12 @@ export const HologramScorecard3D: React.FC<HologramScorecard3DProps> = ({
     }
     const card = cardRef.current;
     if (!card) return;
+    rectRef.current = card.getBoundingClientRect();
     card.style.transition = 'transform 0.1s ease-out';
   }, []);
 
   const handleMouseLeave = useCallback(() => {
+    rectRef.current = null;
     const card = cardRef.current;
     if (!card) return;
     card.style.transition = 'transform 0.5s ease-out';

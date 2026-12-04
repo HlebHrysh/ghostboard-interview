@@ -88,7 +88,7 @@ export const UnifiedNavbar: React.FC<UnifiedNavbarProps> = ({ showLinks = true }
   const copilotHref = currentUser ? '/interview' : '/auth/login?from=/interview';
 
   return (
-    <header className="gb-top-navbar sticky top-0 left-0 right-0 z-50 bg-[#000000]/82 backdrop-blur-2xl saturate-150 border-b border-[var(--gb-border-subtle)] select-none">
+    <header className="gb-top-navbar sticky top-0 left-0 right-0 z-50 bg-[#000000]/82 backdrop-blur-md saturate-150 border-b border-[var(--gb-border-subtle)] select-none">
       {/* Subtle GPU-only Iridescent Prism Specular Scroll Sheen */}
       <div
         aria-hidden="true"

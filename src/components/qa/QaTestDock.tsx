@@ -318,7 +318,7 @@ export function QaTestDock() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={{ opacity: 0, y: 20, scale: 0.95 }}
             transition={SPRING_TRANSITION}
-            className="w-[440px] max-w-[calc(100vw-2rem)] rounded-2xl bg-[#090b0e]/95 backdrop-blur-2xl border border-white/12 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.8),inset_0_1px_0_0_rgba(255,255,255,0.1)] text-zinc-200 overflow-hidden"
+            className="w-[440px] max-w-[calc(100vw-2rem)] rounded-2xl bg-[#090b0e]/95 backdrop-blur-md border border-white/12 shadow-[0_20px_60px_-15px_rgba(0,0,0,0.8),inset_0_1px_0_0_rgba(255,255,255,0.1)] text-zinc-200 overflow-hidden"
           >
             {/* Header */}
             <div className="flex items-center justify-between px-4 py-3 bg-white/[0.03] border-b border-white/[0.08]">

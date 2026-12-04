@@ -45,8 +45,8 @@ const FULL_PROFILE: CanvasProfile = {
   gridSize: 56,
   nearStep: 18,
   farStep: 72,
-  maxDpr: 1.5,
-  minFrameMs: 0,
+  maxDpr: 1.25,
+  minFrameMs: 15,
   enableFocusWormhole: true,
   baseAlphaDark: 0.024,
   baseAlphaLight: 0.06,
@@ -106,6 +106,10 @@ export function BlackHoleCanvas() {
     ];
     let baseStrokeStyle = "rgba(250,250,250,0.024)";
     let hotStrokeStyle = "rgba(215,239,248,0.095)";
+    let waveStrokeColor = "rgb(215,239,248)";
+    let lensStrokeColor = "rgb(255,255,255)";
+    let lensFillColor = "rgb(0,0,0)";
+    const haloStrokeColor = "rgb(215,239,248)";
     const glowSize = 220;
     const glowHalf = glowSize / 2;
     let glowSprite: HTMLCanvasElement | null = null;
@@ -126,6 +130,9 @@ export function BlackHoleCanvas() {
       hotStrokeStyle = light
         ? `rgba(${ink},${profile.hotAlphaLight})`
         : `rgba(215,239,248,${profile.hotAlphaDark})`;
+      waveStrokeColor = light ? `rgb(${ink})` : "rgb(215,239,248)";
+      lensStrokeColor = light ? `rgb(${ink})` : "rgb(255,255,255)";
+      lensFillColor = `rgb(${paper})`;
 
       if (!glowSprite) {
         glowSprite = document.createElement("canvas");
@@ -168,6 +175,20 @@ export function BlackHoleCanvas() {
     let raf = 0;
     let last = performance.now();
     let lastDraw = 0;
+    let scrollPauseUntil = 0;
+    let avgDrawMs = 0;
+    const hwConcurrency = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 8 : 8;
+    const isLowPowerDevice = coarse || hwConcurrency <= 4;
+    const baseMinFrameMs = isLowPowerDevice ? Math.max(profile.minFrameMs, 33) : profile.minFrameMs;
+    const activeNearStep = isLowPowerDevice ? Math.max(profile.nearStep, 24) : profile.nearStep;
+    const activeFarStep = isLowPowerDevice ? Math.max(profile.farStep, 88) : profile.farStep;
+    let adaptiveMinFrameMs = baseMinFrameMs;
+
+    // Preallocated hot-segment buffers (zero Path2D / array allocation per frame)
+    const hotX: number[] = [];
+    const hotY: number[] = [];
+    const hotMove: number[] = [];
+    let hotLen = 0;
 
     // Spring state ---------------------------------------------------------
     let tx = 0;
@@ -199,8 +220,7 @@ export function BlackHoleCanvas() {
     let starCount = 0;
 
     const resize = () => {
-      const hwConcurrency = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 8 : 8;
-      const cappedMax = hwConcurrency <= 4 ? 1 : profile.maxDpr;
+      const cappedMax = isLowPowerDevice ? 1 : profile.maxDpr;
       const dpr = Math.min(window.devicePixelRatio || 1, cappedMax);
       w = window.innerWidth;
       h = window.innerHeight;
@@ -214,6 +234,7 @@ export function BlackHoleCanvas() {
 
     // Rendering -------------------------------------------------------------
     function draw(now: number) {
+      const tStart = performance.now();
       ctx!.clearRect(0, 0, w, h);
 
       masses.length = 0;
@@ -238,23 +259,23 @@ export function BlackHoleCanvas() {
       const rows = Math.ceil(h / grid) + 1;
       const isIdle = masses.length === 0 && waves.length === 0;
 
-      const base = new Path2D();
       ctx!.lineWidth = 1;
 
       if (isIdle) {
         // Zero-warp idle fast path: single straight segment per grid line
+        ctx!.beginPath();
         for (let i = 0; i < cols; i++) {
           const x = i * grid;
-          base.moveTo(x, 0);
-          base.lineTo(x, h);
+          ctx!.moveTo(x, 0);
+          ctx!.lineTo(x, h);
         }
         for (let i = 0; i < rows; i++) {
           const y = i * grid;
-          base.moveTo(0, y);
-          base.lineTo(w, y);
+          ctx!.moveTo(0, y);
+          ctx!.lineTo(w, y);
         }
         ctx!.strokeStyle = baseStrokeStyle;
-        ctx!.stroke(base);
+        ctx!.stroke();
 
         starBucketsX[0].length = starBucketsX[1].length = starBucketsX[2].length = 0;
         starBucketsY[0].length = starBucketsY[1].length = starBucketsY[2].length = 0;
@@ -275,9 +296,9 @@ export function BlackHoleCanvas() {
         return;
       }
 
-      // Active warped path with adaptive curve sampling
-      const hot = new Path2D();
-      const { nearStep, farStep } = profile;
+      // Active warped path with adaptive curve sampling (zero Path2D allocation)
+      hotLen = 0;
+      ctx!.beginPath();
 
       for (let pass = 0; pass < 2; pass++) {
         const vertical = pass === 0;
@@ -292,28 +313,38 @@ export function BlackHoleCanvas() {
             const px = vertical ? fixed : s;
             const py = vertical ? s : fixed;
             warpPoint(px, py, masses, waves, now, out);
-            if (s === 0) base.moveTo(out.x, out.y);
-            else base.lineTo(out.x, out.y);
+            if (s === 0) ctx!.moveTo(out.x, out.y);
+            else ctx!.lineTo(out.x, out.y);
             if (out.a > 0.12) {
-              if (!prevHot) hot.moveTo(out.x, out.y);
-              else hot.lineTo(out.x, out.y);
+              hotX[hotLen] = out.x;
+              hotY[hotLen] = out.y;
+              hotMove[hotLen] = prevHot ? 0 : 1;
+              hotLen++;
               prevHot = true;
             } else {
               prevHot = false;
             }
             if (s >= len) break;
             const step = hasNear
-              ? computeAdaptiveGridStep(px, py, masses, waves, now, nearStep, farStep)
-              : farStep;
+              ? computeAdaptiveGridStep(px, py, masses, waves, now, activeNearStep, activeFarStep)
+              : activeFarStep;
             s = Math.min(len, s + step);
           }
         }
       }
 
       ctx!.strokeStyle = baseStrokeStyle;
-      ctx!.stroke(base);
-      ctx!.strokeStyle = hotStrokeStyle;
-      ctx!.stroke(hot);
+      ctx!.stroke();
+
+      if (hotLen > 0) {
+        ctx!.beginPath();
+        for (let i = 0; i < hotLen; i++) {
+          if (hotMove[i] === 1) ctx!.moveTo(hotX[i], hotY[i]);
+          else ctx!.lineTo(hotX[i], hotY[i]);
+        }
+        ctx!.strokeStyle = hotStrokeStyle;
+        ctx!.stroke();
+      }
 
       // Stars batched into 3 alpha buckets (zero per-star rgba allocations)
       starBucketsX[0].length = starBucketsX[1].length = starBucketsX[2].length = 0;
@@ -336,25 +367,27 @@ export function BlackHoleCanvas() {
       }
 
       // Shockwave rings
-      for (const wv of waves) {
-        const rawT = (now - wv.t0) / WAVE_MS;
-        if (!Number.isFinite(rawT) || rawT >= 1) continue;
-        const t = Math.max(0, rawT);
-        const waveRadius = WAVE_RADIUS * easeOutCubic(t);
-        if (
-          !Number.isFinite(waveRadius) ||
-          waveRadius <= 0 ||
-          !Number.isFinite(wv.x) ||
-          !Number.isFinite(wv.y)
-        ) {
-          continue;
+      if (waves.length > 0) {
+        ctx!.strokeStyle = waveStrokeColor;
+        for (const wv of waves) {
+          const rawT = (now - wv.t0) / WAVE_MS;
+          if (!Number.isFinite(rawT) || rawT >= 1) continue;
+          const t = Math.max(0, rawT);
+          const waveRadius = WAVE_RADIUS * easeOutCubic(t);
+          if (
+            !Number.isFinite(waveRadius) ||
+            waveRadius <= 0 ||
+            !Number.isFinite(wv.x) ||
+            !Number.isFinite(wv.y)
+          ) {
+            continue;
+          }
+          ctx!.globalAlpha = (1 - t) * (light ? 0.2 : 0.22);
+          ctx!.beginPath();
+          ctx!.arc(wv.x, wv.y, waveRadius, 0, Math.PI * 2);
+          ctx!.stroke();
         }
-        ctx!.beginPath();
-        ctx!.arc(wv.x, wv.y, waveRadius, 0, Math.PI * 2);
-        ctx!.strokeStyle = light
-          ? `rgba(${ink},${((1 - t) * 0.2).toFixed(3)})`
-          : `rgba(215,239,248,${((1 - t) * 0.22).toFixed(3)})`;
-        ctx!.stroke();
+        ctx!.globalAlpha = 1;
       }
 
       // Event horizon + photon ring + cached radial glow sprite at cursor
@@ -362,30 +395,35 @@ export function BlackHoleCanvas() {
         if (glowSprite) {
           ctx!.globalAlpha = Math.max(0, Math.min(1, lens.s));
           ctx!.drawImage(glowSprite, lens.x - glowHalf, lens.y - glowHalf, glowSize, glowSize);
-          ctx!.globalAlpha = 1;
         }
         const radius = (isCopilot ? 6.5 : 8) * lens.s;
         if (Number.isFinite(radius) && radius > 0) {
+          ctx!.globalAlpha = 1;
           ctx!.beginPath();
           ctx!.arc(lens.x, lens.y, radius, 0, Math.PI * 2);
-          ctx!.fillStyle = `rgb(${paper})`;
+          ctx!.fillStyle = lensFillColor;
           ctx!.fill();
-          ctx!.strokeStyle = light
-            ? `rgba(${ink},${(0.35 * lens.s).toFixed(3)})`
-            : `rgba(255,255,255,${(0.42 * lens.s).toFixed(3)})`;
+          ctx!.globalAlpha = (light ? 0.35 : 0.42) * lens.s;
+          ctx!.strokeStyle = lensStrokeColor;
           ctx!.stroke();
 
           if (!isCopilot && !light) {
             const haloRadius = radius + 2.5;
             if (Number.isFinite(haloRadius) && haloRadius > 0) {
+              ctx!.globalAlpha = 0.14 * lens.s;
               ctx!.beginPath();
               ctx!.arc(lens.x, lens.y, haloRadius, 0, Math.PI * 2);
-              ctx!.strokeStyle = `rgba(215,239,248,${(0.14 * lens.s).toFixed(3)})`;
+              ctx!.strokeStyle = haloStrokeColor;
               ctx!.stroke();
             }
           }
         }
+        ctx!.globalAlpha = 1;
       }
+
+      const drawCost = performance.now() - tStart;
+      avgDrawMs = avgDrawMs === 0 ? drawCost : avgDrawMs * 0.8 + drawCost * 0.2;
+      adaptiveMinFrameMs = avgDrawMs > 6.5 ? Math.max(baseMinFrameMs, 33) : baseMinFrameMs;
     }
 
     // Loop (sleeps when settled) -------------------------------------------
@@ -393,7 +431,8 @@ export function BlackHoleCanvas() {
       raf = 0;
       if (document.hidden || capturing) return;
 
-      if (profile.minFrameMs > 0 && lastDraw > 0 && now - lastDraw < profile.minFrameMs) {
+      const effectiveMinMs = now < scrollPauseUntil ? Math.max(adaptiveMinFrameMs, 33) : adaptiveMinFrameMs;
+      if (effectiveMinMs > 0 && lastDraw > 0 && now - lastDraw < effectiveMinMs) {
         raf = requestAnimationFrame(frame);
         return;
       }
@@ -476,11 +515,24 @@ export function BlackHoleCanvas() {
       const d = (e as CustomEvent<{ x: number; y: number }>).detail;
       if (d) spawn(d.x, d.y);
     };
+    let lastTiltTs = 0;
+    let lastTiltNx = 0;
+    let lastTiltNy = 0;
     const onTilt = (e: DeviceOrientationEvent) => {
       if (reduce || !coarse || capturing || e.gamma == null || e.beta == null) return;
+      const now = performance.now();
+      if (now < scrollPauseUntil || now - lastTiltTs < 66) return;
       const nx = Math.max(-1, Math.min(1, e.gamma / 40));
       const ny = Math.max(-1, Math.min(1, (e.beta - 45) / 40));
+      if (Math.abs(nx - lastTiltNx) < 0.025 && Math.abs(ny - lastTiltNy) < 0.025) return;
+      lastTiltTs = now;
+      lastTiltNx = nx;
+      lastTiltNy = ny;
       aim(w * (0.5 + nx * 0.4), h * (0.5 + ny * 0.4));
+    };
+
+    const onScrollCooldown = () => {
+      scrollPauseUntil = performance.now() + 130;
     };
 
     // Wormhole: converge on the focused field (full mode only) ---------------
@@ -567,6 +619,7 @@ export function BlackHoleCanvas() {
 
     resize();
     window.addEventListener("resize", resize);
+    window.addEventListener("scroll", onScrollCooldown, { passive: true });
     if (profile.enableFocusWormhole) {
       window.addEventListener("scroll", syncFocal, { passive: true });
       document.addEventListener("focusin", onFocusIn);
@@ -589,6 +642,7 @@ export function BlackHoleCanvas() {
       attrObs.disconnect();
       if (raf) cancelAnimationFrame(raf);
       window.removeEventListener("resize", resize);
+      window.removeEventListener("scroll", onScrollCooldown);
       if (profile.enableFocusWormhole) {
         window.removeEventListener("scroll", syncFocal);
         document.removeEventListener("focusin", onFocusIn);

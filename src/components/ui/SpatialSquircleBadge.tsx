@@ -16,12 +16,17 @@ interface SpatialSquircleBadgeProps {
   monochrome?: boolean;
 }
 
-const ACCENT_GLOW: Record<SquircleAccent, string> = {
-  crimson: 'from-[#ff5959]/25 via-[#f6339a]/14 to-[#8d54ff]/12',
-  emerald: 'from-[#00d294]/28 via-[#3080ff]/14 to-transparent',
-  violet: 'from-[#8d54ff]/28 via-[#f6339a]/15 to-[#3080ff]/10',
-  cyan: 'from-[#3080ff]/28 via-[#00d294]/18 to-white/10',
-  amber: 'from-[#ffb347]/28 via-[#ff5959]/14 to-transparent',
+const ACCENT_RADIAL: Record<SquircleAccent, string> = {
+  crimson:
+    'radial-gradient(circle, rgba(255,89,89,0.22) 0%, rgba(246,51,154,0.12) 40%, rgba(141,84,255,0.08) 58%, transparent 74%)',
+  emerald:
+    'radial-gradient(circle, rgba(0,210,148,0.24) 0%, rgba(48,128,255,0.12) 44%, transparent 74%)',
+  violet:
+    'radial-gradient(circle, rgba(141,84,255,0.24) 0%, rgba(246,51,154,0.12) 42%, rgba(48,128,255,0.08) 58%, transparent 74%)',
+  cyan:
+    'radial-gradient(circle, rgba(48,128,255,0.24) 0%, rgba(0,210,148,0.14) 44%, transparent 74%)',
+  amber:
+    'radial-gradient(circle, rgba(255,179,71,0.24) 0%, rgba(255,89,89,0.12) 44%, transparent 74%)',
 };
 
 const ACCENT_RING: Record<SquircleAccent, string> = {
@@ -73,10 +78,12 @@ export function SpatialSquircleBadge({
   monochrome = false,
 }: SpatialSquircleBadgeProps) {
   const s = SIZE_CLASSES[size];
+  const containerRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const [resolvedSrc, setResolvedSrc] = useState<string | undefined>(undefined);
   const [prefersReducedMotion, setPrefersReducedMotion] = useState(false);
   const [userPaused, setUserPaused] = useState(false);
+  const [inView, setInView] = useState(true);
 
   // Respect prefers-reduced-motion dynamically
   useEffect(() => {
@@ -93,69 +100,83 @@ export function SpatialSquircleBadge({
     return () => mq.removeEventListener('change', sync);
   }, []);
 
-  // Native loading="lazy" check + IntersectionObserver fallback for offscreen decorative videos
+  // Lazy-attach video src & pause video/aura automatically when offscreen
   useEffect(() => {
-    const video = videoRef.current;
-    if (!video) return;
+    const el = containerRef.current;
+    if (!el) return;
 
-    const supportsNativeLazy =
-      typeof HTMLMediaElement !== 'undefined' &&
-      Object.hasOwn(HTMLMediaElement.prototype, 'loading');
-
-    if (supportsNativeLazy) {
+    if (typeof IntersectionObserver === 'undefined') {
       setResolvedSrc(src);
       return;
     }
 
+    let idleHandle: number | null = null;
+    const scheduleSrc = () => {
+      if (idleHandle !== null) return;
+      const ric = (window as unknown as { requestIdleCallback?: (cb: () => void, opts?: { timeout: number }) => number }).requestIdleCallback;
+      if (ric) {
+        idleHandle = ric(() => {
+          setResolvedSrc((prev) => prev || src);
+        }, { timeout: 250 });
+      } else {
+        idleHandle = window.setTimeout(() => {
+          setResolvedSrc((prev) => prev || src);
+        }, 120);
+      }
+    };
+
     const observer = new IntersectionObserver(
       (entries) => {
         for (const entry of entries) {
-          if (!entry.isIntersecting) continue;
-          setResolvedSrc(src);
-          observer.unobserve(video);
+          setInView(entry.isIntersecting);
+          if (entry.isIntersecting) {
+            scheduleSrc();
+          }
         }
       },
-      { rootMargin: '200px 0px' }
+      { rootMargin: '180px 0px' }
     );
 
-    observer.observe(video);
-    return () => observer.disconnect();
+    observer.observe(el);
+    return () => {
+      observer.disconnect();
+      if (idleHandle !== null) {
+        const cic = (window as unknown as { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback;
+        if (cic) cic(idleHandle);
+        else clearTimeout(idleHandle);
+      }
+    };
   }, [src]);
 
-  // Sync play/pause state with user control & reduced motion
+  // Sync play/pause state with visibility, user control & reduced motion
   useEffect(() => {
     const video = videoRef.current;
     if (!video || !resolvedSrc) return;
-    if (prefersReducedMotion || userPaused) {
+    if (prefersReducedMotion || userPaused || !inView) {
       video.pause();
     } else {
       video.play().catch(() => {});
     }
-  }, [prefersReducedMotion, userPaused, resolvedSrc]);
+  }, [prefersReducedMotion, userPaused, resolvedSrc, inView]);
 
   const isPaused = prefersReducedMotion || userPaused;
 
   return (
     <motion.div
+      ref={containerRef}
+      data-paused={!inView || isPaused ? 'true' : undefined}
       whileHover={prefersReducedMotion ? undefined : { scale: 1.045, y: -3 }}
       whileTap={prefersReducedMotion ? undefined : { scale: 0.98 }}
       transition={SPRING_SQUIRCLE}
       className={`group relative ${s.outer} ${centered ? 'mx-auto' : ''} ${className} select-none`}
     >
-      {/* Diffused colored ambient glow halo behind the squircle */}
-      <motion.div
+      {/* Pre-softened radial glow halo (0ms CSS filter blur, compositor-only transform/opacity) */}
+      <div
         aria-hidden="true"
-        animate={
-          prefersReducedMotion
-            ? { opacity: 0.5, scale: 1 }
-            : { opacity: [0.45, 0.72, 0.45], scale: [0.96, 1.04, 0.96] }
-        }
-        transition={
-          prefersReducedMotion
-            ? undefined
-            : { duration: 4.5, repeat: Infinity, ease: 'easeInOut' }
-        }
-        className={`pointer-events-none absolute -inset-3 rounded-full bg-gradient-to-tr ${ACCENT_GLOW[accent]} blur-2xl group-hover:opacity-95 transition-opacity`}
+        style={{ background: ACCENT_RADIAL[accent] }}
+        className={`pointer-events-none absolute -inset-6 rounded-full transition-opacity ${
+          prefersReducedMotion ? 'opacity-50' : 'gb-aura-pulse'
+        } group-hover:opacity-95`}
       />
 
       {/* Precision Chamfer Gradient Rim */}

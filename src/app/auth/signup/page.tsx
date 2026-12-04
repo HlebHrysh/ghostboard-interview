@@ -3,7 +3,6 @@
 import React, { useState, useEffect } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { motion } from "framer-motion";
 import {
   ArrowRight,
   Check,
@@ -279,8 +278,20 @@ export default function SignupPage() {
     <div className="min-h-screen bg-[#050507] text-[#F7EFF1] flex flex-col md:flex-row selection:bg-red-500/30 selection:text-white">
       {/* ── Left Editorial Panel (Crimson Silk Obsidian) ── */}
       <div className="md:w-5/12 bg-gradient-to-b from-[#0A0A0D] via-[#050507] to-[#050507] p-8 md:p-12 flex flex-col justify-between relative overflow-hidden border-b md:border-b-0 md:border-r border-white/[0.08]">
-        <div className="absolute -top-24 -right-24 w-96 h-96 bg-red-600/[0.08] rounded-full blur-[140px] pointer-events-none" />
-        <div className="absolute bottom-0 left-0 w-72 h-72 bg-white/[0.025] rounded-full blur-[130px] pointer-events-none" />
+        <div
+          className="absolute -top-28 -right-28 w-[540px] h-[540px] rounded-full pointer-events-none"
+          style={{
+            background:
+              "radial-gradient(circle, rgba(220, 38, 38, 0.08) 0%, rgba(220, 38, 38, 0.03) 38%, transparent 72%)",
+          }}
+        />
+        <div
+          className="absolute -bottom-16 -left-16 w-[440px] h-[440px] rounded-full pointer-events-none"
+          style={{
+            background:
+              "radial-gradient(circle, rgba(255, 255, 255, 0.025) 0%, transparent 70%)",
+          }}
+        />
 
         <div>
           <div className="flex items-center justify-between">
@@ -300,12 +311,10 @@ export default function SignupPage() {
 
           <div className="mt-8">
             <div className="mb-5 inline-flex items-center gap-3 p-2.5 pr-4 rounded-2xl spatial-glass border border-white/[0.12]">
-              <motion.img
+              <img
                 src="/hero-ghost-stealth-monolith.jpg"
                 alt="Ghostboard Mascot"
-                animate={{ y: [0, -6, 0], rotateZ: [-1.5, 1.5, -1.5] }}
-                transition={{ duration: 4.5, repeat: Infinity, ease: "easeInOut" }}
-                className="w-10 h-10 rounded-xl object-cover border border-white/10"
+                className="w-10 h-10 rounded-xl object-cover border border-white/10 gb-mascot-float"
               />
               <div>
                 <span className="text-xs font-mono tracking-widest uppercase text-zinc-200 font-semibold block">
@@ -356,7 +365,7 @@ export default function SignupPage() {
         glowIntensity={0.07}
         className="md:w-7/12 p-6 md:p-12 flex flex-col justify-center"
       >
-        <div className="max-w-xl w-full mx-auto surface-specular spatial-glass-window p-6 sm:p-8 bg-[#0A0A0D]/92 backdrop-blur-2xl rounded-3xl shadow-[0_24px_60px_rgba(0,0,0,0.88)]">
+        <div className="max-w-xl w-full mx-auto surface-specular spatial-glass-window p-6 sm:p-8 bg-[#0A0A0D]/92 backdrop-blur-md rounded-3xl shadow-[0_24px_60px_rgba(0,0,0,0.88)]">
           {/* Desktop App Auth Indicator Banner */}
           {isDesktopClient && (
             <div className="mb-5 p-3.5 rounded-2xl bg-red-500/10 border border-red-500/25 text-xs font-mono space-y-1 text-red-200">

@@ -179,7 +179,7 @@ export default async function ScorecardPage({ params }: PageProps) {
           )}
 
           {/* Call to action for visitors viewing the scorecard */}
-          <div className="spatial-glass-window p-6 sm:p-8 rounded-3xl bg-white/[0.04] border border-white/[0.15] text-center space-y-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.15),0_25px_70px_rgba(0,0,0,0.65)] backdrop-blur-2xl">
+          <div className="spatial-glass-window p-6 sm:p-8 rounded-3xl bg-white/[0.04] border border-white/[0.15] text-center space-y-3 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.15),0_25px_70px_rgba(0,0,0,0.65)] backdrop-blur-md">
             <h3 className="text-lg sm:text-xl font-bold text-white font-mono">
               Готуєтеся до технічного інтерв&apos;ю?
             </h3>

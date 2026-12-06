@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
-import { ArrowDown, Headphones, Mic, MessagesSquare, Sparkles, Zap } from 'lucide-react';
+import { ArrowDown, Headphones, Mic, MicOff, MessagesSquare, Pin, Sparkles, Zap } from 'lucide-react';
 import { evaluateSpeechIntent } from '@/lib/speechIntentGate';
 import type { InterviewQAItem } from '@/types/interview';
 import { highlightTech } from './richText';
@@ -30,9 +30,33 @@ interface DialogueRailProps {
   liveTranscript: string;
   candidateLiveTranscript: string;
   isCapturing: boolean;
+  audioMode?: 'interviewer_only' | 'both_split' | 'mic_only';
   vuRef: React.RefObject<HTMLDivElement | null>;
   onSelectQA: (qaId: string) => void;
   onAskAI: (text: string, msgId: string) => void;
+}
+
+const normalizeForMatch = (s: string) =>
+  s
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+
+function hasHighQuestionOverlap(a: string, b: string): boolean {
+  const na = normalizeForMatch(a);
+  const nb = normalizeForMatch(b);
+  if (!na || !nb) return false;
+  if (na === nb) return true;
+  if (Math.min(na.length, nb.length) < 12) return false;
+  if (na.includes(nb) || nb.includes(na)) return true;
+  const wa = new Set(na.split(' '));
+  const wb = new Set(nb.split(' '));
+  let hit = 0;
+  wa.forEach((w) => {
+    if (wb.has(w)) hit += 1;
+  });
+  return hit / Math.max(1, Math.min(wa.size, wb.size)) >= 0.7;
 }
 
 const time = (ts: number) =>
@@ -43,6 +67,8 @@ const Bubble = React.memo(function Bubble({
   qa,
   qaNumber,
   isActive,
+  isHistorical,
+  onDetachFeed,
   onSelectQA,
   onAskAI,
 }: {
@@ -50,12 +76,20 @@ const Bubble = React.memo(function Bubble({
   qa: InterviewQAItem | null;
   qaNumber: number | null;
   isActive: boolean;
+  isHistorical: boolean;
+  onDetachFeed: () => void;
   onSelectQA: (qaId: string) => void;
   onAskAI: (text: string, msgId: string) => void;
 }) {
   const isInterviewer = item.speaker === 'interviewer';
   const activate = () => {
     if (!isInterviewer) return;
+    if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
+      return;
+    }
+    if (isHistorical) {
+      onDetachFeed();
+    }
     if (qa) onSelectQA(qa.id);
     else onAskAI(item.text, item.id);
   };
@@ -69,9 +103,14 @@ const Bubble = React.memo(function Bubble({
       className={`group flex flex-col ${isInterviewer ? 'items-start' : 'items-end'}`}
     >
       <div className={`mb-1 flex items-center gap-2 px-1 text-[11px] ${isInterviewer ? '' : 'flex-row-reverse'}`}>
-        <span className={`font-semibold ${isInterviewer ? 'text-sky-300' : 'text-zinc-400'}`}>
+        <span className={`font-semibold ${isInterviewer ? 'text-sky-300' : 'text-emerald-300'}`}>
           {isInterviewer ? "Інтерв'юер" : 'Ви'}
         </span>
+        {!isInterviewer && (
+          <span className="rounded-full border border-emerald-400/20 bg-emerald-500/10 px-1.5 py-0.5 text-[10px] font-mono text-emerald-300">
+            не в ШІ
+          </span>
+        )}
         <span className="font-mono tabular-nums text-zinc-500">{time(item.timestamp)}</span>
         {item.statusText && <span className="rounded-full bg-white/[0.06] px-2 py-0.5 text-zinc-300">{item.statusText}</span>}
       </div>
@@ -79,21 +118,25 @@ const Bubble = React.memo(function Bubble({
       <div
         role={isInterviewer ? 'button' : undefined}
         tabIndex={isInterviewer ? 0 : undefined}
-        onClick={activate}
-        onKeyDown={(e) => {
-          if (isInterviewer && (e.key === 'Enter' || e.key === ' ')) {
-            e.preventDefault();
-            activate();
-          }
-        }}
-        className={`max-w-[94%] rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed transition-colors ${
+        onClick={isInterviewer ? activate : undefined}
+        onKeyDown={
+          isInterviewer
+            ? (e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  activate();
+                }
+              }
+            : undefined
+        }
+        className={`max-w-[94%] rounded-2xl px-3.5 py-2.5 text-[13.5px] leading-relaxed transition-colors select-text ${
           isInterviewer
             ? `cursor-pointer rounded-tl-md border focus-visible:outline-2 focus-visible:outline-sky-400/80 ${
                 isActive
                   ? 'border-sky-400/45 bg-sky-400/[0.09] text-white shadow-[0_0_28px_-10px_rgba(56,189,248,0.5)]'
                   : 'border-white/[0.07] bg-white/[0.035] text-zinc-100 hover:border-white/20 hover:bg-white/[0.06]'
               }`
-            : 'rounded-tr-md border border-white/[0.05] bg-white/[0.02] text-zinc-300'
+            : 'cursor-default rounded-tr-md border border-emerald-400/15 bg-emerald-500/[0.05] text-emerald-50/90'
         }`}
       >
         <p className="whitespace-pre-wrap">{highlightTech(item.text)}</p>
@@ -125,36 +168,88 @@ export const DialogueRail: React.FC<DialogueRailProps> = ({
   liveTranscript,
   candidateLiveTranscript,
   isCapturing,
+  audioMode = 'interviewer_only',
   vuRef,
   onSelectQA,
   onAskAI,
 }) => {
   const feedRef = useRef<HTMLDivElement | null>(null);
-  const [scrolledUp, setScrolledUp] = useState(false);
+  const isFollowingFeedRef = useRef(true);
+  const isProgrammaticScrollRef = useRef(false);
+  const touchStartYRef = useRef<number | null>(null);
+  const prevMsgCountRef = useRef(messages.length);
+  const [feedDetached, setFeedDetached] = useState(false);
+  const [unreadCount, setUnreadCount] = useState(0);
 
-  const onScroll = useCallback(() => {
-    const el = feedRef.current;
-    if (!el) return;
-    setScrolledUp(el.scrollHeight - el.scrollTop - el.clientHeight >= 60);
+  const detachFeed = useCallback(() => {
+    if (isFollowingFeedRef.current) {
+      isFollowingFeedRef.current = false;
+      setFeedDetached(true);
+    }
   }, []);
 
-  const toBottom = useCallback(() => {
+  const onScroll = useCallback(() => {
+    if (isProgrammaticScrollRef.current) return;
     const el = feedRef.current;
     if (!el) return;
-    el.scrollTop = el.scrollHeight;
-    setScrolledUp(false);
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distFromBottom <= 16) {
+      if (!isFollowingFeedRef.current || unreadCount > 0) {
+        isFollowingFeedRef.current = true;
+        setFeedDetached(false);
+        setUnreadCount(0);
+      }
+    } else {
+      detachFeed();
+    }
+  }, [detachFeed, unreadCount]);
+
+  const toBottom = useCallback((smooth = true) => {
+    const el = feedRef.current;
+    if (!el) return;
+    isFollowingFeedRef.current = true;
+    setFeedDetached(false);
+    setUnreadCount(0);
+    isProgrammaticScrollRef.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    requestAnimationFrame(() => {
+      isProgrammaticScrollRef.current = false;
+    });
   }, []);
 
   useEffect(() => {
-    if (scrolledUp) return;
+    const prevCount = prevMsgCountRef.current;
+    const nextCount = messages.length;
+    prevMsgCountRef.current = nextCount;
+
+    if (nextCount < prevCount) {
+      isFollowingFeedRef.current = true;
+      setFeedDetached(false);
+      setUnreadCount(0);
+    }
+
+    if (!isFollowingFeedRef.current) {
+      if (nextCount > prevCount) {
+        setUnreadCount((c) => c + (nextCount - prevCount));
+      }
+      return;
+    }
+
     const id = requestAnimationFrame(() => {
-      if (feedRef.current) feedRef.current.scrollTop = feedRef.current.scrollHeight;
+      const el = feedRef.current;
+      if (!el) return;
+      isProgrammaticScrollRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      requestAnimationFrame(() => {
+        isProgrammaticScrollRef.current = false;
+      });
     });
     return () => cancelAnimationFrame(id);
-  }, [messages.length, liveTranscript, candidateLiveTranscript, scrolledUp]);
+  }, [messages.length, liveTranscript, candidateLiveTranscript]);
 
   const intent = liveTranscript ? evaluateSpeechIntent(liveTranscript) : null;
   const isEmpty = messages.length === 0 && !liveTranscript && !candidateLiveTranscript;
+  const candidateVoiceActive = audioMode === 'both_split';
 
   return (
     <section className={`${PANE} h-full`} aria-label="Живий діалог">
@@ -167,6 +262,16 @@ export const DialogueRail: React.FC<DialogueRailProps> = ({
               {messages.length}
             </span>
           )}
+          {feedDetached && (
+            <button
+              type="button"
+              onClick={() => toBottom(true)}
+              className="inline-flex cursor-pointer items-center gap-1 rounded-full border border-sky-400/35 bg-sky-400/15 px-2 py-0.5 text-[10px] font-mono text-sky-200 hover:bg-sky-400/25"
+            >
+              <Pin className="h-2.5 w-2.5" />
+              Пауза
+            </button>
+          )}
         </div>
         <div ref={vuRef} className="flex items-center gap-3 text-zinc-400">
           <span className="flex items-center gap-1.5" title="Рівень інтерв'юера">
@@ -178,19 +283,39 @@ export const DialogueRail: React.FC<DialogueRailProps> = ({
               />
             </span>
           </span>
-          <span className="flex items-center gap-1.5" title="Ваш мікрофон">
-            <Mic className="h-3.5 w-3.5" />
+          <span
+            className={`flex items-center gap-1.5 transition-opacity ${candidateVoiceActive ? 'opacity-100' : 'opacity-40'}`}
+            title={candidateVoiceActive ? 'Ваш мікрофон активний (лише в чат)' : 'Ваш мікрофон вимкнено'}
+          >
+            {candidateVoiceActive ? <Mic className="h-3.5 w-3.5 text-emerald-300" /> : <MicOff className="h-3.5 w-3.5 text-zinc-500" />}
             <span className="h-1.5 w-10 overflow-hidden rounded-full bg-white/10">
               <span
-                className="block h-full w-full origin-left bg-zinc-300 transition-transform duration-75"
-                style={{ transform: 'scaleX(var(--vu-cand, 0))' }}
+                className="block h-full w-full origin-left bg-emerald-400 transition-transform duration-75"
+                style={{ transform: candidateVoiceActive ? 'scaleX(var(--vu-cand, 0))' : 'scaleX(0)' }}
               />
             </span>
           </span>
         </div>
       </header>
 
-      <div ref={feedRef} onScroll={onScroll} className="gb-hud-scroll-region custom-scrollbar relative flex-1 space-y-4 overflow-y-auto px-4 py-4">
+      <div
+        ref={feedRef}
+        onScroll={onScroll}
+        onWheel={(e) => {
+          if (e.deltaY < 0) detachFeed();
+        }}
+        onTouchStart={(e) => {
+          touchStartYRef.current = e.touches[0]?.clientY ?? null;
+        }}
+        onTouchMove={(e) => {
+          const startY = touchStartYRef.current;
+          const curY = e.touches[0]?.clientY;
+          if (startY !== null && curY !== undefined && curY - startY > 8) {
+            detachFeed();
+          }
+        }}
+        className="gb-hud-scroll-region gb-scroll-fade custom-scrollbar relative flex-1 space-y-4 overflow-y-auto px-4 py-4 pb-12"
+      >
         {isEmpty && (
           <div className="flex h-full min-h-[200px] flex-col items-center justify-center gap-3 px-4 text-center">
             <span className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/10 bg-white/[0.03]">
@@ -206,8 +331,9 @@ export const DialogueRail: React.FC<DialogueRailProps> = ({
         )}
 
         <AnimatePresence initial={false}>
-          {messages.map((item) => {
+          {messages.map((item, idx) => {
             const isInterviewer = item.speaker === 'interviewer';
+            const isHistorical = idx < messages.length - 1;
             let entry: { qa: InterviewQAItem; number: number } | null = null;
             if (isInterviewer) {
               entry =
@@ -215,10 +341,14 @@ export const DialogueRail: React.FC<DialogueRailProps> = ({
                 (item.qaId ? qaLookup.byQaId.get(item.qaId) : undefined) ??
                 null;
               if (!entry) {
-                const idx = qaLookup.items.findIndex(
-                  (q) => q.question.includes(item.text) || item.text.includes(q.question)
+                const idxQa = qaLookup.items.findIndex(
+                  (q) =>
+                    Math.abs((q.timestamp || 0) - item.timestamp) <= 45_000 &&
+                    hasHighQuestionOverlap(q.question, item.text)
                 );
-                if (idx !== -1) entry = { qa: qaLookup.items[idx], number: qaLookup.items.length - idx };
+                if (idxQa !== -1) {
+                  entry = { qa: qaLookup.items[idxQa], number: qaLookup.items.length - idxQa };
+                }
               }
             }
             return (
@@ -228,6 +358,8 @@ export const DialogueRail: React.FC<DialogueRailProps> = ({
                 qa={entry?.qa ?? null}
                 qaNumber={entry?.number ?? null}
                 isActive={Boolean(entry && entry.qa.id === activeQAId)}
+                isHistorical={isHistorical}
+                onDetachFeed={detachFeed}
                 onSelectQA={onSelectQA}
                 onAskAI={onAskAI}
               />
@@ -263,28 +395,35 @@ export const DialogueRail: React.FC<DialogueRailProps> = ({
 
         {candidateLiveTranscript && (
           <div className="flex flex-col items-end">
-            <div className="mb-1 px-1 text-[11px] font-semibold text-zinc-400">Ви говорите…</div>
-            <div className="max-w-[94%] rounded-2xl rounded-tr-md border border-dashed border-white/10 bg-white/[0.015] px-3.5 py-2.5 text-[13.5px] italic text-zinc-400">
+            <div className="mb-1 flex items-center gap-1.5 px-1 text-[11px] font-semibold text-emerald-300">
+              <span>Ви говорите…</span>
+              <span className="rounded-full bg-emerald-500/10 px-1.5 py-0.5 text-[9.5px] font-mono text-emerald-300/90">
+                не в ШІ
+              </span>
+            </div>
+            <div className="max-w-[94%] rounded-2xl rounded-tr-md border border-dashed border-emerald-400/20 bg-emerald-500/[0.04] px-3.5 py-2.5 text-[13.5px] italic text-emerald-100/80">
               {candidateLiveTranscript}
-              <span className="ml-1.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-red-400 align-middle" />
+              <span className="ml-1.5 inline-block h-4 w-1.5 animate-pulse rounded-sm bg-emerald-400 align-middle" />
             </div>
           </div>
         )}
       </div>
 
       <AnimatePresence>
-        {scrolledUp && (
+        {feedDetached && (
           <motion.button
             type="button"
-            initial={{ opacity: 0, y: 8 }}
-            animate={{ opacity: 1, y: 0 }}
-            exit={{ opacity: 0, y: 8 }}
+            initial={{ opacity: 0, y: 8, scale: 0.94 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={{ opacity: 0, y: 8, scale: 0.94 }}
             transition={SPRING}
-            onClick={toBottom}
-            className="gb-apple-pill absolute bottom-4 left-1/2 z-20 -translate-x-1/2 gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold"
+            whileHover={{ scale: 1.03 }}
+            whileTap={{ scale: 0.97 }}
+            onClick={() => toBottom(true)}
+            className="gb-apple-pill absolute bottom-4 left-1/2 z-20 -translate-x-1/2 gap-1.5 rounded-full border border-emerald-400/35 bg-[#0f1318]/95 px-3.5 py-1.5 text-xs font-semibold text-emerald-100 shadow-[0_12px_30px_rgba(0,0,0,0.85)] backdrop-blur-md cursor-pointer"
           >
-            <ArrowDown className="h-3.5 w-3.5 text-sky-300" />
-            Нові репліки
+            <ArrowDown className="h-3.5 w-3.5 text-emerald-400" />
+            <span>{unreadCount > 0 ? `Нові репліки (+${unreadCount})` : 'До останніх'}</span>
           </motion.button>
         )}
       </AnimatePresence>

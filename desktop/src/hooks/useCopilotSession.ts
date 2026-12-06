@@ -229,10 +229,10 @@ export function useCopilotSession({ settings, getProfile, onHotkey }: UseCopilot
         historyFromAnswers.length > 0
           ? historyFromAnswers
           : stateRef.current.messages
-              .filter((m) => m.speaker !== 'manual')
+              .filter((m) => m.speaker === 'interviewer')
               .slice(-4)
               .map((m) => ({
-                speaker: m.speaker === 'candidate' ? ('candidate' as const) : ('interviewer' as const),
+                speaker: 'interviewer' as const,
                 text: m.text,
               }));
 
@@ -299,9 +299,11 @@ export function useCopilotSession({ settings, getProfile, onHotkey }: UseCopilot
     [flushChunks, queueChunk]
   );
 
-  /** Click on a dialogue message: jump to its answer, or generate one if it has none yet. */
+  /** Click on a dialogue message: jump to its answer, or generate one if it is an interlocutor utterance. */
   const activateMessage = useCallback(
     (message: ChatMessage) => {
+      // Candidate self-voice bubbles ("Ви") are display-only and must NEVER trigger LLM
+      if (message.speaker === 'candidate') return;
       const current = stateRef.current;
       if (message.answerId && current.answers.some((a) => a.id === message.answerId)) {
         dispatch({ type: 'select', answerId: message.answerId });

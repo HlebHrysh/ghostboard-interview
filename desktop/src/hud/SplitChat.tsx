@@ -1,6 +1,10 @@
 import React, { memo, useCallback, useEffect, useId, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'framer-motion';
 import {
+  ArrowDown,
   ArrowDownCircle,
+  ChevronLeft,
+  ChevronRight,
   Code,
   Hourglass,
   Lightbulb,
@@ -11,6 +15,7 @@ import {
   MicOff,
   PanelLeftClose,
   Pause,
+  Pin,
   Play,
   RefreshCw,
   RotateCcw,
@@ -132,25 +137,94 @@ export const SplitChat = memo(function SplitChat({
 
   const transcriptScrollRef = useRef<HTMLDivElement>(null);
   const answerScrollRef = useRef<HTMLDivElement>(null);
+  const isFollowingFeedRef = useRef(true);
+  const isProgrammaticScrollRef = useRef(false);
+  const touchStartYRef = useRef<number | null>(null);
+  const prevMsgCountRef = useRef(sessionState.messages.length);
+  const [feedDetached, setFeedDetached] = useState(false);
+  const [unreadMessages, setUnreadMessages] = useState(0);
 
   const activeAnswer = viewedAnswer(sessionState);
   const liveAnswer = latestAnswer(sessionState);
   const viewingHistory = isViewingHistory(sessionState);
   const queued = queuedAnswersCount(sessionState);
+  const answersTotal = sessionState.answers.length;
+  const activeAnswerIdx = activeAnswer
+    ? sessionState.answers.findIndex((a) => a.id === activeAnswer.id)
+    : -1;
+  const canStepOlder = activeAnswerIdx > 0;
+  const canStepNewer = activeAnswerIdx >= 0 && activeAnswerIdx < answersTotal - 1;
 
-  // Contained scroll inside Transcript column only
-  useEffect(() => {
+  const scrollFeedToBottom = useCallback((smooth = false) => {
     const el = transcriptScrollRef.current;
-    if (!el || isFullFocus) return;
-    el.scrollTop = el.scrollHeight;
+    if (!el) return;
+    isFollowingFeedRef.current = true;
+    setFeedDetached(false);
+    setUnreadMessages(0);
+    isProgrammaticScrollRef.current = true;
+    el.scrollTo({ top: el.scrollHeight, behavior: smooth ? 'smooth' : 'auto' });
+    requestAnimationFrame(() => {
+      isProgrammaticScrollRef.current = false;
+    });
+  }, []);
+
+  const detachFeedFollow = useCallback(() => {
+    if (isFollowingFeedRef.current) {
+      isFollowingFeedRef.current = false;
+      setFeedDetached(true);
+    }
+  }, []);
+
+  const handleFeedScroll = useCallback(() => {
+    if (isProgrammaticScrollRef.current) return;
+    const el = transcriptScrollRef.current;
+    if (!el) return;
+    const distFromBottom = el.scrollHeight - el.scrollTop - el.clientHeight;
+    if (distFromBottom <= 16) {
+      if (!isFollowingFeedRef.current || unreadMessages > 0) {
+        isFollowingFeedRef.current = true;
+        setFeedDetached(false);
+        setUnreadMessages(0);
+      }
+    } else {
+      detachFeedFollow();
+    }
+  }, [detachFeedFollow, unreadMessages]);
+
+  // Zero-fight feed scroll: auto-follow ONLY when user has not scrolled up or pinned history
+  useEffect(() => {
+    const prevCount = prevMsgCountRef.current;
+    const nextCount = sessionState.messages.length;
+    prevMsgCountRef.current = nextCount;
+
+    if (nextCount < prevCount) {
+      // Session cleared -> re-attach follow
+      isFollowingFeedRef.current = true;
+      setFeedDetached(false);
+      setUnreadMessages(0);
+    }
+
+    if (isFullFocus) return;
+
+    if (isFollowingFeedRef.current) {
+      const el = transcriptScrollRef.current;
+      if (!el) return;
+      isProgrammaticScrollRef.current = true;
+      el.scrollTop = el.scrollHeight;
+      requestAnimationFrame(() => {
+        isProgrammaticScrollRef.current = false;
+      });
+    } else if (nextCount > prevCount) {
+      setUnreadMessages((u) => u + (nextCount - prevCount));
+    }
   }, [sessionState.messages.length, sessionState.interim?.text, isFullFocus]);
 
-  // Reset answer viewport cleanly when switching to another answer card
+  // Reset answer viewport ONLY when switching to a genuinely different answer card (seq stays stable across renameAnswer)
   useEffect(() => {
     const el = answerScrollRef.current;
-    if (!el || !activeAnswer?.id) return;
+    if (!el || activeAnswer?.seq === undefined) return;
     el.scrollTop = 0;
-  }, [activeAnswer?.id]);
+  }, [activeAnswer?.seq]);
 
   // Tab shortcut toggles Focus mode when cursor is outside input
   useEffect(() => {
@@ -208,19 +282,47 @@ export const SplitChat = memo(function SplitChat({
         {!isFullFocus && (
           <section
             aria-label="Стрічка діалогу"
-            className="flex basis-[26%] min-w-[200px] max-w-[290px] flex-col min-h-0 rounded-xl border border-white/[0.08] bg-[#09090b]/95 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.09)] overflow-hidden"
+            className="relative flex basis-[26%] min-w-[200px] max-w-[290px] flex-col min-h-0 rounded-xl border border-white/[0.08] bg-[#09090b]/95 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.09)] overflow-hidden"
           >
             <div className="flex h-8 shrink-0 items-center justify-between border-b border-white/[0.07] px-3">
               <span className="inline-flex items-center gap-1.5 text-[10.5px] font-mono font-semibold uppercase tracking-wider text-zinc-300">
                 <MessageSquare size={11} className="text-emerald-400" />
                 Діалог ({sessionState.messages.length})
               </span>
-              <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" />
+              {feedDetached ? (
+                <button
+                  type="button"
+                  data-tauri-drag-region="false"
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => scrollFeedToBottom(true)}
+                  title="Повернутися до низу стрічки"
+                  className="inline-flex items-center gap-1 rounded-full border border-sky-400/35 bg-sky-500/15 px-1.5 py-0.5 text-[9.5px] font-mono text-sky-200 hover:border-sky-300 cursor-pointer"
+                >
+                  <Pin size={9} />
+                  <span>Пауза</span>
+                </button>
+              ) : (
+                <span className="h-1.5 w-1.5 rounded-full bg-emerald-400" title="Автопрокрутка в ефірі" />
+              )}
             </div>
 
             <div
               ref={transcriptScrollRef}
-              className="flex-1 min-h-0 overflow-y-auto gb-scroll p-2.5 space-y-2"
+              onScroll={handleFeedScroll}
+              onWheel={(e) => {
+                if (e.deltaY < 0) detachFeedFollow();
+              }}
+              onTouchStart={(e) => {
+                touchStartYRef.current = e.touches[0]?.clientY ?? null;
+              }}
+              onTouchMove={(e) => {
+                const startY = touchStartYRef.current;
+                const curY = e.touches[0]?.clientY;
+                if (startY !== null && curY !== undefined && curY - startY > 8) {
+                  detachFeedFollow();
+                }
+              }}
+              className="flex-1 min-h-0 overflow-y-auto gb-scroll gb-scroll-fade p-2.5 space-y-2 pb-10"
             >
               {sessionState.messages.length === 0 && !sessionState.interim?.text && (
                 <div className="flex h-full flex-col items-center justify-center px-2 text-center select-none">
@@ -234,32 +336,70 @@ export const SplitChat = memo(function SplitChat({
                 </div>
               )}
 
-              {sessionState.messages.map((msg) => {
+              {sessionState.messages.map((msg, msgIdx) => {
                 const linkedAns = answerForMessage(sessionState, msg);
                 const isSelected = Boolean(
                   linkedAns && activeAnswer && linkedAns.id === activeAnswer.id
                 );
+                const isHistoricalMsg = msgIdx < sessionState.messages.length - 1;
                 return (
                   <ChatMessageRow
                     key={msg.id}
                     message={msg}
                     answer={linkedAns}
                     isSelected={isSelected}
-                    onSelect={(m) => onActivateMessage(m)}
-                    onAsk={(m) => onAsk(m.text, { messageId: m.id })}
+                    onSelect={(m) => {
+                      if (isHistoricalMsg || (linkedAns && liveAnswer && linkedAns.id !== liveAnswer.id)) {
+                        detachFeedFollow();
+                      }
+                      onActivateMessage(m);
+                    }}
+                    onAsk={(m) => {
+                      if (isHistoricalMsg) detachFeedFollow();
+                      onAsk(m.text, { messageId: m.id });
+                    }}
                   />
                 );
               })}
 
               {sessionState.interim?.text && (
-                <div className="rounded-xl border border-emerald-500/30 bg-[#141418] p-2.5 text-xs text-zinc-200 animate-pulse">
+                <div
+                  className={`rounded-xl border p-2.5 text-xs ${
+                    sessionState.interim.speaker === 'candidate'
+                      ? 'ml-3 border-emerald-500/20 bg-emerald-500/[0.04] text-emerald-200/80'
+                      : 'border-emerald-500/30 bg-[#141418] text-zinc-200 animate-pulse'
+                  }`}
+                >
                   <span className="mr-1.5 font-mono text-[10px] font-semibold uppercase text-emerald-300">
-                    LIVE:
+                    {sessionState.interim.speaker === 'candidate' ? 'Ви (Live):' : 'LIVE:'}
                   </span>
                   {sessionState.interim.text}
                 </div>
               )}
             </div>
+
+            <AnimatePresence>
+              {feedDetached && (
+                <motion.button
+                  type="button"
+                  data-tauri-drag-region="false"
+                  initial={{ opacity: 0, y: 8, scale: 0.94 }}
+                  animate={{ opacity: 1, y: 0, scale: 1 }}
+                  exit={{ opacity: 0, y: 8, scale: 0.94 }}
+                  transition={{ type: 'spring', stiffness: 350, damping: 28, mass: 0.6 }}
+                  whileHover={{ scale: 1.03 }}
+                  whileTap={{ scale: 0.97 }}
+                  onMouseDown={(e) => e.stopPropagation()}
+                  onClick={() => scrollFeedToBottom(true)}
+                  className="gb-nodrag absolute bottom-2.5 left-1/2 -translate-x-1/2 z-30 inline-flex items-center gap-1.5 rounded-full border border-emerald-400/40 bg-[#111114]/95 px-2.5 py-1 text-[10.5px] font-semibold text-emerald-200 shadow-[inset_0_1px_0_0_rgba(167,243,208,0.2),0_10px_24px_rgba(0,0,0,0.85)] backdrop-blur-md whitespace-nowrap cursor-pointer"
+                >
+                  <ArrowDown size={11} className="text-emerald-400" />
+                  <span>
+                    {unreadMessages > 0 ? `Нові репліки (+${unreadMessages})` : 'До останніх'}
+                  </span>
+                </motion.button>
+              )}
+            </AnimatePresence>
           </section>
         )}
 
@@ -282,9 +422,40 @@ export const SplitChat = memo(function SplitChat({
             <div
               data-tauri-drag-region="false"
               onMouseDown={(e) => e.stopPropagation()}
-              className="flex items-center gap-2 shrink-0"
+              className="flex items-center gap-1.5 shrink-0"
             >
-              {activeAnswer && (
+              {answersTotal > 1 && (
+                <div className="hidden sm:flex items-center gap-0.5 rounded-md border border-white/[0.08] bg-[#111114] p-0.5">
+                  <button
+                    type="button"
+                    disabled={!canStepOlder}
+                    onClick={() => canStepOlder && onSelectAnswer(sessionState.answers[activeAnswerIdx - 1].id)}
+                    title="Попереднє питання (←)"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded text-zinc-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-30 cursor-pointer"
+                  >
+                    <ChevronLeft size={11} />
+                  </button>
+                  <span className="px-1 font-mono text-[10px] text-zinc-300 tabular-nums">
+                    #{activeAnswer?.seq ?? answersTotal}/{answersTotal}
+                  </span>
+                  <button
+                    type="button"
+                    disabled={!canStepNewer}
+                    onClick={() => {
+                      if (!canStepNewer) return;
+                      const nextIdx = activeAnswerIdx + 1;
+                      onSelectAnswer(
+                        nextIdx >= answersTotal - 1 ? null : sessionState.answers[nextIdx].id
+                      );
+                    }}
+                    title="Наступне питання (→)"
+                    className="inline-flex h-5 w-5 items-center justify-center rounded text-zinc-300 hover:bg-white/[0.08] hover:text-white disabled:opacity-30 cursor-pointer"
+                  >
+                    <ChevronRight size={11} />
+                  </button>
+                </div>
+              )}
+              {answersTotal <= 1 && activeAnswer && (
                 <span className="font-mono text-[10.5px] text-zinc-400 tabular-nums">
                   #{activeAnswer.seq}
                 </span>
@@ -305,6 +476,51 @@ export const SplitChat = memo(function SplitChat({
               </button>
             </div>
           </div>
+
+          {/* Quick Q# History Strip for rapid multi-question switching */}
+          {answersTotal > 1 && (
+            <div
+              data-tauri-drag-region="false"
+              onMouseDown={(e) => e.stopPropagation()}
+              className="flex items-center gap-1.5 overflow-x-auto scrollbar-none border-b border-white/[0.06] bg-[#0b0b0e] px-3 py-1.5 shrink-0"
+            >
+              {sessionState.answers.map((ans, idx) => {
+                const isLatest = idx === answersTotal - 1;
+                const isCurr = activeAnswer?.id === ans.id;
+                return (
+                  <button
+                    key={ans.id}
+                    type="button"
+                    onClick={() => onSelectAnswer(isLatest && !isPaused ? null : ans.id)}
+                    title={ans.question}
+                    className={`inline-flex shrink-0 items-center gap-1 rounded-md border px-2 py-0.5 text-[10.5px] font-mono tabular-nums transition-colors cursor-pointer ${
+                      isCurr
+                        ? 'border-emerald-400/45 bg-emerald-500/15 text-emerald-200'
+                        : 'border-white/[0.07] bg-[#141418] text-zinc-400 hover:border-white/20 hover:text-zinc-200'
+                    }`}
+                  >
+                    {ans.status === 'streaming' && (
+                      <span className="h-1.5 w-1.5 rounded-full bg-emerald-400 animate-pulse" />
+                    )}
+                    <span>#{ans.seq}</span>
+                  </button>
+                );
+              })}
+
+              {viewingHistory && liveAnswer && (
+                <button
+                  type="button"
+                  onClick={() => onSelectAnswer(null)}
+                  className="ml-auto inline-flex shrink-0 items-center gap-1 rounded-full border border-emerald-400/40 bg-emerald-500/15 px-2.5 py-0.5 text-[10.5px] font-semibold text-emerald-200 hover:border-emerald-300 cursor-pointer"
+                >
+                  <Pin size={10} />
+                  <span>
+                    Перегляд #{activeAnswer?.seq} {queued > 0 ? `· +${queued} нових ` : ''}→ До ефіру #{liveAnswer.seq}
+                  </span>
+                </button>
+              )}
+            </div>
+          )}
 
           {/* Inline STT Warning / Recovery Strip if needed */}
           {sttProblem && (
@@ -331,7 +547,7 @@ export const SplitChat = memo(function SplitChat({
           {/* Answer Body Container */}
           <div
             ref={answerScrollRef}
-            className="flex-1 min-h-0 overflow-y-auto gb-scroll p-3.5 sm:p-4"
+            className="flex-1 min-h-0 overflow-y-auto gb-scroll gb-scroll-fade p-3.5 sm:p-4"
           >
             {activeAnswer ? (
               <AnswerView
@@ -364,19 +580,30 @@ export const SplitChat = memo(function SplitChat({
             )}
           </div>
 
-          {/* Floating pill when viewing an archived question */}
-          {viewingHistory && liveAnswer && (
-            <button
-              type="button"
-              data-tauri-drag-region="false"
-              onMouseDown={(e) => e.stopPropagation()}
-              onClick={() => onSelectAnswer(null)}
-              className="gb-nodrag absolute bottom-3 right-3 z-30 inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-[#111114] px-3 py-1.5 text-[11px] font-semibold text-emerald-200 shadow-[inset_0_1px_0_0_rgba(167,243,208,0.2),0_10px_28px_rgba(0,0,0,0.8)] hover:border-emerald-400 cursor-pointer"
-            >
-              <ArrowDownCircle size={13} className="text-emerald-400" />
-              <span>Повернутися до поточної відповіді #{liveAnswer.seq}</span>
-            </button>
-          )}
+          {/* Floating spring pill when viewing an archived question */}
+          <AnimatePresence>
+            {viewingHistory && liveAnswer && (
+              <motion.button
+                type="button"
+                data-tauri-drag-region="false"
+                initial={{ opacity: 0, y: 10, scale: 0.94 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={{ opacity: 0, y: 10, scale: 0.94 }}
+                transition={{ type: 'spring', stiffness: 350, damping: 28, mass: 0.6 }}
+                whileHover={{ scale: 1.03 }}
+                whileTap={{ scale: 0.97 }}
+                onMouseDown={(e) => e.stopPropagation()}
+                onClick={() => onSelectAnswer(null)}
+                className="gb-nodrag absolute bottom-3 right-3 z-30 inline-flex items-center gap-1.5 rounded-full border border-emerald-500/40 bg-[#111114]/95 px-3 py-1.5 text-[11px] font-semibold text-emerald-200 shadow-[inset_0_1px_0_0_rgba(167,243,208,0.2),0_10px_28px_rgba(0,0,0,0.8)] backdrop-blur-md hover:border-emerald-400 cursor-pointer"
+              >
+                <ArrowDownCircle size={13} className="text-emerald-400" />
+                <span>
+                  До ефіру #{liveAnswer.seq}
+                  {queued > 0 ? ` (+${queued} нових)` : ''}
+                </span>
+              </motion.button>
+            )}
+          </AnimatePresence>
         </section>
       </div>
 

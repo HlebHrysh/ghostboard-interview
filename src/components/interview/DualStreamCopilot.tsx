@@ -145,12 +145,22 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     return () => window.removeEventListener('ghostboard:show_paywall', handlePaywall);
   }, []);
 
+  const listenIsolationRef = useRef<'interviewer_only' | 'both_split' | 'mic_only'>('interviewer_only');
+  const msgSeqRef = useRef(0);
+  const prevPrompterQaIdRef = useRef<string | null>(null);
+
   const {
     interviewQAs,
     setInterviewQAs,
     activeQAId,
     setActiveQAId,
     activeQAIdRef,
+    pinnedQAIdRef,
+    isViewingHistory,
+    selectQA,
+    returnToLive,
+    handleUtteranceEnd,
+    resetTurnState,
     isCopilotGenerating,
     isCopilotGeneratingRef,
     pendingFragmentsRef,
@@ -175,6 +185,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     isFrozenRef,
     sessionModeRef,
     sessionDuration,
+    listenModeRef: listenIsolationRef,
     userPlanRef,
   });
 
@@ -193,34 +204,37 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     speechFinal: boolean,
     speaker: 'interviewer' | 'candidate' = 'interviewer'
   ) => {
+    const clean = text.trim();
+    const now = Date.now();
+    const msgId = (isFinal || speechFinal) && clean
+      ? `msg_${now}_${++msgSeqRef.current}`
+      : undefined;
+
     // 1. Pass to AI copilot logic (which strictly discards candidate speech from generating answers)
-    const result = handleIncomingTranscript(text, isFinal, speechFinal, speaker);
+    const result = handleIncomingTranscript(text, isFinal, speechFinal, speaker, msgId);
 
     // 2. Append final utterance to verbatim dialogue history
-    if (isFinal || speechFinal) {
-      const clean = text.trim();
-      if (clean) {
-        const statusText = result?.decision === 'WAIT_FOR_COMPLETION' ? 'Слухаю розповідь...' : undefined;
-        setDialogueMessages((prev) => {
-          const last = prev[prev.length - 1];
-          if (last && last.speaker === speaker && last.text.toLowerCase() === clean.toLowerCase()) {
-            if (statusText && !last.statusText) {
-              return [...prev.slice(0, -1), { ...last, statusText }];
-            }
-            return prev;
+    if ((isFinal || speechFinal) && clean && msgId) {
+      const statusText = result?.decision === 'WAIT_FOR_COMPLETION' ? 'Слухаю розповідь...' : undefined;
+      setDialogueMessages((prev) => {
+        const last = prev[prev.length - 1];
+        if (last && last.speaker === speaker && last.text.toLowerCase() === clean.toLowerCase()) {
+          if (statusText && !last.statusText) {
+            return [...prev.slice(0, -1), { ...last, statusText }];
           }
-          return [
-            ...prev,
-            {
-              id: `msg_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
-              speaker,
-              text: clean,
-              timestamp: Date.now(),
-              statusText,
-            },
-          ];
-        });
-      }
+          return prev;
+        }
+        return [
+          ...prev,
+          {
+            id: msgId,
+            speaker,
+            text: clean,
+            timestamp: now,
+            statusText,
+          },
+        ];
+      });
     }
   }, [handleIncomingTranscript]);
 
@@ -256,17 +270,22 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     tabCaptureRef,
     audioSource,
     setAudioSource,
+    audioMode,
+    toggleCandidateMic,
   } = useAudioCapture({
     speechLanguageRef,
     triggerModeRef,
     userPlanRef,
     onLiveTranscript: handleLiveTranscript,
+    onUtteranceEnd: handleUtteranceEnd,
     setShowTrialLimitModal,
     sessionDuration,
     setSessionDuration,
     candidateProfileRef,
     trackVolumeInState: isSoundCheckOpen || isAudioWizardOpen,
   });
+
+  listenIsolationRef.current = audioMode;
 
   // Auto-throttle ambient gravitational canvas when live audio capture runs
   useEffect(() => {
@@ -283,15 +302,11 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   }, [isCapturing]);
 
   const handleStartCaptureRequest = (source?: 'mic' | 'tab') => {
+    // Immediate 1-click start in interviewer-only tab mode (AudioSetupWizard remains accessible in SoundCheck)
     try {
-      if (localStorage.getItem('ghostboard_audio_setup_done') !== 'true') {
-        setIsAudioWizardOpen(true);
-      } else {
-        startCapture(source);
-      }
-    } catch {
-      startCapture(source);
-    }
+      localStorage.setItem('ghostboard_audio_setup_done', 'true');
+    } catch {}
+    startCapture(source);
   };
 
   const { isAnalyzingScreenshot, handleTriggerScreenshot, handleTriggerScreenshotRef } = useScreenshotAI({
@@ -330,11 +345,15 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     isFrozenRef.current = next;
     setIsFrozen(next);
     if (!next) {
-      setPendingNewCount(0);
-      pendingNewCountRef.current = 0;
-      if (interviewQAs.length > 0) setActiveQAId(interviewQAs[0].id);
+      returnToLive();
     }
-  }, [interviewQAs, isFrozenRef, pendingNewCountRef, setActiveQAId, setPendingNewCount]);
+  }, [returnToLive]);
+
+  const handleReturnToLive = useCallback(() => {
+    isFrozenRef.current = false;
+    setIsFrozen(false);
+    returnToLive();
+  }, [returnToLive]);
 
   const handleToggleTriggerModeRef = useRef(handleToggleTriggerMode);
   const handleManualEnterTriggerRef = useRef(() => handleManualEnterTrigger(liveTranscript));
@@ -420,8 +439,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
           (typeof data.activeId === 'string' && data.activeId) ||
           '';
         if (targetId) {
-          setActiveQAId(targetId);
-          activeQAIdRef.current = targetId;
+          selectQA(targetId);
           if (prompterRef.current) {
             prompterRef.current.scrollTop = 0;
           }
@@ -548,7 +566,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         });
 
         if (!alreadyExists) {
-          if (!isFrozenRef.current) {
+          if (!isFrozenRef.current && !pinnedQAIdRef.current) {
             setActiveQAId(newQA.id);
             activeQAIdRef.current = newQA.id;
           } else {
@@ -561,7 +579,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         }
       }
     },
-    [setInterviewQAs, setActiveQAId, setPendingNewCount, isFrozenRef, activeQAIdRef, pendingNewCountRef]
+    [setInterviewQAs, setActiveQAId, setPendingNewCount, isFrozenRef, pinnedQAIdRef, activeQAIdRef, pendingNewCountRef]
   );
 
   useEffect(() => {
@@ -771,11 +789,16 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         return;
       }
 
-      // Esc: unfreeze if frozen
+      // Esc: unfreeze or return from pinned history back to live
       if (e.key === 'Escape' && !isInput) {
         if (isFrozenRef.current) {
           e.preventDefault();
           handleToggleFreeze();
+          return;
+        }
+        if (pinnedQAIdRef.current !== null) {
+          e.preventDefault();
+          handleReturnToLive();
           return;
         }
       }
@@ -802,18 +825,22 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         return;
       }
 
-      // ArrowRight: Jump to next queued QA while frozen
-      if (e.key === 'ArrowRight' && isFrozenRef.current && pendingNewCountRef.current > 0) {
+      // ArrowLeft / ArrowRight: Navigate across QA history smoothly with auto-pinning
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && interviewQAs.length > 1) {
         e.preventDefault();
-        const currentIdx = interviewQAs.findIndex((q) => q.id === activeQAIdRef.current);
-        if (currentIdx > 0) {
-          const nextQA = interviewQAs[currentIdx - 1];
-          setActiveQAId(nextQA.id);
-          setPendingNewCount((prev) => {
-            const next = Math.max(0, typeof prev === 'number' ? prev - 1 : 0);
-            pendingNewCountRef.current = next;
-            return next;
-          });
+        const currentIdx = Math.max(0, interviewQAs.findIndex((q) => q.id === activeQAIdRef.current));
+        if (e.key === 'ArrowLeft' && currentIdx < interviewQAs.length - 1) {
+          selectQA(interviewQAs[currentIdx + 1].id);
+        } else if (e.key === 'ArrowRight' && currentIdx > 0) {
+          const target = interviewQAs[currentIdx - 1];
+          selectQA(target.id);
+          if (pendingNewCountRef.current > 0) {
+            setPendingNewCount((prev) => {
+              const next = Math.max(0, typeof prev === 'number' ? prev - 1 : 0);
+              pendingNewCountRef.current = next;
+              return next;
+            });
+          }
         }
         return;
       }
@@ -867,17 +894,19 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   }, [
     handleTriggerBridge,
     handleToggleFreeze,
+    handleReturnToLive,
+    selectQA,
     activeQA,
     handleRefineQA,
     isPaletteOpen,
     audioSource,
     isCapturingRef,
     isFrozenRef,
+    pinnedQAIdRef,
     triggerModeRef,
     pendingNewCountRef,
     activeQAIdRef,
     interviewQAs,
-    setActiveQAId,
     setPendingNewCount,
     isConciseRef,
     hudToasts.conciseOn,
@@ -918,8 +947,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         run: () => {
           setInterviewQAs([]);
           setDialogueMessages([]);
-          setPendingNewCount(0);
-          pendingNewCountRef.current = 0;
+          resetTurnState();
           toast.success('Чат очищено');
         },
       },
@@ -927,19 +955,27 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activeQA, isCopilotGenerating, isFrozen, isCapturing, interviewQAs.length, dialogueMessages.length, handleRefineQA, handleTriggerBridge]);
 
-  // New answer arrived → reset teleprompter scrollTop directly (zero page jump)
+  // Reset teleprompter scrollTop ONLY when switching to a genuinely different QA card
   useEffect(() => {
-    if (!activeQA) return;
-    if (prompterRef.current) {
-      prompterRef.current.scrollTop = 0;
+    const nextId = activeQA?.id ?? null;
+    if (!nextId) {
+      prevPrompterQaIdRef.current = null;
+      return;
     }
-    if (typeof window !== 'undefined' && window.innerWidth < 1024) setMobileTab('prompter');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeQA?.id]);
+    if (prevPrompterQaIdRef.current !== nextId) {
+      prevPrompterQaIdRef.current = nextId;
+      if (prompterRef.current) {
+        prompterRef.current.scrollTop = 0;
+      }
+      if (typeof window !== 'undefined' && window.innerWidth < 1024 && !pinnedQAIdRef.current) {
+        setMobileTab('prompter');
+      }
+    }
+  }, [activeQA?.id, pinnedQAIdRef]);
 
   const lastDialogueSyncSigRef = useRef<string>('');
 
-  // Synchronize incoming AI QA questions with dialogue messages so all questions appear in the stream with bidirectional linking
+  // Synchronize incoming AI QA questions with dialogue messages without duplicating normalized transcripts
   useEffect(() => {
     if (interviewQAs.length === 0) {
       lastDialogueSyncSigRef.current = '';
@@ -951,18 +987,45 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     if (sig === lastDialogueSyncSigRef.current) return;
     lastDialogueSyncSigRef.current = sig;
 
+    const normSync = (s: string) =>
+      s
+        .toLowerCase()
+        .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const syncOverlap = (msgText: string, qaText: string) => {
+      const a = normSync(msgText);
+      const b = normSync(qaText);
+      if (!a || !b) return false;
+      if (a === b) return true;
+      if (Math.min(a.length, b.length) < 12) return false;
+      if (a.includes(b) || b.includes(a)) return true;
+      const wa = new Set(a.split(' '));
+      const wb = new Set(b.split(' '));
+      let hit = 0;
+      wa.forEach((w) => {
+        if (wb.has(w)) hit += 1;
+      });
+      return hit / Math.max(1, Math.min(wa.size, wb.size)) >= 0.7;
+    };
+
     setDialogueMessages((prev) => {
       const updated = [...prev];
       let changed = false;
       [...interviewQAs].reverse().forEach((qa) => {
+        const qaTs = qa.timestamp || Date.now();
         const existingIdx = updated.findIndex(
           (m) =>
             (qa.sourceMessageId && m.id === qa.sourceMessageId) ||
             m.qaId === qa.id ||
-            (m.speaker === 'interviewer' && m.text.trim().toLowerCase() === qa.question.trim().toLowerCase())
+            (m.speaker === 'interviewer' &&
+              !m.qaId &&
+              Math.abs(qaTs - m.timestamp) <= 45_000 &&
+              syncOverlap(m.text, qa.question))
         );
         if (existingIdx !== -1) {
-          if (!updated[existingIdx].qaId) {
+          if (updated[existingIdx].qaId !== qa.id) {
             updated[existingIdx] = { ...updated[existingIdx], qaId: qa.id };
             changed = true;
           }
@@ -971,7 +1034,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
             id: qa.sourceMessageId || `qa_${qa.id}`,
             speaker: 'interviewer',
             text: qa.question,
-            timestamp: qa.timestamp || Date.now(),
+            timestamp: qaTs,
             qaId: qa.id,
           });
           changed = true;
@@ -984,16 +1047,19 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     });
   }, [interviewQAs]);
 
-  const handleSelectQA = useCallback((qaId: string) => {
-    setActiveQAId(qaId);
-    if (prompterRef.current) {
-      prompterRef.current.scrollTop = 0;
-    }
-  }, [setActiveQAId]);
+  const handleSelectQA = useCallback(
+    (qaId: string) => {
+      selectQA(qaId);
+    },
+    [selectQA]
+  );
 
-  const handleAskAIFromMessage = useCallback((text: string, msgId: string) => {
-    processAggregatedQuestion(text, true, msgId);
-  }, [processAggregatedQuestion]);
+  const handleAskAIFromMessage = useCallback(
+    (text: string, msgId: string) => {
+      processAggregatedQuestion(text, true, msgId);
+    },
+    [processAggregatedQuestion]
+  );
 
 
   // Memoized O(1) lookup table for matching dialogue messages to QA items
@@ -1174,6 +1240,8 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
           sessionDuration={sessionDuration}
           audioSource={audioSource}
           onChangeSource={setAudioSource}
+          audioMode={audioMode}
+          onToggleCandidateMic={() => void toggleCandidateMic()}
           triggerMode={triggerMode}
           onToggleTrigger={() => handleToggleTriggerModeRef.current()}
           isFocus={isFullTeleprompter}
@@ -1236,6 +1304,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               liveTranscript={liveTranscript}
               candidateLiveTranscript={candidateLiveTranscript}
               isCapturing={isCapturing}
+              audioMode={audioMode}
               vuRef={hearingVuRef}
               onSelectQA={handleSelectQA}
               onAskAI={handleAskAIFromMessage}
@@ -1249,6 +1318,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               isCapturing={isCapturing}
               isGenerating={isCopilotGenerating}
               isFrozen={isFrozen}
+              isViewingHistory={isViewingHistory}
               pendingNewCount={pendingNewCount}
               fontSize={fontSize}
               prompterRef={prompterRef}
@@ -1265,6 +1335,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               onRepickTab={repickTabAudio}
               onSelect={handleSelectQA}
               onUnfreeze={handleToggleFreeze}
+              onReturnToLive={handleReturnToLive}
               onRefine={(key) => {
                 if (key === 'code') setIsCodeExpanded(true);
                 if (activeQA) handleRefineQA(activeQA.id, key);
@@ -1307,8 +1378,11 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
             onClose={() => setIsHistoryOpen(false)}
             questions={interviewQAs}
             activeId={activeQAId}
-            onSelectQA={(id) => setActiveQAId(id)}
-            onClearHistory={() => setInterviewQAs([])}
+            onSelectQA={(id) => selectQA(id)}
+            onClearHistory={() => {
+              setInterviewQAs([]);
+              resetTurnState();
+            }}
           />
         )}
 

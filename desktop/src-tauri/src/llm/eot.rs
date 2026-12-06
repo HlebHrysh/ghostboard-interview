@@ -182,10 +182,17 @@ impl EotDetector {
     pub fn get_sliding_context(&self) -> String {
         let mut context = String::new();
         for entry in &self.history {
+            let trimmed = entry.text.trim();
+            if trimmed.is_empty() {
+                continue;
+            }
             if !context.is_empty() {
+                if !context.ends_with(['.', '?', '!', ';', ':']) {
+                    context.push('.');
+                }
                 context.push(' ');
             }
-            context.push_str(&entry.text);
+            context.push_str(trimmed);
         }
         context
     }
@@ -485,22 +492,174 @@ pub fn is_first_person_storytelling(text: &str) -> bool {
     STORY_PATTERNS.iter().any(|&p| lower.contains(p))
 }
 
-/// Checks whether the utterance starts with an interrogative or imperative prompt keyword.
+/// Splits an utterance into sentences/clauses delimited by sentence-ending punctuation
+/// and strips up to two short neutral discourse prefixes from each clause start.
+fn clause_starts_stripped(text: &str) -> Vec<String> {
+    const DISCOURSE_PREFIXES: &[&str] = &[
+        "а", "ну", "окей", "ок", "добре", "хорошо", "ладно", "так", "і", "и", "но", "але",
+        "so", "okay", "ok", "well", "alright", "now", "next", "also", "then",
+    ];
+
+    text.split(|c: char| matches!(c, '.' | '!' | '?' | ';' | ':' | '—' | '\n'))
+        .filter_map(|raw_clause| {
+            let trimmed = raw_clause
+                .trim_start_matches(|c: char| c.is_whitespace() || c == ',' || c == '-' || c == '…' || c == '"')
+                .trim();
+            if trimmed.is_empty() {
+                return None;
+            }
+            let mut s = trimmed.to_lowercase();
+            for _ in 0..2 {
+                let mut matched_prefix = None;
+                for &pref in DISCOURSE_PREFIXES {
+                    if let Some(rest) = s.strip_prefix(pref) {
+                        if rest.starts_with(|c: char| c.is_whitespace() || c == ',') {
+                            matched_prefix = Some(
+                                rest.trim_start_matches(|c: char| c.is_whitespace() || c == ',')
+                                    .to_string(),
+                            );
+                            break;
+                        }
+                    }
+                }
+                if let Some(next_s) = matched_prefix {
+                    if !next_s.is_empty() {
+                        s = next_s;
+                        continue;
+                    }
+                }
+                break;
+            }
+            if s.is_empty() {
+                None
+            } else {
+                Some(s)
+            }
+        })
+        .collect()
+}
+
+fn clause_starts_with_word_boundary(clause_lower: &str, phrase_lower: &str) -> bool {
+    if clause_lower == phrase_lower {
+        return true;
+    }
+    if let Some(rest) = clause_lower.strip_prefix(phrase_lower) {
+        return rest
+            .chars()
+            .next()
+            .map(|c| !c.is_alphanumeric())
+            .unwrap_or(true);
+    }
+    false
+}
+
+/// Checks whether an utterance sets up a hypothetical premise (not a standalone question yet).
+pub fn is_premise_setup(text: &str) -> bool {
+    const PREMISE_OPENERS: &[&str] = &[
+        "уяви собі що", "уяви що", "уяви", "припустимо що", "припустимо",
+        "скажімо у нас", "скажімо", "нехай у нас",
+        "представь себе что", "представь что", "представь",
+        "допустим что", "допустим у нас", "допустим", "скажем у нас",
+        "imagine that", "imagine we have", "imagine a",
+        "suppose we have", "suppose that", "let's say we have", "given that",
+    ];
+    let clauses = clause_starts_stripped(text);
+    clauses.iter().any(|c| {
+        let first_comma = c.split(',').next().unwrap_or(c).trim();
+        PREMISE_OPENERS
+            .iter()
+            .any(|&p| clause_starts_with_word_boundary(c, p) || clause_starts_with_word_boundary(first_comma, p))
+    })
+}
+
+/// Checks whether the utterance consists of declarative/conversational statements rather than a question.
+pub fn is_declarative_non_question(text: &str) -> bool {
+    if is_premise_setup(text) {
+        return true;
+    }
+    const DECLARATIVE_OPENERS: &[&str] = &[
+        "як я вже казав", "як я казав", "як ви знаєте", "як ти знаєш",
+        "як бачиш", "як бачите", "як правило", "що стосується",
+        "у нас є", "у нас в", "ми використовуємо", "ми працюємо",
+        "ми перейшли на", "ми розгорнули", "зараз я покажу", "я покажу",
+        "давай подивимось", "давайте перейдемо",
+        "окей зрозуміло", "добре дякую",
+        "как я уже говорил", "как я говорил", "как вы знаете", "как ты знаешь",
+        "как видишь", "как правило", "что касается",
+        "у нас есть", "мы используем", "мы работаем",
+        "мы переехали на", "мы развернули", "я сейчас покажу", "сейчас покажу",
+        "давай посмотрим", "давайте перейдем", "давайте перейдём",
+        "окей понятно", "хорошо спасибо",
+        "as i mentioned", "as i said", "as you know", "usually we",
+        "we use", "we are using", "we migrated to", "we have a",
+        "our stack is", "our architecture", "let me show you", "let me explain",
+        "i will show you", "i'm going to show", "let's move on to",
+        "okay got it", "sounds good", "makes sense",
+    ];
+    let clauses = clause_starts_stripped(text);
+    clauses.iter().any(|c| {
+        let normalized_comma = c.replace(", ", " ");
+        DECLARATIVE_OPENERS.iter().any(|&p| {
+            clause_starts_with_word_boundary(c, p)
+                || clause_starts_with_word_boundary(&normalized_comma, p)
+        })
+    })
+}
+
+/// Checks for first-person / declarative subjects or verbs that disqualify bare tech-topic firing.
+pub fn has_declarative_subject_or_verb(text: &str) -> bool {
+    const SUBJECTS_AND_VERBS: &[&str] = &[
+        "я", "ми", "ти", "ви", "він", "вона", "вони", "у нас", "у мене",
+        "наш", "наша", "наше", "наші", "цей", "ця", "це",
+        "мы", "вы", "он", "она", "они", "у меня", "наши", "этот", "эта", "это",
+        "i", "i'm", "we", "we're", "we've", "my", "our", "ours", "they", "their", "he", "she", "it's", "that's", "this", "that",
+        "використовуємо", "використовують", "працюємо", "працює", "розробляємо", "перейшли", "розгорнули", "будуємо", "маємо",
+        "используем", "используют", "работаем", "работает", "разрабатываем", "переехали", "развернули", "строим", "имеем",
+        "use", "using", "used", "work", "working", "built", "build", "migrated", "moved", "deployed", "have", "has", "had", "are", "were", "is",
+    ];
+    let lower = text.to_lowercase();
+    SUBJECTS_AND_VERBS.iter().any(|&w| has_word_or_prefix(&lower, w))
+}
+
+/// Checks whether the utterance starts (at a sentence/clause boundary) with an interrogative or imperative prompt keyword.
+/// Never triggers on mid-sentence occurrences like "ми працюємо як одна команда" or "we design fintech products".
 pub fn has_question_opener(text: &str) -> bool {
     const OPENERS: &[&str] = &[
-        "як", "чому", "навіщо", "що таке", "що буде", "що це", "а чому", "а як", "а які",
-        "які мінуси", "які плюси", "у чому різниця", "в чому різниця",
-        "яка різниця", "як працює", "як би ти", "як би ви", "розкажи", "розкажіть",
-        "поясни", "поясніть", "назви", "назвіть", "опиши", "опишіть", "порівняй",
-        "спроектуй", "напиши", "напишіть",
-        "how", "why", "what is", "what are", "what happens", "what's the difference",
+        // Ukrainian
+        "як ти", "як ви", "як би", "як це", "як саме", "як можна",
+        "як працює", "як працюють", "як влаштований", "як влаштована", "як влаштоване", "як влаштовані",
+        "як вирішити", "як реалізувати", "як оптимізувати", "як забезпечити", "як організувати",
+        "як відбувається", "як перевірити", "як тестувати", "як зберігати", "як масштабувати", "як налаштувати", "як поводиться",
+        "чому", "навіщо", "що таке", "що буде", "що це", "що означає", "що відбувається",
+        "а чому", "а як", "а які", "які мінуси", "які плюси", "які переваги", "які недоліки",
+        "у чому різниця", "в чому різниця", "яка різниця", "чим відрізняється", "чим відрізняються",
+        "для чого", "коли використовувати", "розкажи", "розкажіть", "розповіси",
+        "поясни", "поясніть", "назви", "назвіть", "наведи", "наведіть",
+        "опиши", "опишіть", "порівняй", "порівняйте", "спроектуй", "спроектуйте", "спроєктуй", "спроєктуйте",
+        "напиши", "напишіть", "чи можеш", "чи можете", "чи знаєш", "чи знаєте", "чи використовував", "чи працював",
+        // English
+        "how does", "how do", "how did", "how would", "how can", "how could", "how should", "how will",
+        "how is", "how are", "how to", "how many", "how much", "how long", "how far", "how about", "how you", "how we", "how's",
+        "why", "what is", "what are", "what happens", "what does", "what do", "what would", "what's",
+        "when would you", "when do you", "when should",
         "explain", "describe", "tell me", "walk me through", "compare", "design",
-        "implement", "write", "show", "when would you", "can you", "could you",
-        "как", "почему", "зачем", "что такое", "что будет", "что это", "а какие",
-        "какие минусы", "какие плюсы", "в чем разница",
-        "расскажи", "расскажите", "объясни", "объясните", "напиши"
+        "implement", "write", "show", "can you", "could you", "would you",
+        // Russian
+        "как ты", "как вы", "как бы", "как это", "как именно", "как можно",
+        "как работает", "как работают", "как устроен", "как устроена", "как устроено", "как устроены",
+        "как решить", "как реализовать", "как оптимизировать", "как обеспечить", "как организовать",
+        "как происходит", "как проверить", "как тестировать", "как хранить", "как масштабировать", "как настроить", "как себя ведет", "как себя ведёт",
+        "почему", "зачем", "что такое", "что будет", "что это", "что означает", "что происходит",
+        "а почему", "а как", "а какие", "какие минусы", "какие плюсы", "какие преимущества", "какие недостатки",
+        "в чем разница", "в чём разница", "какая разница", "чем отличается", "чем отличаются",
+        "для чего", "когда использовать", "расскажи", "расскажите", "объясни", "объясните",
+        "приведи", "приведите", "сравни", "сравните", "спроектируй", "спроектируйте",
+        "назови", "назовите", "опиши", "опишите", "напиши", "напишите",
     ];
-    OPENERS.iter().any(|&p| has_word_or_prefix(text, p))
+    let clauses = clause_starts_stripped(text);
+    clauses
+        .iter()
+        .any(|c| OPENERS.iter().any(|&p| clause_starts_with_word_boundary(c, p)))
 }
 
 /// Checks whether an interrogative clause occurs anywhere in the utterance.
@@ -542,12 +701,21 @@ pub fn is_greeting_or_noise(text: &str) -> bool {
     let clean = text.trim().to_lowercase();
     let trimmed = clean.trim_matches(|c: char| c == '!' || c == '.' || c == ',' || c == '?' || c.is_whitespace());
     const NOISE_WORDS: &[&str] = &[
-        "привіт", "привіт усім", "добрий день", "доброго дня", "вітаю", "алло", "раз два", "як мене чути",
-        "чи добре чути", "зараз розшарю", "секунду", "угу", "ага", "так-так", "окей", "добре",
+        "привіт", "привіт усім", "добрий день", "доброго дня", "вітаю", "алло", "раз два", "як чути", "як мене чути",
+        "чи добре чути", "зараз розшарю", "секунду", "угу", "ага", "так-так", "окей", "ок", "добре", "зрозуміло", "гаразд",
         "дякую", "hello", "hi there", "can you hear me", "let me share", "one second",
-        "uh huh", "yeah", "okay", "thanks", "здравствуйте", "привет", "как слышно"
+        "uh huh", "yeah", "okay", "ok", "got it", "sounds good", "makes sense", "thank you", "thanks",
+        "здравствуйте", "привет", "как слышно", "понятно", "хорошо", "ладно", "спасибо"
     ];
     if NOISE_WORDS.contains(&trimmed) {
+        return true;
+    }
+    let comma_parts: Vec<&str> = clean
+        .split(|c: char| matches!(c, ',' | '.' | '!' | '?'))
+        .map(|s| s.trim())
+        .filter(|s| !s.is_empty())
+        .collect();
+    if !comma_parts.is_empty() && comma_parts.iter().all(|part| NOISE_WORDS.contains(part)) {
         return true;
     }
     const WEBINAR_PATTERNS: &[&str] = &[
@@ -570,10 +738,33 @@ pub fn extract_focused_question(latest_chunk: &str, rolling_context: &str) -> St
         return String::new();
     }
 
-    let combined = format!("{} {}", rolling_context.trim(), latest_clean)
-        .split_whitespace()
-        .collect::<Vec<_>>()
-        .join(" ");
+    let mut rolling_trimmed = rolling_context.trim().to_string();
+    if !rolling_trimmed.is_empty() {
+        let rolling_chars: Vec<char> = rolling_trimmed.to_lowercase().chars().collect();
+        let latest_chars: Vec<char> = latest_clean.to_lowercase().chars().collect();
+        if rolling_chars.len() >= latest_chars.len()
+            && rolling_chars[rolling_chars.len() - latest_chars.len()..] == latest_chars[..]
+        {
+            let keep_char_count = rolling_trimmed.chars().count().saturating_sub(latest_clean.chars().count());
+            rolling_trimmed = rolling_trimmed
+                .chars()
+                .take(keep_char_count)
+                .collect::<String>()
+                .trim()
+                .to_string();
+        }
+    }
+
+    let combined = if rolling_trimmed.is_empty() {
+        latest_clean.to_string()
+    } else if rolling_trimmed.ends_with(['.', '?', '!', ';', ':']) {
+        format!("{} {}", rolling_trimmed, latest_clean)
+    } else {
+        format!("{}. {}", rolling_trimmed, latest_clean)
+    }
+    .split_whitespace()
+    .collect::<Vec<_>>()
+    .join(" ");
 
     let mut sentences: Vec<String> = Vec::new();
     let mut current = String::new();
@@ -593,6 +784,9 @@ pub fn extract_focused_question(latest_chunk: &str, rolling_context: &str) -> St
     }
 
     if sentences.len() <= 2 {
+        if !rolling_trimmed.is_empty() && sentences.len() == 2 && is_premise_setup(&sentences[0]) {
+            return format!("{} {}", sentences[0], latest_clean);
+        }
         return latest_clean.to_string();
     }
 
@@ -603,6 +797,12 @@ pub fn extract_focused_question(latest_chunk: &str, rolling_context: &str) -> St
         if s.contains('?') || has_question_opener(s) || has_question_anywhere(s) {
             let prefix = if i > 0 { &sentences[i - 1] } else { "" };
             let question_part = sentences[i..].join(" ");
+            if !prefix.is_empty()
+                && (is_first_person_storytelling(prefix) || is_declarative_non_question(prefix))
+                && !is_premise_setup(prefix)
+            {
+                return question_part;
+            }
             return if !prefix.is_empty() {
                 format!("{} {}", prefix, question_part)
             } else {
@@ -617,8 +817,8 @@ pub fn extract_focused_question(latest_chunk: &str, rolling_context: &str) -> St
 /// Evaluates whether a piece of text satisfies interview question heuristics:
 /// 1. Filters out noise, greetings, or short affirmations.
 /// 2. Penalizes dangling endings (і, та, але, тому що, and, but, etc.) unless ? is present.
-/// 3. Penalizes pure first-person company storytelling unless question opener or ? is present.
-/// 4. Accurately scores interrogative openers, questions anywhere, and tech topics.
+/// 3. Filters out declarative statements / setup premises unless an actual question follows.
+/// 4. Accurately scores clause-start interrogative openers, questions anywhere, and bare tech topics.
 pub fn is_question_heuristic(text: &str) -> bool {
     let dedup = deduplicate_stt_transcript(text.trim());
     let clean = dedup.trim();
@@ -638,10 +838,17 @@ pub fn is_question_heuristic(text: &str) -> bool {
     let has_anywhere = has_question_anywhere(clean);
     let has_tech = has_tech_keyword(clean);
     let is_story = is_first_person_storytelling(clean);
+    let is_decl = is_declarative_non_question(clean) && !has_opener && !has_anywhere && !ends_with_qm && !has_qm;
+    let has_decl_subject = has_declarative_subject_or_verb(clean);
     let ends_with_dangling = is_dangling_ending(clean);
 
     // Strictly buffer segments ending on dangling conjunctions/prepositions
     if ends_with_dangling && !ends_with_qm {
+        return false;
+    }
+
+    // Buffer declarative/premise non-question remarks until an actual question arrives
+    if is_decl {
         return false;
     }
 
@@ -660,6 +867,7 @@ pub fn is_question_heuristic(text: &str) -> bool {
         || (ends_with_qm && word_count >= 2)
         || (has_opener && word_count >= 2 && !ends_with_dangling)
         || (has_tech && !ends_with_dangling && (has_opener || has_anywhere || ends_with_qm))
+        || (has_tech && (2..=5).contains(&word_count) && !is_story && !has_decl_subject && !ends_with_dangling)
     {
         return true;
     }
@@ -881,6 +1089,36 @@ mod tests {
     fn test_merge_continuation_cyrillic_subordinate_matches_web() {
         let r = merge_continuation_question("Як би ти спроєктував кеш?", "Якщо дані часто змінюються");
         assert_eq!(r.merged_question, "Як би ти спроєктував кеш, якщо дані часто змінюються?");
+    }
+
+    #[test]
+    fn test_declarative_statements_and_mid_sentence_traps_do_not_trigger() {
+        assert!(!is_question_heuristic("Ми працюємо як одна команда"));
+        assert!(!is_question_heuristic("Як я вже казав, у нас мікросервіси на Go"));
+        assert!(!is_question_heuristic("Как правило, мы используем PostgreSQL и Redis"));
+        assert!(!is_question_heuristic("У нас React і TypeScript на фронтенді"));
+        assert!(!is_question_heuristic("We design products for fintech clients"));
+        assert!(!is_question_heuristic("Let me show you our deployment pipeline"));
+        assert!(!is_question_heuristic("Уяви що у нас 10 мільйонів користувачів"));
+        assert!(!is_question_heuristic("Окей, зрозуміло, дякую"));
+
+        // Actual questions following a premise still trigger and retain premise context
+        assert!(is_question_heuristic(
+            "Уяви що у нас 10M користувачів. Як би ти спроектував rate limiter?"
+        ));
+        let focused = extract_focused_question(
+            "Як би ти спроектував rate limiter?",
+            "Уяви що у нас 10M користувачів.",
+        );
+        assert!(focused.contains("10M користувачів"));
+        assert!(focused.contains("rate limiter?"));
+
+        let deduped = extract_focused_question(
+            "Як би ти спроектував кеш?",
+            "У нас React і TypeScript. Уяви що у нас 10M користувачів. Як би ти спроектував кеш?",
+        );
+        assert!(deduped.contains("10M користувачів"));
+        assert_eq!(deduped.matches("Як би ти спроектував кеш?").count(), 1);
     }
 }
 

@@ -170,7 +170,7 @@ export async function startAudioCapture(source?: string, sttLanguage?: string): 
   }
   try {
     return await invoke<boolean>('start_audio_capture', {
-      source: source || 'dual',
+      source: source || 'loopback',
       sttLanguage: sttLanguage || null,
     });
   } catch (err) {
@@ -258,13 +258,13 @@ export async function setAiPreferences(prefs: AiPrefs): Promise<boolean> {
  */
 export async function getListenMode(): Promise<string> {
   if (!isTauriEnvironment()) {
-    return 'all';
+    return 'interviewer_only';
   }
   try {
     return await invoke<string>('get_listen_mode');
   } catch (err) {
     console.warn('[tauriBridge] get_listen_mode failed:', err);
-    return 'all';
+    return 'interviewer_only';
   }
 }
 

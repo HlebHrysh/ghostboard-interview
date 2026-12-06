@@ -48,6 +48,8 @@ export interface HudTopBarProps {
   sessionDuration: number;
   audioSource: 'tab' | 'mic';
   onChangeSource: (s: 'tab' | 'mic') => void;
+  audioMode: 'interviewer_only' | 'both_split' | 'mic_only';
+  onToggleCandidateMic: () => void;
   triggerMode: 'auto' | 'enter';
   onToggleTrigger: () => void;
   isFocus: boolean;
@@ -115,7 +117,17 @@ function Segmented<T extends string>({
   );
 }
 
-function SettingsPopover({ s, onClose }: { s: HudSettingsProps; onClose: () => void }) {
+function SettingsPopover({
+  s,
+  audioSource,
+  onChangeSource,
+  onClose,
+}: {
+  s: HudSettingsProps;
+  audioSource: 'tab' | 'mic';
+  onChangeSource: (src: 'tab' | 'mic') => void;
+  onClose: () => void;
+}) {
   const run = (fn: () => void) => () => {
     fn();
     onClose();
@@ -139,6 +151,32 @@ function SettingsPopover({ s, onClose }: { s: HudSettingsProps; onClose: () => v
         <span className="rounded-md border border-white/10 bg-white/[0.04] px-1.5 py-0.5 text-[10px] font-mono text-zinc-400">
           {s.level.toUpperCase()}
         </span>
+      </div>
+
+      <div className="space-y-2">
+        <span className="text-xs text-zinc-400">Аудіо джерело співрозмовника</span>
+        <div className="grid grid-cols-2 gap-1 rounded-xl border border-white/[0.08] bg-black/40 p-0.5">
+          <button
+            type="button"
+            onClick={() => onChangeSource('tab')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-[10px] px-2 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+              audioSource === 'tab' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Headphones className="h-3.5 w-3.5" />
+            Вкладка (Meet/Zoom)
+          </button>
+          <button
+            type="button"
+            onClick={() => onChangeSource('mic')}
+            className={`inline-flex items-center justify-center gap-1.5 rounded-[10px] px-2 py-1.5 text-[11px] font-medium transition-colors cursor-pointer ${
+              audioSource === 'mic' ? 'bg-white text-zinc-950' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Mic className="h-3.5 w-3.5" />
+            Кімната (Динаміки)
+          </button>
+        </div>
       </div>
 
       <div className="space-y-2">
@@ -243,6 +281,8 @@ export const HudTopBar: React.FC<HudTopBarProps> = ({
   sessionDuration,
   audioSource,
   onChangeSource,
+  audioMode,
+  onToggleCandidateMic,
   triggerMode,
   onToggleTrigger,
   isFocus,
@@ -255,6 +295,7 @@ export const HudTopBar: React.FC<HudTopBarProps> = ({
   ttftMs,
   settings,
 }) => {
+  const isCandidateVoiceOn = audioMode === 'both_split';
   const [open, setOpen] = useState(false);
   const wrapRef = useRef<HTMLDivElement | null>(null);
 
@@ -336,17 +377,53 @@ export const HudTopBar: React.FC<HudTopBarProps> = ({
       </div>
 
       <div className="flex shrink-0 items-center gap-1.5">
-        <div className="hidden md:block">
-          <Segmented
-            label="source"
-            value={audioSource}
-            onChange={onChangeSource}
-            options={[
-              { id: 'tab', label: '2 канали', title: 'Вкладка співрозмовника + ваш мікрофон', icon: <GitMerge className="h-3.5 w-3.5" /> },
-              { id: 'mic', label: "Інтерв'юер", title: "Лише аудіо інтерв'юера", icon: <Mic className="h-3.5 w-3.5" /> },
-            ]}
-          />
+        <div
+          className="hidden items-center gap-1.5 rounded-xl border border-white/[0.08] bg-black/40 px-2.5 py-1.5 text-xs text-zinc-200 xl:inline-flex"
+          title={audioSource === 'tab' ? "AI чує лише співрозмовника із вкладки" : "Акустичний мікрофон (динаміки)"}
+        >
+          {audioSource === 'tab' ? (
+            <Headphones className="h-3.5 w-3.5 text-sky-400" />
+          ) : (
+            <Mic className="h-3.5 w-3.5 text-amber-400" />
+          )}
+          <span className="font-medium">
+            {audioSource === 'tab' ? "Тільки інтерв'юер" : 'Кімната (Mic)'}
+          </span>
         </div>
+
+        {audioSource === 'tab' && (
+          <button
+            type="button"
+            role="switch"
+            aria-checked={isCandidateVoiceOn}
+            onClick={onToggleCandidateMic}
+            title={
+              isCandidateVoiceOn
+                ? 'Ваш мікрофон увімкнено: показує ваш текст «Ви» у діалозі, НІКОЛИ не надсилає в ШІ'
+                : 'Увімкнути ваш голос у чаті («Ви») — лише для показу, не надсилається в ШІ'
+            }
+            className={`inline-flex items-center gap-2 rounded-xl border px-2.5 py-1.5 text-xs font-medium transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-emerald-400/80 ${
+              isCandidateVoiceOn
+                ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-100 shadow-[inset_0_1px_0_rgba(167,243,208,0.18)]'
+                : 'border-white/[0.08] bg-black/40 text-zinc-400 hover:border-white/20 hover:text-zinc-200'
+            }`}
+          >
+            <GitMerge className={`h-3.5 w-3.5 ${isCandidateVoiceOn ? 'text-emerald-300' : 'text-zinc-500'}`} />
+            <span className="hidden md:inline">+ Мій голос</span>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-3.5 w-6 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+                isCandidateVoiceOn ? 'bg-emerald-400' : 'bg-white/15'
+              }`}
+            >
+              <span
+                className={`h-2.5 w-2.5 rounded-full bg-zinc-950 shadow-sm transition-transform duration-150 ${
+                  isCandidateVoiceOn ? 'translate-x-2.5' : 'translate-x-0'
+                }`}
+              />
+            </span>
+          </button>
+        )}
         <div className="hidden md:block">
           <Segmented
             label="trigger"
@@ -405,7 +482,16 @@ export const HudTopBar: React.FC<HudTopBarProps> = ({
           >
             <SlidersHorizontal className="h-3.5 w-3.5" />
           </button>
-          <AnimatePresence>{open && <SettingsPopover s={settings} onClose={() => setOpen(false)} />}</AnimatePresence>
+          <AnimatePresence>
+            {open && (
+              <SettingsPopover
+                s={settings}
+                audioSource={audioSource}
+                onChangeSource={onChangeSource}
+                onClose={() => setOpen(false)}
+              />
+            )}
+          </AnimatePresence>
         </div>
 
         <Link

@@ -21,6 +21,24 @@
     { "text": "У нашій компанії ми розробляємо фінансовий продукт і команда складається з 15 інженерів", "question": false },
     { "text": "How does Redis work? And what about", "question": false },
     { "text": "Почему мы используем Redis потому что", "question": false },
-    { "text": "Всем привет на нашем вебинаре, поставьте плюсики в чат", "question": false }
+    { "text": "Всем привет на нашем вебинаре, поставьте плюсики в чат", "question": false },
+    { "text": "У нас React і TypeScript на фронтенді", "question": false },
+    { "text": "Ми використовуємо PostgreSQL та Redis у продакшені", "question": false },
+    { "text": "Ми працюємо як одна розподілена команда", "question": false },
+    { "text": "Як я вже казав, ми перейшли на мікросервіси", "question": false },
+    { "text": "Как правило, мы используем Kafka для асинхронных событий", "question": false },
+    { "text": "We design products for high-volume fintech clients", "question": false },
+    { "text": "Let me show you our deployment pipeline first", "question": false },
+    { "text": "As I mentioned earlier, we migrated to Kubernetes", "question": false },
+    { "text": "Уяви що у нас 10 мільйонів активних користувачів", "question": false },
+    { "text": "Представь, что у нас распределенный сервис оплаты", "question": false },
+    { "text": "Imagine we have ten million concurrent connections", "question": false },
+    { "text": "Окей, зрозуміло, дякую", "question": false },
+    { "text": "PostgreSQL MVCC vacuum", "question": true },
+    { "text": "Уяви що у нас 10M користувачів. Як би ти спроектував rate limiter?", "question": true },
+    { "text": "Як я вже казав, у нас високе навантаження. Поясни як працює шардування", "question": true },
+    { "text": "Can you explain the difference between optimistic and pessimistic locking?", "question": true },
+    { "text": "Объясни как работает сборщик мусора в Go", "question": true },
+    { "text": "Окей, розкажи про транзакції в PostgreSQL", "question": true }
   ]
 }

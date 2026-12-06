@@ -33,7 +33,7 @@ pub struct AudioEngineConfig {
 impl Default for AudioEngineConfig {
     fn default() -> Self {
         Self {
-            source: CaptureSource::Dual,
+            source: CaptureSource::SystemLoopback,
             buffer_capacity: DEFAULT_AUDIO_BUFFER_CAPACITY,
             custom_device_name: None,
             loopback_device_name: None,
@@ -149,6 +149,178 @@ impl AudioEngine {
         self.start()
     }
 
+    fn stop_mic_stream_only(&mut self) {
+        if let Some(stream) = self.mic_stream.take() {
+            stream.pause();
+        }
+        self.mic_consumer = None;
+        self.mic_resampler = None;
+        self.mic_vad = None;
+    }
+
+    fn start_mic_stream_only(&mut self) -> Result<(), String> {
+        self.stop_mic_stream_only();
+        let mut last_error: Option<String> = None;
+        let mut mic_started = false;
+
+        #[cfg(target_os = "linux")]
+        let linux_res = {
+            let pool = AudioBufferPool::new(self.config.buffer_capacity);
+            let (producer, consumer) = pool.split();
+            AudioCaptureStream::start_linux_process(
+                self.config.mic_device_name.as_deref(),
+                false,
+                producer,
+            )
+            .map(|stream| (stream, consumer))
+        };
+        #[cfg(not(target_os = "linux"))]
+        let linux_res: Result<(AudioCaptureStream, AudioConsumer), String> =
+            Err("Not linux".to_string());
+
+        match linux_res {
+            Ok((capture_stream, consumer)) => {
+                let sample_rate = capture_stream.sample_rate();
+                let channels = capture_stream.channels();
+                match AudioResampler::new(sample_rate, channels) {
+                    Ok(resampler) => match SileroVad::new() {
+                        Ok(vad) => {
+                            self.mic_stream = Some(capture_stream);
+                            self.mic_consumer = Some(consumer);
+                            self.mic_resampler = Some(resampler);
+                            self.mic_vad = Some(vad);
+                            mic_started = true;
+                        }
+                        Err(e) => last_error = Some(format!("Microphone VAD error: {}", e)),
+                    },
+                    Err(e) => last_error = Some(format!("Microphone resampler error: {}", e)),
+                }
+            }
+            Err(_linux_err) => {
+                let host = cpal::default_host();
+                let try_attach = |dev: cpal::Device,
+                                  slot_stream: &mut Option<AudioCaptureStream>,
+                                  slot_consumer: &mut Option<AudioConsumer>,
+                                  slot_resampler: &mut Option<AudioResampler>,
+                                  slot_vad: &mut Option<SileroVad>|
+                 -> Result<(), String> {
+                    let pool = AudioBufferPool::new(self.config.buffer_capacity);
+                    let (producer, consumer) = pool.split();
+                    let capture_stream = AudioCaptureStream::start(dev, producer)
+                        .map_err(|e| format!("Microphone stream start error: {}", e))?;
+                    let sample_rate = capture_stream.sample_rate();
+                    let channels = capture_stream.channels();
+                    let resampler = AudioResampler::new(sample_rate, channels)
+                        .map_err(|e| format!("Microphone resampler error: {}", e))?;
+                    let vad =
+                        SileroVad::new().map_err(|e| format!("Microphone VAD error: {}", e))?;
+                    *slot_stream = Some(capture_stream);
+                    *slot_consumer = Some(consumer);
+                    *slot_resampler = Some(resampler);
+                    *slot_vad = Some(vad);
+                    Ok(())
+                };
+
+                match resolve_device(
+                    &host,
+                    self.config.mic_device_name.as_deref(),
+                    find_microphone_device,
+                ) {
+                    Ok(device) => {
+                        match try_attach(
+                            device,
+                            &mut self.mic_stream,
+                            &mut self.mic_consumer,
+                            &mut self.mic_resampler,
+                            &mut self.mic_vad,
+                        ) {
+                            Ok(()) => mic_started = true,
+                            Err(e) => {
+                                tracing::warn!(
+                                    target: "ghostboard::audio",
+                                    "Microphone stream start error: {}, falling back to default mic",
+                                    e
+                                );
+                                if let Some(def_dev) = host.default_input_device() {
+                                    if try_attach(
+                                        def_dev,
+                                        &mut self.mic_stream,
+                                        &mut self.mic_consumer,
+                                        &mut self.mic_resampler,
+                                        &mut self.mic_vad,
+                                    )
+                                    .is_ok()
+                                    {
+                                        mic_started = true;
+                                    }
+                                }
+                                if !mic_started {
+                                    last_error = Some(e);
+                                }
+                            }
+                        }
+                    }
+                    Err(e) => {
+                        tracing::warn!(
+                            target: "ghostboard::audio",
+                            "Microphone device discovery error: {}, falling back to default mic",
+                            e
+                        );
+                        if let Some(def_dev) = host.default_input_device() {
+                            if try_attach(
+                                def_dev,
+                                &mut self.mic_stream,
+                                &mut self.mic_consumer,
+                                &mut self.mic_resampler,
+                                &mut self.mic_vad,
+                            )
+                            .is_ok()
+                            {
+                                mic_started = true;
+                            }
+                        }
+                        if !mic_started {
+                            last_error = Some(format!("Microphone device discovery error: {}", e));
+                        }
+                    }
+                }
+            }
+        }
+
+        if mic_started {
+            Ok(())
+        } else {
+            Err(last_error.unwrap_or_else(|| "Failed to initialize microphone stream".to_string()))
+        }
+    }
+
+    /// Switches capture source without interrupting the active loopback stream when toggling
+    /// candidate self-voice (`SystemLoopback` <-> `Dual`).
+    pub fn switch_source_live(&mut self, next: CaptureSource) -> Result<(), String> {
+        let prev = self.config.source;
+        if prev == next {
+            return Ok(());
+        }
+        self.config.source = next;
+        if !self.is_running {
+            return Ok(());
+        }
+        match (prev, next) {
+            (CaptureSource::SystemLoopback, CaptureSource::Dual) => {
+                // Attach mic on top of live loopback; if mic is unavailable, keep loopback running
+                if let Err(e) = self.start_mic_stream_only() {
+                    tracing::warn!(target: "ghostboard::audio", "Non-destructive mic attach failed: {}", e);
+                }
+                Ok(())
+            }
+            (CaptureSource::Dual, CaptureSource::SystemLoopback) => {
+                self.stop_mic_stream_only();
+                Ok(())
+            }
+            _ => self.restart(),
+        }
+    }
+
     /// Initializes and starts real-time audio capture, ring buffer, resampler, and Silero VAD.
     /// Supports simultaneous dual capture of both native system loopback and candidate microphone.
     pub fn start(&mut self) -> Result<(), String> {
@@ -180,10 +352,7 @@ impl AudioEngine {
             self.loopback_vad = None;
         }
         if !should_start_mic {
-            self.mic_stream = None;
-            self.mic_consumer = None;
-            self.mic_resampler = None;
-            self.mic_vad = None;
+            self.stop_mic_stream_only();
         }
 
         // 1. Initialize System Loopback Stream (Remote Interlocutor)
@@ -267,114 +436,9 @@ impl AudioEngine {
 
         // 2. Initialize Microphone Stream (Local Candidate)
         if should_start_mic {
-            #[cfg(target_os = "linux")]
-            let linux_res = {
-                let pool = AudioBufferPool::new(self.config.buffer_capacity);
-                let (producer, consumer) = pool.split();
-                AudioCaptureStream::start_linux_process(
-                    self.config.mic_device_name.as_deref(),
-                    false,
-                    producer,
-                )
-                .map(|stream| (stream, consumer))
-            };
-            #[cfg(not(target_os = "linux"))]
-            let linux_res: Result<(AudioCaptureStream, AudioConsumer), String> =
-                Err("Not linux".to_string());
-
-            match linux_res {
-                Ok((capture_stream, consumer)) => {
-                    let sample_rate = capture_stream.sample_rate();
-                    let channels = capture_stream.channels();
-                    match AudioResampler::new(sample_rate, channels) {
-                        Ok(resampler) => match SileroVad::new() {
-                            Ok(vad) => {
-                                self.mic_stream = Some(capture_stream);
-                                self.mic_consumer = Some(consumer);
-                                self.mic_resampler = Some(resampler);
-                                self.mic_vad = Some(vad);
-                                mic_started = true;
-                            }
-                            Err(e) => last_error = Some(format!("Microphone VAD error: {}", e)),
-                        },
-                        Err(e) => last_error = Some(format!("Microphone resampler error: {}", e)),
-                    }
-                }
-                Err(_linux_err) => {
-                    // Fallback to cpal (lazy host creation avoids touching ALSA when PipeWire succeeds)
-                    let host = cpal::default_host();
-                    match resolve_device(
-                        &host,
-                        self.config.mic_device_name.as_deref(),
-                        find_microphone_device,
-                    ) {
-                        Ok(device) => {
-                            let pool = AudioBufferPool::new(self.config.buffer_capacity);
-                            let (producer, consumer) = pool.split();
-                            match AudioCaptureStream::start(device, producer) {
-                                Ok(capture_stream) => {
-                                    let sample_rate = capture_stream.sample_rate();
-                                    let channels = capture_stream.channels();
-                                    match AudioResampler::new(sample_rate, channels) {
-                                        Ok(resampler) => match SileroVad::new() {
-                                            Ok(vad) => {
-                                                self.mic_stream = Some(capture_stream);
-                                                self.mic_consumer = Some(consumer);
-                                                self.mic_resampler = Some(resampler);
-                                                self.mic_vad = Some(vad);
-                                                mic_started = true;
-                                            }
-                                            Err(e) => last_error = Some(format!("Microphone VAD error: {}", e)),
-                                        },
-                                        Err(e) => last_error = Some(format!("Microphone resampler error: {}", e)),
-                                    }
-                                }
-                                Err(e) => {
-                                    tracing::warn!(target: "ghostboard::audio", "Microphone stream start error: {}, falling back to default mic", e);
-                                    if let Some(def_dev) = host.default_input_device() {
-                                        let pool = AudioBufferPool::new(self.config.buffer_capacity);
-                                        let (producer, consumer) = pool.split();
-                                        if let Ok(capture_stream) = AudioCaptureStream::start(def_dev, producer) {
-                                            let sample_rate = capture_stream.sample_rate();
-                                            let channels = capture_stream.channels();
-                                            if let (Ok(resampler), Ok(vad)) = (AudioResampler::new(sample_rate, channels), SileroVad::new()) {
-                                                self.mic_stream = Some(capture_stream);
-                                                self.mic_consumer = Some(consumer);
-                                                self.mic_resampler = Some(resampler);
-                                                self.mic_vad = Some(vad);
-                                                mic_started = true;
-                                            }
-                                        }
-                                    }
-                                    if !mic_started {
-                                        last_error = Some(format!("Microphone stream start error: {}", e));
-                                    }
-                                }
-                            }
-                        }
-                        Err(e) => {
-                            tracing::warn!(target: "ghostboard::audio", "Microphone device discovery error: {}, falling back to default mic", e);
-                            if let Some(def_dev) = host.default_input_device() {
-                                let pool = AudioBufferPool::new(self.config.buffer_capacity);
-                                let (producer, consumer) = pool.split();
-                                if let Ok(capture_stream) = AudioCaptureStream::start(def_dev, producer) {
-                                    let sample_rate = capture_stream.sample_rate();
-                                    let channels = capture_stream.channels();
-                                    if let (Ok(resampler), Ok(vad)) = (AudioResampler::new(sample_rate, channels), SileroVad::new()) {
-                                        self.mic_stream = Some(capture_stream);
-                                        self.mic_consumer = Some(consumer);
-                                        self.mic_resampler = Some(resampler);
-                                        self.mic_vad = Some(vad);
-                                        mic_started = true;
-                                    }
-                                }
-                            }
-                            if !mic_started {
-                                last_error = Some(format!("Microphone device discovery error: {}", e));
-                            }
-                        }
-                    }
-                }
+            match self.start_mic_stream_only() {
+                Ok(()) => mic_started = true,
+                Err(e) => last_error = Some(e),
             }
         }
 
@@ -679,5 +743,18 @@ mod tests {
         engine.stop();
         assert!(!engine.is_active());
         assert!(!engine.is_running());
+    }
+
+    #[test]
+    fn test_audio_engine_defaults_to_interviewer_loopback_only() {
+        let cfg = AudioEngineConfig::default();
+        assert_eq!(cfg.source, CaptureSource::SystemLoopback);
+
+        let mut engine = AudioEngine::new(cfg);
+        // When not running, switch_source_live updates config cleanly
+        engine.switch_source_live(CaptureSource::Dual).unwrap();
+        assert_eq!(engine.config().source, CaptureSource::Dual);
+        engine.switch_source_live(CaptureSource::SystemLoopback).unwrap();
+        assert_eq!(engine.config().source, CaptureSource::SystemLoopback);
     }
 }

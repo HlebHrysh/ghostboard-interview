@@ -48,7 +48,7 @@ export const Launchpad: React.FC<LaunchpadProps> = ({
     },
     {
       title: 'Звук',
-      desc: audioSource === 'tab' ? 'Вкладка співрозмовника + ваш мікрофон' : "Лише аудіо інтерв'юера",
+      desc: audioSource === 'tab' ? "Лише вкладка інтерв'юера (мікрофон можна увімкнути)" : 'Мікрофон кімнати (динаміки)',
       done: false,
       icon: <Headphones className="h-4 w-4" />,
       action: onSound,

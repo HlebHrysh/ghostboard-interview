@@ -9,8 +9,8 @@ import {
   evaluateSpeechIntent,
   deduplicateSttTranscript,
   accumulateUtteranceSegments,
-  isDanglingThought,
 } from '@/lib/speechIntentGate';
+import { InterviewerTurnAccumulator } from '@/lib/interviewerTurnAccumulator';
 import {
   PatchTargetSlot,
   SpeculativeHookEntry,
@@ -386,7 +386,7 @@ export function getExplainLineErrorMessage(lang?: string): string {
   return 'Unable to generate line explanation right now. Please try again.';
 }
 
-export type ListenIsolationMode = 'interviewer_only' | 'both' | 'mic_only';
+export type ListenIsolationMode = 'interviewer_only' | 'both' | 'both_split' | 'mic_only';
 
 /**
  * Hardware audio isolation guard: when `interviewer_only` is active, immediately calls
@@ -441,6 +441,8 @@ export function useCopilotAI({
   interviewQAsRef.current = interviewQAs;
   const [activeQAId, setActiveQAId] = useState<string | null>(null);
   const activeQAIdRef = useRef<string | null>(null);
+  const [pinnedQAId, setPinnedQAId] = useState<string | null>(null);
+  const pinnedQAIdRef = useRef<string | null>(null);
   const [isCopilotGenerating, setIsCopilotGenerating] = useState(false);
   
   const pendingFragmentsRef = useRef<string[]>([]);
@@ -450,6 +452,14 @@ export function useCopilotAI({
   const lastInterviewerSpeechTimeRef = useRef<number>(0);
   const lastAutoVoiceTriggerTimeRef = useRef<number>(0);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const handleTurnQuestionReadyRef = useRef<(question: string, sourceMessageId?: string) => void>(() => {});
+  const turnAccumulatorRef = useRef<InterviewerTurnAccumulator | null>(null);
+  if (!turnAccumulatorRef.current) {
+    turnAccumulatorRef.current = new InterviewerTurnAccumulator({
+      onQuestionReady: (q, msgId) => handleTurnQuestionReadyRef.current(q, msgId),
+      onNoise: () => abortSpeculativePrefetch(),
+    });
+  }
   const isCopilotGeneratingRef = useRef<boolean>(false);
   const lastQATimestampRef = useRef<number>(0);
   const lastQATextRef = useRef<string>('');
@@ -533,12 +543,41 @@ export function useCopilotAI({
       if (debounceTimerRef.current) clearTimeout(debounceTimerRef.current);
       if (speculativeDebounceRef.current) clearTimeout(speculativeDebounceRef.current);
       if (followUpRetryTimerRef.current) clearTimeout(followUpRetryTimerRef.current);
+      turnAccumulatorRef.current?.reset();
       mainStreamAbortRef.current?.abort();
       speculativeAbortRef.current?.abort();
       refineAbortRef.current?.abort();
       isCopilotGeneratingRef.current = false;
     };
   }, [candidateProfileRef, isConciseRef]);
+
+  const selectQA = useCallback(
+    (qaId: string | null) => {
+      setActiveQAId(qaId);
+      activeQAIdRef.current = qaId;
+      const latestId = interviewQAsRef.current[0]?.id ?? null;
+      if (qaId && latestId && qaId !== latestId) {
+        pinnedQAIdRef.current = qaId;
+        setPinnedQAId(qaId);
+      } else if (!isFrozenRef.current) {
+        pinnedQAIdRef.current = null;
+        setPinnedQAId(null);
+        pendingNewCountRef.current = 0;
+        setPendingNewCount(0);
+      }
+    },
+    [isFrozenRef]
+  );
+
+  const returnToLive = useCallback(() => {
+    pinnedQAIdRef.current = null;
+    setPinnedQAId(null);
+    pendingNewCountRef.current = 0;
+    setPendingNewCount(0);
+    const latestId = interviewQAsRef.current[0]?.id ?? null;
+    setActiveQAId(latestId);
+    activeQAIdRef.current = latestId;
+  }, []);
 
   const abortInFlight = useCallback(() => {
     if (followUpRetryTimerRef.current) {
@@ -870,18 +909,29 @@ export function useCopilotAI({
           item,
           ...(replacedPrematureId ? prev.filter((q) => q.id !== replacedPrematureId) : prev),
         ]);
-        if (isFrozenRef.current) {
+        const isManualHistorical = Boolean(
+          isManualEnter && sourceMessageId && (pinnedQAIdRef.current !== null || isFrozenRef.current)
+        );
+        const isViewLocked = isFrozenRef.current || pinnedQAIdRef.current !== null;
+
+        if (!isManualEnter && isViewLocked) {
           const nextPending = pendingNewCountRef.current + 1;
           pendingNewCountRef.current = nextPending;
           setPendingNewCount(nextPending);
           incrementedPendingForThisQA = true;
-          toast.info(msg.queued(nextPending), {
-            id: 'freeze-queue-toast',
-            duration: 4000,
-          });
+          if (isFrozenRef.current) {
+            toast.info(msg.queued(nextPending), {
+              id: 'freeze-queue-toast',
+              duration: 4000,
+            });
+          }
         } else {
           setActiveQAId(qaId);
           activeQAIdRef.current = qaId;
+          if (isManualHistorical) {
+            pinnedQAIdRef.current = qaId;
+            setPinnedQAId(qaId);
+          }
         }
       } else {
         setInterviewQAs((prev) => prev.map((q) => (q.id === qaId ? item : q)));
@@ -1147,7 +1197,10 @@ export function useCopilotAI({
           body: JSON.stringify({
             action: 'ADD_OR_UPDATE_QA',
             qa: finalQA,
-            activeId: isFrozenRef.current ? activeQAIdRef.current : finalQA.id,
+            activeId:
+              isFrozenRef.current || pinnedQAIdRef.current !== null
+                ? activeQAIdRef.current
+                : finalQA.id,
           }),
         }).catch(() => {});
 
@@ -1268,11 +1321,12 @@ export function useCopilotAI({
     text: string,
     isFinal: boolean,
     speechFinal: boolean,
-    speaker: 'interviewer' | 'candidate' = 'interviewer'
+    speaker: 'interviewer' | 'candidate' = 'interviewer',
+    sourceMessageId?: string
   ) => {
-    if (!text || !text.trim()) return;
+    if (!text || !text.trim()) return null;
     const clean = deduplicateSttTranscript(text.trim());
-    if (!clean) return;
+    if (!clean) return null;
 
     const currentMode: ListenIsolationMode = listenModeRef?.current || 'both';
     if (currentMode === 'interviewer_only' && micStreamRef?.current) {
@@ -1283,11 +1337,11 @@ export function useCopilotAI({
     // Candidate microphone speech is strictly rejected from entering AI question generation!
     if (speaker !== 'interviewer' || currentMode === 'mic_only') {
       if (currentMode === 'interviewer_only') {
-        return;
+        return null;
       }
       // Acoustic Echo Gate: suppress candidate mic bleed if interlocutor had active speech within the last 250ms
       if (Date.now() - lastInterviewerSpeechTimeRef.current <= 250) {
-        return;
+        return null;
       }
       // 🎤 Live Voice Karaoke: match candidate spoken words against active AI pillars
       const activeQA = interviewQAsRef.current.find(
@@ -1326,7 +1380,7 @@ export function useCopilotAI({
           }).catch(() => {});
         }
       }
-      return;
+      return null;
     }
 
     const speechNow = Date.now();
@@ -1341,23 +1395,24 @@ export function useCopilotAI({
       abortInFlight();
     }
 
-    // Avoid duplicate insertions
-    const last = pendingFragmentsRef.current[pendingFragmentsRef.current.length - 1];
-    if (!last || last.toLowerCase() !== clean.toLowerCase()) {
-      pendingFragmentsRef.current.push(clean);
-    }
+    // Feed unified turn accumulator FIRST (always cancels pending settle timers when new tokens arrive)
+    const acc = turnAccumulatorRef.current;
+    const ingestResult = acc
+      ? acc.ingest(clean, isFinal, speechFinal, sourceMessageId, speechNow)
+      : null;
 
-    // Idea #1: Speculative Hook Prefetch Engine during Interim Speech (skip on Free plan to protect 5-question trial quota)
     if (!isFinal && !speechFinal) {
+      // Speculative Hook Prefetch Engine during Interim Speech (skip on Free plan)
       if (userPlanRef?.current === 'free') {
         return null;
       }
-      const normalizedInterim = normalizeTechnicalSpeech(clean);
+      const activePrefix = acc ? accumulateUtteranceSegments([acc.getActiveTurnText()], clean) : clean;
+      const normalizedInterim = normalizeTechnicalSpeech(activePrefix);
       const interimWords = normalizedInterim.split(/\s+/).filter(Boolean);
       if (interimWords.length >= 6 && !isCopilotGeneratingRef.current) {
         const interimEval = evaluateSpeechIntent(
           normalizedInterim,
-          interviewerStoryBufferRef.current,
+          acc?.getStoryContextText(speechNow) || interviewerStoryBufferRef.current,
           200
         );
         if (interimEval.decision === 'TRIGGER_NOW' && interimEval.score >= 50) {
@@ -1382,99 +1437,106 @@ export function useCopilotAI({
       return null;
     }
 
-    if (isFinal || speechFinal) {
-      const now = Date.now();
-      const silenceMs = lastInterviewerChunkTimeRef.current > 0 ? Math.max(0, now - lastInterviewerChunkTimeRef.current) : 250;
-      lastInterviewerChunkTimeRef.current = now;
-
-      // Maintain rolling 30-second context window of unspoken/untriggered interviewer clauses
-      interviewerStoryClausesRef.current = interviewerStoryClausesRef.current.filter(
-        (c) => now - c.timestamp <= 30000
-      );
-      interviewerStoryBufferRef.current = accumulateUtteranceSegments(
-        interviewerStoryClausesRef.current.map((c) => c.text)
-      );
-
-      // If previous buffered clause ended on a dangling conjunction/preposition, merge it into current evaluation
-      const hasBufferedDangling =
-        interviewerStoryBufferRef.current.length > 0 &&
-        isDanglingThought(interviewerStoryBufferRef.current);
-      const utteranceToEvaluate = hasBufferedDangling
-        ? accumulateUtteranceSegments([interviewerStoryBufferRef.current], clean)
-        : clean;
-      const contextForEvaluation = hasBufferedDangling ? '' : interviewerStoryBufferRef.current;
-
-      const evaluation = evaluateSpeechIntent(utteranceToEvaluate, contextForEvaluation, silenceMs);
-
-      // 1. IGNORE_NOISE: Display transcript in Left Dialogue column, but DO NOT trigger /api/ai/dual-stream
-      if (evaluation.decision === 'IGNORE_NOISE') {
-        if (debounceTimerRef.current) {
-          clearTimeout(debounceTimerRef.current);
-          debounceTimerRef.current = null;
-        }
-        abortSpeculativePrefetch();
-        return { decision: 'IGNORE_NOISE' as const, evaluation, guardrailToken: '<<<IGNORE>>>' as const };
-      }
-
-      // 2. WAIT_FOR_COMPLETION: Storytelling or mid-sentence pause -> Append to story buffer and wait
-      if (evaluation.decision === 'WAIT_FOR_COMPLETION') {
-        interviewerStoryClausesRef.current.push({ text: clean, timestamp: now });
-        interviewerStoryBufferRef.current = interviewerStoryClausesRef.current.map((c) => c.text).join(' ');
-        if (debounceTimerRef.current) {
-          clearTimeout(debounceTimerRef.current);
-          debounceTimerRef.current = null;
-        }
-        return { decision: 'WAIT_FOR_COMPLETION' as const, evaluation };
-      }
-
-      // 3. TRIGGER_NOW: Explicit question or prompt -> Immediately trigger /api/ai/dual-stream!
-      if (evaluation.decision === 'TRIGGER_NOW') {
-        const targetQuestion = evaluation.normalizedQuestion || clean;
-        interviewerStoryClausesRef.current = [];
-        interviewerStoryBufferRef.current = '';
-        clearSpeculativeDebounce();
-        if (debounceTimerRef.current) {
-          clearTimeout(debounceTimerRef.current);
-          debounceTimerRef.current = null;
-        }
-
-        if (triggerModeRef.current === 'auto') {
-          const elapsedSinceLastAuto = now - lastAutoVoiceTriggerTimeRef.current;
-          const isShortPauseContinuation =
-            lastQATimestampRef.current > 0 &&
-            now - lastQATimestampRef.current <= 1500 &&
-            interviewQAsRef.current.length > 0 &&
-            mergeContinuationQuestion(interviewQAsRef.current[0].question, targetQuestion).addedConstraint;
-
-          if (isShortPauseContinuation) {
-            pendingFragmentsRef.current = [];
-            abortInFlight();
-          } else if (elapsedSinceLastAuto < 2200 || isCopilotGeneratingRef.current) {
-            // Backpressure: keep only the latest queued question so it runs when current generation/cooldown finishes
-            pendingFragmentsRef.current = [targetQuestion];
-            if (!isCopilotGeneratingRef.current) {
-              const waitMs = Math.max(150, 2200 - elapsedSinceLastAuto);
-              if (followUpRetryTimerRef.current) clearTimeout(followUpRetryTimerRef.current);
-              followUpRetryTimerRef.current = setTimeout(() => {
-                followUpRetryTimerRef.current = null;
-                void processAggregatedQuestion();
-              }, waitMs);
-            }
-            return { decision: 'WAIT_FOR_COMPLETION' as const, evaluation };
-          } else {
-            pendingFragmentsRef.current = [];
-          }
-          lastAutoVoiceTriggerTimeRef.current = now;
-          void processAggregatedQuestion(targetQuestion, false);
-        } else {
-          pendingFragmentsRef.current = [targetQuestion];
-        }
-        return { decision: 'TRIGGER_NOW' as const, evaluation };
-      }
+    // Keep legacy refs mirrored for external readers
+    interviewerStoryBufferRef.current = acc?.getStoryContextText(speechNow) || '';
+    if (acc && triggerModeRef.current === 'enter') {
+      const curr = acc.getActiveTurnText();
+      pendingFragmentsRef.current = curr ? [curr] : [];
     }
 
-    return null;
-  }, [abortInFlight, abortSpeculativePrefetch, clearSpeculativeDebounce, listenModeRef, micStreamRef, startSpeculativeHookPrefetch, userPlanRef]);
+    if (ingestResult?.status === 'accumulating_mid_turn') {
+      // Mid-turn isFinal && !speechFinal: wait for speaker to finish their sentence
+      return {
+        decision: 'WAIT_FOR_COMPLETION' as const,
+        evaluation: {
+          decision: 'WAIT_FOR_COMPLETION' as const,
+          score: 0,
+          normalizedQuestion: acc?.getActiveTurnText() || clean,
+          reason: 'mid_turn_buffering',
+          recommendedWaitMs: 1150,
+        },
+      };
+    }
+
+    const evaluation = ingestResult?.evaluation;
+    if (!evaluation) return null;
+
+    if (evaluation.decision === 'IGNORE_NOISE') {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      abortSpeculativePrefetch();
+      return { decision: 'IGNORE_NOISE' as const, evaluation, guardrailToken: '<<<IGNORE>>>' as const };
+    }
+
+    if (evaluation.decision === 'WAIT_FOR_COMPLETION') {
+      if (debounceTimerRef.current) {
+        clearTimeout(debounceTimerRef.current);
+        debounceTimerRef.current = null;
+      }
+      return { decision: 'WAIT_FOR_COMPLETION' as const, evaluation };
+    }
+
+    return { decision: 'TRIGGER_NOW' as const, evaluation };
+  }, [abortInFlight, abortSpeculativePrefetch, clearSpeculativeDebounce, listenModeRef, micStreamRef, startSpeculativeHookPrefetch, triggerModeRef, userPlanRef]);
+
+  handleTurnQuestionReadyRef.current = (targetQuestion: string, srcMsgId?: string) => {
+    const now = Date.now();
+    interviewerStoryClausesRef.current = [];
+    interviewerStoryBufferRef.current = '';
+    clearSpeculativeDebounce();
+    if (debounceTimerRef.current) {
+      clearTimeout(debounceTimerRef.current);
+      debounceTimerRef.current = null;
+    }
+
+    if (triggerModeRef.current === 'auto') {
+      const elapsedSinceLastAuto = now - lastAutoVoiceTriggerTimeRef.current;
+      const isShortPauseContinuation =
+        lastQATimestampRef.current > 0 &&
+        now - lastQATimestampRef.current <= 1500 &&
+        interviewQAsRef.current.length > 0 &&
+        mergeContinuationQuestion(interviewQAsRef.current[0].question, targetQuestion).addedConstraint;
+
+      if (isShortPauseContinuation) {
+        pendingFragmentsRef.current = [];
+        abortInFlight();
+      } else if (elapsedSinceLastAuto < 2200 || isCopilotGeneratingRef.current) {
+        pendingFragmentsRef.current = [targetQuestion];
+        if (!isCopilotGeneratingRef.current) {
+          const waitMs = Math.max(150, 2200 - elapsedSinceLastAuto);
+          if (followUpRetryTimerRef.current) clearTimeout(followUpRetryTimerRef.current);
+          followUpRetryTimerRef.current = setTimeout(() => {
+            followUpRetryTimerRef.current = null;
+            void processAggregatedQuestion(undefined, false, srcMsgId);
+          }, waitMs);
+        }
+        return;
+      } else {
+        pendingFragmentsRef.current = [];
+      }
+      lastAutoVoiceTriggerTimeRef.current = now;
+      void processAggregatedQuestion(targetQuestion, false, srcMsgId);
+    } else {
+      pendingFragmentsRef.current = [targetQuestion];
+    }
+  };
+
+  const handleUtteranceEnd = useCallback(() => {
+    turnAccumulatorRef.current?.handleUtteranceEnd();
+  }, []);
+
+  const resetTurnState = useCallback(() => {
+    turnAccumulatorRef.current?.reset();
+    pendingFragmentsRef.current = [];
+    interviewerStoryBufferRef.current = '';
+    interviewerStoryClausesRef.current = [];
+    pinnedQAIdRef.current = null;
+    setPinnedQAId(null);
+    pendingNewCountRef.current = 0;
+    setPendingNewCount(0);
+  }, []);
 
   const handleManualEnterTrigger = useCallback((liveTranscript: string) => {
     const msg = getMsg(outputLanguageRef.current);
@@ -1483,12 +1545,15 @@ export function useCopilotAI({
       return;
     }
 
+    const flushed = turnAccumulatorRef.current?.flushManual(liveTranscript) || '';
     const storyTexts = interviewerStoryClausesRef.current.map((c) => c.text);
-    const combinedText = accumulateUtteranceSegments([
-      ...storyTexts,
-      ...pendingFragmentsRef.current,
-      ...(liveTranscript && liveTranscript.trim() ? [liveTranscript.trim()] : []),
-    ]);
+    const combinedText =
+      flushed ||
+      accumulateUtteranceSegments([
+        ...storyTexts,
+        ...pendingFragmentsRef.current,
+        ...(liveTranscript && liveTranscript.trim() ? [liveTranscript.trim()] : []),
+      ]);
 
     if (!combinedText || combinedText.length < 3 || isFillerOrNoise(combinedText)) {
       toast.info(msg.noTranscript, {
@@ -1924,12 +1989,23 @@ export function useCopilotAI({
     [outputLanguageRef]
   );
 
+  const isViewingHistory = Boolean(
+    pinnedQAId && interviewQAs[0]?.id && pinnedQAId !== interviewQAs[0].id
+  );
+
   return {
     interviewQAs,
     setInterviewQAs,
     activeQAId,
     setActiveQAId,
     activeQAIdRef,
+    pinnedQAId,
+    pinnedQAIdRef,
+    isViewingHistory,
+    selectQA,
+    returnToLive,
+    handleUtteranceEnd,
+    resetTurnState,
     isCopilotGenerating,
     isCopilotGeneratingRef,
     pendingFragmentsRef,

@@ -22,12 +22,13 @@ import {
   Zap,
 } from 'lucide-react';
 import type { SttStatus } from '../hooks/useCopilotSession';
-import { LISTEN_MODE_META, LISTEN_MODE_ORDER, startListening } from '../lib/audioSession';
+import { startListening, switchListenModeLive } from '../lib/audioSession';
 import {
   FONT_RANGE,
   OPACITY_RANGE,
   type DesktopSettings,
   type HintLanguage,
+  type ListenMode,
 } from '../lib/desktopSettings';
 import type { AnswerEntry } from '../lib/session';
 import { VuBars } from '../ui/VuMeter';
@@ -121,13 +122,20 @@ export const TopIsland = memo(function TopIsland({
 
   const stopDragMouse = (e: React.MouseEvent) => e.stopPropagation();
 
-  const cycleListenMode = () => {
-    const idx = LISTEN_MODE_ORDER.indexOf(settings.listenMode);
-    const nextMode = LISTEN_MODE_ORDER[(idx + 1) % LISTEN_MODE_ORDER.length];
+  const toggleCandidateVoice = () => {
+    const nextMode: ListenMode = settings.listenMode === 'dual' ? 'interviewer' : 'dual';
     const nextSettings = { ...settings, listenMode: nextMode };
     updateSettings({ listenMode: nextMode });
     if (isAudioActive) {
-      void startListening(nextSettings, nextMode);
+      void switchListenModeLive(nextSettings, nextMode);
+    }
+  };
+
+  const selectPrimarySource = (nextMode: 'interviewer' | 'mic') => {
+    const nextSettings = { ...settings, listenMode: nextMode };
+    updateSettings({ listenMode: nextMode });
+    if (isAudioActive) {
+      void startListening(nextSettings, nextMode, { force: true });
     }
   };
 
@@ -142,7 +150,8 @@ export const TopIsland = memo(function TopIsland({
     updateSettings({ hudFontSize: next });
   };
 
-  const listenMeta = LISTEN_MODE_META[settings.listenMode];
+  const isDual = settings.listenMode === 'dual';
+  const isRoomMic = settings.listenMode === 'mic';
   const ttftMs = activeAnswer?.ttftMs;
   const sttProblem = stt?.status === 'reconnecting' || stt?.status === 'failed';
 
@@ -151,7 +160,7 @@ export const TopIsland = memo(function TopIsland({
       data-tauri-drag-region="true"
       className="h-[38px] min-h-[38px] w-full px-2.5 flex items-center justify-between gap-2 rounded-t-xl border border-white/[0.08] bg-[#09090b]/95 select-none relative z-40 cursor-grab active:cursor-grabbing shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]"
     >
-      {/* NODE 1 (Left): Return to Office + 1-click Audio Channel Switch + Live VU */}
+      {/* NODE 1 (Left): Return to Office + Primary Audio Channel + Accessible "+ Мій голос" Switch */}
       <div
         data-tauri-drag-region="false"
         onMouseDown={stopDragMouse}
@@ -167,27 +176,59 @@ export const TopIsland = memo(function TopIsland({
           <span className="hidden sm:inline">Офіс</span>
         </button>
 
-        <button
-          type="button"
-          onClick={cycleListenMode}
-          title={`Канал: ${listenMeta.badge}. Клік для перемикання`}
-          className="inline-flex h-[26px] items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#111114] px-2 text-[11px] font-medium text-zinc-200 transition-colors hover:border-white/25 cursor-pointer"
+        <div
+          title={
+            isRoomMic
+              ? 'Акустичний режим (мікрофон кімнати)'
+              : 'AI слухає лише співрозмовника (Loopback)'
+          }
+          className="inline-flex h-[26px] items-center gap-1.5 rounded-md border border-white/[0.09] bg-[#111114] px-2 text-[11px] font-medium text-zinc-200"
         >
-          {settings.listenMode === 'interviewer' ? (
-            <Crosshair size={11} className="text-emerald-400" />
-          ) : settings.listenMode === 'dual' ? (
-            <GitMerge size={11} className="text-sky-400" />
-          ) : (
+          {isRoomMic ? (
             <Mic size={11} className="text-amber-400" />
+          ) : (
+            <Crosshair size={11} className="text-emerald-400" />
           )}
-          <span className="hidden md:inline truncate max-w-[82px]">
-            {listenMeta.short}
+          <span className="hidden md:inline truncate max-w-[84px]">
+            {isRoomMic ? 'Кімната' : 'Співрозмовник'}
           </span>
           <VuBars
-            channel={settings.listenMode === 'mic' ? 'candidate' : 'interviewer'}
+            channel={isRoomMic ? 'candidate' : 'interviewer'}
             bars={5}
             tone={isAudioActive ? 'ok' : 'bad'}
           />
+        </div>
+
+        <button
+          type="button"
+          role="switch"
+          aria-checked={isDual}
+          onClick={toggleCandidateVoice}
+          title={
+            isDual
+              ? 'Ваш мікрофон увімкнено: текст «Ви» показується у стрічці, але НІКОЛИ не відправляється в ШІ'
+              : 'Увімкнути ваш голос у чаті («Ви») без відправки в ШІ'
+          }
+          className={`inline-flex h-[26px] items-center gap-1.5 rounded-md border px-2 text-[10.5px] font-medium transition-colors cursor-pointer ${
+            isDual
+              ? 'border-emerald-400/40 bg-emerald-500/15 text-emerald-200 shadow-[inset_0_1px_0_0_rgba(167,243,208,0.18)]'
+              : 'border-white/[0.09] bg-[#111114] text-zinc-400 hover:border-white/25 hover:text-zinc-200'
+          }`}
+        >
+          <GitMerge size={10} className={isDual ? 'text-emerald-300' : 'text-zinc-500'} />
+          <span className="hidden sm:inline">+ Мій голос</span>
+          <span
+            aria-hidden="true"
+            className={`relative inline-flex h-3 w-5 shrink-0 items-center rounded-full p-0.5 transition-colors ${
+              isDual ? 'bg-emerald-400/90' : 'bg-white/15'
+            }`}
+          >
+            <span
+              className={`h-2 w-2 rounded-full bg-[#09090b] shadow-sm transition-transform duration-150 ${
+                isDual ? 'translate-x-2' : 'translate-x-0'
+              }`}
+            />
+          </span>
         </button>
       </div>
 
@@ -321,6 +362,28 @@ export const TopIsland = memo(function TopIsland({
                     {isAudioActive ? 'Mic ON' : 'Mic OFF'}
                   </button>
                 )}
+              </div>
+
+              {/* Source Mode (Loopback vs Room Mic for loudspeakers) */}
+              <div className="flex items-center justify-between gap-2">
+                <span className="text-[11px] text-zinc-300">Джерело співрозмовника</span>
+                <button
+                  type="button"
+                  onClick={() => selectPrimarySource(isRoomMic ? 'interviewer' : 'mic')}
+                  className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-[#09090b] px-2 py-1 text-[11px] font-medium text-white hover:border-white/25 cursor-pointer"
+                >
+                  {isRoomMic ? (
+                    <>
+                      <Mic size={11} className="text-amber-400" />
+                      <span>Кімната (Mic)</span>
+                    </>
+                  ) : (
+                    <>
+                      <Crosshair size={11} className="text-emerald-400" />
+                      <span>Система / Вкладка</span>
+                    </>
+                  )}
+                </button>
               </div>
 
               {/* Language */}

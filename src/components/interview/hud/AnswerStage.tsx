@@ -11,6 +11,7 @@ import {
   ExternalLink,
   Lightbulb,
   MessageCircle,
+  Pin,
   Scale,
   ScrollText,
   Snowflake,
@@ -123,6 +124,7 @@ export interface AnswerStageProps {
   isCapturing: boolean;
   isGenerating: boolean;
   isFrozen: boolean;
+  isViewingHistory?: boolean;
   pendingNewCount: number;
   fontSize: number;
   prompterRef: React.RefObject<HTMLDivElement | null>;
@@ -139,6 +141,7 @@ export interface AnswerStageProps {
   onRepickTab: () => void;
   onSelect: (id: string) => void;
   onUnfreeze: () => void;
+  onReturnToLive?: () => void;
   onRefine: (key: RefineKey) => void;
   onBridge: () => void;
   launchpad: React.ReactNode;
@@ -151,6 +154,7 @@ export const AnswerStage: React.FC<AnswerStageProps> = ({
   isCapturing,
   isGenerating,
   isFrozen,
+  isViewingHistory = false,
   pendingNewCount,
   fontSize,
   prompterRef,
@@ -167,6 +171,7 @@ export const AnswerStage: React.FC<AnswerStageProps> = ({
   onRepickTab,
   onSelect,
   onUnfreeze,
+  onReturnToLive,
   onRefine,
   onBridge,
   launchpad,
@@ -325,6 +330,36 @@ export const AnswerStage: React.FC<AnswerStageProps> = ({
         </button>
       )}
 
+      <AnimatePresence>
+        {!isFrozen && (isViewingHistory || isViewingOld) && (
+          <motion.button
+            type="button"
+            initial={{ opacity: 0, y: -6 }}
+            animate={{ opacity: 1, y: 0 }}
+            exit={{ opacity: 0, y: -6 }}
+            transition={SPRING}
+            onClick={() => (onReturnToLive ? onReturnToLive() : qas[0] && onSelect(qas[0].id))}
+            className="flex w-full cursor-pointer items-center justify-between gap-2 border-b border-emerald-400/25 bg-emerald-950/35 px-4 py-2 text-left text-xs text-emerald-100 transition-colors hover:bg-emerald-950/55"
+          >
+            <span className="flex items-center gap-2 font-semibold">
+              <Pin className="h-3.5 w-3.5 text-emerald-300" />
+              Перегляд Q{activeNumber} з {total} · Авто-стрибки заблоковано
+            </span>
+            <span className="flex items-center gap-2">
+              {pendingNewCount > 0 && (
+                <span className="inline-flex items-center gap-1 rounded-full bg-emerald-400 px-2 py-0.5 font-bold tabular-nums text-zinc-950">
+                  <span className="h-1.5 w-1.5 rounded-full bg-zinc-950 animate-pulse" />
+                  +{pendingNewCount} нових
+                </span>
+              )}
+              <span className="inline-flex items-center gap-1 font-medium text-emerald-300">
+                До ефіру <ArrowRight className="h-3 w-3" />
+              </span>
+            </span>
+          </motion.button>
+        )}
+      </AnimatePresence>
+
       {focusTicker !== null && (
         <div className="flex items-center gap-2 border-b border-white/[0.07] bg-white/[0.03] px-4 py-2 text-xs">
           <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" />
@@ -336,7 +371,7 @@ export const AnswerStage: React.FC<AnswerStageProps> = ({
       {/* ── Body ── */}
       <div
         ref={prompterRef}
-        className="gb-hud-scroll-region custom-scrollbar min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
+        className="gb-hud-scroll-region gb-scroll-fade custom-scrollbar min-h-0 flex-1 overflow-y-auto p-4 sm:p-6"
         style={{ ['--hud-font' as string]: `${fontSize}px` }}
       >
         <AnimatePresence>

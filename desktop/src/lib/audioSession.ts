@@ -104,6 +104,35 @@ export async function stopListening(): Promise<void> {
   }
 }
 
+/**
+ * Live zero-dropout mode toggle: when switching between `interviewer` <-> `dual`
+ * while capture is already running, asks native Rust to attach/detach the candidate mic
+ * without stopping the warm loopback stream.
+ */
+export async function switchListenModeLive(
+  settings: Pick<DesktopSettings, 'listenMode' | 'loopbackDevice' | 'micDevice' | 'sttLanguage'>,
+  nextMode: ListenMode
+): Promise<AudioStatus> {
+  const prev = readStoredStatus();
+  const isHotToggle =
+    Boolean(prev?.ok) &&
+    ((prev?.mode === 'interviewer' && nextMode === 'dual') ||
+      (prev?.mode === 'dual' && nextMode === 'interviewer'));
+
+  if (!isHotToggle) {
+    return startListening(settings, nextMode, { force: true });
+  }
+
+  const meta = LISTEN_MODE_META[nextMode];
+  const loopbackDevice = settings.loopbackDevice;
+  const micDevice = nextMode === 'interviewer' ? null : settings.micDevice;
+  const sig = JSON.stringify([nextMode, loopbackDevice, micDevice, settings.sttLanguage]);
+  await setListenMode(meta.native).catch(() => meta.native);
+  const status: AudioStatus = { ok: true, mode: nextMode, at: Date.now(), sig };
+  persistStatus(status);
+  return status;
+}
+
 function readStoredStatus(): AudioStatus | null {
   try {
     const raw = localStorage.getItem(AUDIO_STATUS_KEY);

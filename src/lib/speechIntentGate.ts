@@ -22,7 +22,7 @@ export interface IntentEvaluation {
 }
 
 const NOISE_OR_GREETING_RE =
-  /^(?:(?:привіт|привіт усім|добрий день|доброго дня|вітаю|алло|раз два|як чути|як мене чути|чи добре чути|зараз розшарю|секунду|угу|ага|так-так|окей|добре|дякую|hello|hi there|can you hear me|let me share|one second|uh huh|yeah|okay|thanks|здравствуйте|привет|как слышно)[\s!.,?]*)+$/i;
+  /^(?:(?:привіт|привіт усім|добрий день|доброго дня|вітаю|алло|раз два|як чути|як мене чути|чи добре чути|зараз розшарю|секунду|угу|ага|так-так|окей|ок|добре|зрозуміло|гаразд|дякую|hello|hi there|can you hear me|let me share|one second|uh huh|yeah|okay|ok|got it|sounds good|makes sense|thank you|thanks|здравствуйте|привет|как слышно|понятно|хорошо|ладно|спасибо)[\s!.,?]*)+$/i;
 
 const WEBINAR_CHATTER_RE =
   /(?:^|[\s.,!?])(вітаю всіх на нашому вебінарі|сьогодні на стрімі|підписуйтесь на канал|пишіть плюсики в чат|поставте плюс у чаті|запис вебінару буде|поки всі збираються|напишіть у чаті з якого ви міста|welcome everyone to today's webinar|drop a plus in the chat|don't forget to like and subscribe|while we wait for others to join|recording will be sent after the webinar|type in the chat where you are joining from|всем привет на нашем вебинаре|поставьте плюсики в чат|подписывайтесь на канал|запись эфира будет доступна)(?:$|[\s.,!?])/i;
@@ -30,11 +30,20 @@ const WEBINAR_CHATTER_RE =
 const STORYTELLING_FIRST_PERSON_RE =
   /(?:^|[\s.,!?])(у нашій компанії|в нашій команді|ми в компанії|ми зараз робимо|наш продукт|наш клієнт|я працюю в|сьогодні ми поговоримо|план нашої співбесіди|давайте я розповім про нас|in our company|our team builds|we are currently working on|let me tell you about our|today we will cover|в нашей компании|мы в команде|сейчас я расскажу о нас)(?:$|[\s.,!?])/i;
 
+export const PREMISE_SETUP_RE =
+  /(?:^|[.!;—:\n]\s*)(?:(?:а|ну|окей|ок|добре|ладно|так|so|okay|ok|well|alright|now)[\s,]+)?(уяви(?:\s+собі)?(?:\s*,?\s*що)?|припустимо(?:\s*,?\s*що)?|скажімо(?:\s*,?\s*у\s+нас)?|нехай(?:\s+у\s+нас)?|представь(?:\s+себе)?(?:\s*,?\s*что)?|допустим(?:\s*,?\s*что|\s+у\s+нас)?|скажем(?:\s*,?\s*у\s+нас)?|imagine(?:\s+that|\s+we\s+have|\s+a)?|suppose(?:\s+we\s+have|\s+that)?|let's\s+say(?:\s+we\s+have)?|given\s+that)(?:$|[\s.,!?;])/i;
+
+const DECLARATIVE_NON_QUESTION_RE =
+  /(?:^|[.!;—:\n]\s*)(?:(?:а|ну|окей|ок|добре|ладно|так|so|okay|ok|well|alright|now)[\s,]+)?(як я (?:вже )?казав|як ви знаєте|як ти знаєш|як бачиш|як бачите|як правило|що стосується|у нас є|у нас в|ми використовуємо|ми працюємо|ми перейшли на|ми розгорнули|зараз я покажу|я покажу|давай подивимось|давайте перейдемо|окей[, ]+зрозуміло|добре[, ]+дякую|уяви(?:\s+собі)?(?:\s*,?\s*що)?|припустимо(?:\s*,?\s*що)?|скажімо(?:\s*,?\s*у\s+нас)?|как я (?:уже )?говорил|как вы знаете|как ты знаешь|как видишь|как правило|что касается|у нас есть|мы используем|мы работаем|мы переехали на|мы развернули|я сейчас покажу|сейчас покажу|давай посмотрим|давайте перейдем|давайте перейдём|окей[, ]+понятно|хорошо[, ]+спасибо|представь(?:\s+себе)?(?:\s*,?\s*что)?|допустим(?:\s*,?\s*что|\s+у\s+нас)?|as i (?:mentioned|said)|as you know|usually we|we use|we are using|we migrated to|we have a|our stack is|our architecture|let me show you|let me explain|i will show you|i'm going to show|let's move on to|okay[, ]+got it|sounds good|makes sense|imagine(?:\s+that|\s+we\s+have)?|suppose(?:\s+we\s+have|\s+that)?|let's\s+say(?:\s+we\s+have)?)(?:$|[\s.,!?;])/i;
+
+const DECLARATIVE_SUBJECT_OR_VERB_RE =
+  /(?:^|[\s.,!?])(я|ми|ти|ви|він|вона|вони|у нас|у мене|наш|наша|наше|наші|цей|ця|це|мы|вы|он|она|они|у меня|наш|наша|наше|наши|этот|эта|это|i|i'm|we|we're|we've|my|our|ours|they|their|he|she|it's|that's|this|that|використову\S*|працю\S*|розробля\S*|перейшли|розгорнули|будуємо|маємо|использу\S*|работа\S*|разрабатыва\S*|переехали|развернули|строим|имеем|use|using|used|work|working|built|build|migrated|moved|deployed|have|has|had|are|were|is)(?:$|[\s.,!?])/i;
+
 const DANGLING_ENDING_RE =
   /(?:^|\s)(і|й|та|або|чи|але|проте|однак|тому|тому що|бо|оскільки|якщо|коли|щоб|хоча|який|яка|яке|які|про|для|на|в|у|з|із|зі|від|до|за|під|над|між|через|при|це все-таки|основна|наприклад|тобто|буде|будет|will be|and|or|but|because|since|although|though|while|if|when|where|that|which|with|without|for|to|in|into|on|of|from|by|about|as|such as|like|whether|и|или|но|однако|потому|потому что|так как|если|когда|чтобы|хотя|который|которая|которое|которые|о|об|во|со|из|от|под|между|например|то есть)\s*[.,…-]*$/i;
 
 const QUESTION_OPENER_RE =
-  /(?:^|[.!;]\s*)(як|чому|навіщо|що таке|що буде|що це|а чому|а як|а які|які мінуси|які плюси|у чому різниця|в чому різниця|яка різниця|чим відрізняється|як працює|як влаштований|як би ти|як би ви|для чого|коли використовувати|розкажи|розкажіть|поясни|поясніть|назви|назвіть|наведи|наведіть|опиши|опишіть|порівняй|спроектуй|напиши|напишіть|how\b|why\b|what is\b|what are\b|what happens\b|what's the difference\b|explain\b|describe\b|tell me\b|walk me through\b|compare\b|design\b|implement\b|write\b|show\b|when would you\b|как|почему|зачем|что такое|что будет|что это|а какие|какие минусы|какие плюсы|в чем разница|в чём разница|чем отличается|как работает|как устроен|как бы ты|как бы вы|для чего|когда использовать|расскажи|расскажите|объясни|объясните|приведи|приведите|сравни|спроектируй|назови|назовите|опиши|напиши)(?:$|[\s.,!?;])/i;
+  /(?:^|[.!;—:\n]\s*)(?:(?:а|ну|окей|ок|добре|ладно|так|so|okay|ok|well|alright|now|next)[\s,]+){0,2}(як\s+(?:ти|ви|би|це|саме|можна|працю\S*|влаштова\S*|виріш\S*|реалізу\S*|оптимізу\S*|забезпеч\S*|організу\S*|відбува\S*|перевір\S*|тестува\S*|зберіга\S*|масштабу\S*|налашту\S*|поводиться)|чому|навіщо|що\s+таке|що\s+буде|що\s+це|що\s+означає|що\s+відбувається|а\s+чому|а\s+як|а\s+які|які\s+мінуси|які\s+плюси|які\s+переваги|які\s+недоліки|у\s+чому\s+різниця|в\s+чому\s+різниця|яка\s+різниця|чим\s+відрізня\S*|для\s+чого|коли\s+використовувати|розкажи|розкажіть|розповіси|поясни|поясніть|назви|назвіть|наведи|наведіть|опиши|опишіть|порівняй|порівняйте|спроектуй|спроектуйте|спроєктуй|спроєктуйте|напиши|напишіть|чи\s+можеш|чи\s+можете|чи\s+знаєш|чи\s+знаєте|чи\s+використовував|чи\s+працював|how\s+(?:does|do|did|would|can|could|should|will|is|are|to|many|much|long|far|about|you|we)\b|how's\b|why\b|what\s+(?:is|are|happens|does|do|would)\b|what's(?:\s+the\s+difference)?\b|explain\b|describe\b|tell\s+me\b|walk\s+me\s+through\b|compare\b|design\b|implement\b|write\b|show\b|when\s+(?:would\s+you|do\s+you|should)\b|can\s+you\b|could\s+you\b|would\s+you\b|как\s+(?:ты|вы|бы|это|именно|можно|работа\S*|устроен\S*|решить|реализовать|оптимизировать|обеспечить|организовать|происходит|проверить|тестировать|хранить|масштабировать|настроить|себя\s+ведёт|себя\s+ведет)|почему|зачем|что\s+такое|что\s+будет|что\s+это|что\s+означает|что\s+происходит|а\s+почему|а\s+как|а\s+какие|какие\s+минусы|какие\s+плюсы|какие\s+преимущества|какие\s+недостатки|в\s+чем\s+разница|в\s+чём\s+разница|какая\s+разница|чем\s+отлича\S*|для\s+чего|когда\s+использовать|расскажи|расскажите|объясни|объясните|приведи|приведите|сравни|сравните|спроектируй|спроектируйте|назови|назовите|опиши|опишите|напиши|напишите)(?:$|[\s.,!?;])/i;
 
 const QUESTION_ANYWHERE_RE =
   /(?:^|[\s.,!?])(як ти вважаєш|як ви вважаєте|чи використовував|чи працював|чи знаєш|що думаєш про|які мінуси|які плюси|плюси і мінуси|плюси та мінуси|покажи код|що буде якщо|а якщо|напиши код|what do you think|have you used|have you worked with|do you know|how do you handle|how does .* work|write code|show code|pros and cons|trade-offs|как ты думаешь|работал ли ты|использовал ли|в чём разница|в чем разница|чем отличается|плюсы и минусы|какие плюсы|какие минусы|покажи код|что будет если|а если)(?:$|[\s.,!?])/i;
@@ -206,13 +215,21 @@ export function evaluateSpeechIntent(
     };
   }
 
+  const sentences = text.split(/(?<=[.?!])\s+/).filter(Boolean);
   const hasQuestionMark = text.includes('?');
   const endsWithQuestionMark = text.endsWith('?');
-  const hasQuestionOpener = QUESTION_OPENER_RE.test(text);
+  const hasQuestionOpener = sentences.some(
+    (s) => QUESTION_OPENER_RE.test(s) && !PREMISE_SETUP_RE.test(s.split(',')[0] || s)
+  ) || QUESTION_OPENER_RE.test(text);
   const hasQuestionAnywhere = QUESTION_ANYWHERE_RE.test(text);
   const isShortFollowUp = SHORT_FOLLOW_UP_RE.test(text);
   const hasTechKeyword = TECH_TOPIC_RE.test(text);
   const isStorytelling = STORYTELLING_FIRST_PERSON_RE.test(text);
+  const isPremiseSetup = PREMISE_SETUP_RE.test(text);
+  const isDeclarative =
+    DECLARATIVE_NON_QUESTION_RE.test(text) &&
+    !sentences.some((s) => s.includes('?') || QUESTION_OPENER_RE.test(s) || QUESTION_ANYWHERE_RE.test(s));
+  const hasDeclarativeSubjectOrVerb = DECLARATIVE_SUBJECT_OR_VERB_RE.test(text);
   const endsWithDanglingWord = DANGLING_ENDING_RE.test(text);
 
   // Strict dangling clause guardrail: buffer any segment ending on a dangling conjunction/preposition
@@ -223,6 +240,17 @@ export function evaluateSpeechIntent(
       normalizedQuestion: text,
       reason: 'dangling_clause',
       recommendedWaitMs: 1200,
+    };
+  }
+
+  // Non-question declarative remarks or open setup premises (no question clause yet) -> buffer as context
+  if (isDeclarative && !hasQuestionMark && !hasQuestionAnywhere) {
+    return {
+      decision: 'WAIT_FOR_COMPLETION',
+      score: -15,
+      normalizedQuestion: text,
+      reason: isPremiseSetup ? 'premise_setup' : 'declarative_statement',
+      recommendedWaitMs: 1600,
     };
   }
 
@@ -238,7 +266,7 @@ export function evaluateSpeechIntent(
   if (isStorytelling && !hasQuestionMark && !hasQuestionOpener && !hasQuestionAnywhere) score -= 50;
   if (wordCount < 2 && !hasTechKeyword && !isShortFollowUp) score -= 40;
 
-  // Case A: Clear question, short follow-up, or explicit technical prompt -> FIRE IMMEDIATELY (<300ms)!
+  // Case A: Clear question, short follow-up, or explicit technical prompt -> FIRE!
   if (
     score >= 45 ||
     isShortFollowUp ||
@@ -256,8 +284,18 @@ export function evaluateSpeechIntent(
     };
   }
 
-  // Case B: Short standalone tech concept spoken after brief pause (<300ms: e.g. "Event Loop у JavaScript", "Індекси в Postgres")
-  if (hasTechKeyword && wordCount >= 2 && wordCount <= 8 && !isStorytelling && !endsWithDanglingWord && silenceMs >= 250) {
+  // Case B: Pure bare standalone tech concept spoken after silence >= 350ms
+  // (e.g. "PostgreSQL MVCC vacuum", NOT "У нас React і TypeScript" or "Ми використовуємо Redis")
+  if (
+    hasTechKeyword &&
+    wordCount >= 2 &&
+    wordCount <= 5 &&
+    !isStorytelling &&
+    !isDeclarative &&
+    !hasDeclarativeSubjectOrVerb &&
+    !endsWithDanglingWord &&
+    silenceMs >= 350
+  ) {
     return {
       decision: 'TRIGGER_NOW',
       score: score + 25,
@@ -272,7 +310,13 @@ export function evaluateSpeechIntent(
     decision: 'WAIT_FOR_COMPLETION',
     score,
     normalizedQuestion: text,
-    reason: isStorytelling ? 'interviewer_storytelling' : endsWithDanglingWord ? 'dangling_clause' : 'no_question_intent_yet',
+    reason: isStorytelling
+      ? 'interviewer_storytelling'
+      : isPremiseSetup
+      ? 'premise_setup'
+      : endsWithDanglingWord
+      ? 'dangling_clause'
+      : 'no_question_intent_yet',
     recommendedWaitMs: endsWithDanglingWord ? 1200 : 1600,
   };
 }
@@ -282,19 +326,43 @@ export function evaluateSpeechIntent(
  * in the last 1-2 sentences, extract the question plus concise context so Gemini answers the question, not the story.
  */
 export function extractFocusedQuestion(latestChunk: string, rollingContext = ''): string {
-  const combined = `${rollingContext} ${latestChunk}`.replace(/\s+/g, ' ').trim();
+  const cleanLatest = latestChunk.trim();
+  if (!cleanLatest) return '';
+
+  let cleanRolling = rollingContext.trim();
+  if (cleanRolling && cleanRolling.toLowerCase().endsWith(cleanLatest.toLowerCase())) {
+    cleanRolling = cleanRolling.slice(0, cleanRolling.length - cleanLatest.length).trim();
+  }
+
+  const combined = cleanRolling
+    ? `${/[.?!;:]$/.test(cleanRolling) ? cleanRolling : `${cleanRolling}.`} ${cleanLatest}`
+        .replace(/\s+/g, ' ')
+        .trim()
+    : cleanLatest;
   const sentences = combined.split(/(?<=[.?!])\s+/).filter(Boolean);
-  if (sentences.length <= 2) return latestChunk.trim();
+  if (sentences.length <= 2) {
+    if (cleanRolling && sentences.length === 2 && PREMISE_SETUP_RE.test(sentences[0])) {
+      return `${sentences[0]} ${cleanLatest}`.trim();
+    }
+    return cleanLatest;
+  }
 
   // Find the last sentence(s) that contain a question or imperative opener
   for (let i = sentences.length - 1; i >= Math.max(0, sentences.length - 3); i--) {
     const s = sentences[i];
     if (s.includes('?') || QUESTION_OPENER_RE.test(s) || QUESTION_ANYWHERE_RE.test(s)) {
       const prefixContext = sentences.slice(Math.max(0, i - 1), i).join(' ');
+      if (
+        prefixContext &&
+        (STORYTELLING_FIRST_PERSON_RE.test(prefixContext) || DECLARATIVE_NON_QUESTION_RE.test(prefixContext)) &&
+        !PREMISE_SETUP_RE.test(prefixContext)
+      ) {
+        return sentences.slice(i).join(' ').trim();
+      }
       return prefixContext ? `${prefixContext} ${sentences.slice(i).join(' ')}`.trim() : sentences.slice(i).join(' ').trim();
     }
   }
-  return latestChunk.trim();
+  return cleanLatest;
 }
 
 // ---------------------------------------------------------------------------

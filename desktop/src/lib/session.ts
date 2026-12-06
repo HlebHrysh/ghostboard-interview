@@ -357,10 +357,15 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
         },
         messageId
       );
+      const askedMessageIdx = action.messageId
+        ? next.messages.findIndex((m) => m.id === action.messageId)
+        : -1;
+      const isHistoricalAsk =
+        askedMessageIdx >= 0 && askedMessageIdx < next.messages.length - 1;
       return {
         ...next,
-        viewAnswerId: null,
-        paused: false,
+        viewAnswerId: isHistoricalAsk ? action.answerId : null,
+        paused: isHistoricalAsk ? next.paused : false,
         pendingAsk: action.source === 'screen' ? null : { answerId: action.answerId, at: action.ts },
       };
     }
@@ -438,8 +443,18 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       return { ...state, answers, pendingAsk: null };
     }
 
-    case 'select':
-      return { ...state, viewAnswerId: action.answerId, paused: action.answerId === null ? false : state.paused };
+    case 'select': {
+      const latest = state.answers[state.answers.length - 1];
+      const nextViewId =
+        action.answerId && latest && action.answerId === latest.id && !state.paused
+          ? null
+          : action.answerId;
+      return {
+        ...state,
+        viewAnswerId: nextViewId,
+        paused: action.answerId === null ? false : state.paused,
+      };
+    }
 
     case 'togglePause': {
       if (state.paused) return { ...state, paused: false, viewAnswerId: null };

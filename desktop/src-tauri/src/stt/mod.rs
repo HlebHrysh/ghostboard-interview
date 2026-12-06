@@ -4,7 +4,10 @@ pub mod normalizer;
 use crate::ipc::events::HudEvent;
 use crate::stt::deepgram::{DeepgramClient, TranscriptToken};
 use crate::stt::normalizer::normalize_technical_speech;
-use std::sync::Arc;
+use std::sync::{
+    atomic::{AtomicBool, Ordering},
+    Arc,
+};
 use tokio::sync::{mpsc, Mutex};
 
 /// Unified STT Orchestrator coordinating Deepgram WebSocket streaming,
@@ -13,6 +16,8 @@ use tokio::sync::{mpsc, Mutex};
 pub struct SttOrchestrator {
     interlocutor_client: Arc<Mutex<Option<DeepgramClient>>>,
     candidate_client: Arc<Mutex<Option<DeepgramClient>>>,
+    candidate_enabled: Arc<AtomicBool>,
+    raw_tx: Arc<Mutex<Option<mpsc::Sender<TranscriptToken>>>>,
     transcript_tx: mpsc::Sender<TranscriptToken>,
     status_tx: std::sync::Mutex<Option<mpsc::UnboundedSender<HudEvent>>>,
     current_language: Arc<Mutex<String>>,
@@ -27,6 +32,8 @@ impl SttOrchestrator {
         Self {
             interlocutor_client: Arc::new(Mutex::new(None)),
             candidate_client: Arc::new(Mutex::new(None)),
+            candidate_enabled: Arc::new(AtomicBool::new(false)),
+            raw_tx: Arc::new(Mutex::new(None)),
             transcript_tx,
             status_tx: std::sync::Mutex::new(None),
             current_language: Arc::new(Mutex::new("multi".to_string())),
@@ -134,22 +141,41 @@ impl SttOrchestrator {
         )
         .await?;
 
-        // 2. Connect Candidate STT stream (tagged "candidate")
-        let candidate_client =
-            match DeepgramClient::connect_supervised_shared(self.shared_key.clone(), Some(url_to_use), "candidate", raw_tx, sink).await {
+        // 2. Store raw_tx so candidate STT can also be opened/closed live on mode switch
+        {
+            let mut tx_lock = self.raw_tx.lock().await;
+            *tx_lock = Some(raw_tx.clone());
+        }
+
+        // 3. Connect Candidate STT stream ONLY when candidate self-voice mode is enabled
+        let candidate_client = if self.candidate_enabled.load(Ordering::SeqCst) {
+            match DeepgramClient::connect_supervised_shared(
+                self.shared_key.clone(),
+                Some(url_to_use),
+                "candidate",
+                raw_tx,
+                sink,
+            )
+            .await
+            {
                 Ok(c) => Some(c),
                 Err(e) => {
                     tracing::warn!(target: "ghostboard::stt", "Candidate STT connection fallback: {}", e);
                     None
                 }
-            };
+            }
+        } else {
+            None
+        };
 
         // Task reading raw tokens from Deepgram and applying technical phonetic normalization
         let out_tx = self.transcript_tx.clone();
         tokio::spawn(async move {
             while let Some(mut token) = raw_rx.recv().await {
-                // Apply developer speech normalization rules
-                token.text = normalize_technical_speech(&token.text);
+                if !token.utterance_end && !token.text.is_empty() {
+                    // Apply developer speech normalization rules
+                    token.text = normalize_technical_speech(&token.text);
+                }
                 if out_tx.send(token).await.is_err() {
                     break;
                 }
@@ -160,9 +186,9 @@ impl SttOrchestrator {
             let mut lock = self.interlocutor_client.lock().await;
             *lock = Some(interlocutor_client);
         }
-        if let Some(cand) = candidate_client {
+        {
             let mut lock = self.candidate_client.lock().await;
-            *lock = Some(cand);
+            *lock = candidate_client;
         }
         {
             let mut url_lock = self.active_url.lock().await;
@@ -170,6 +196,54 @@ impl SttOrchestrator {
         }
 
         Ok(())
+    }
+
+    /// Dynamically enables or disables the candidate STT socket without tearing down
+    /// the warm interlocutor WebSocket stream.
+    pub async fn set_candidate_enabled(&self, enabled: bool) -> Result<(), String> {
+        self.candidate_enabled.store(enabled, Ordering::SeqCst);
+        if !enabled {
+            let mut lock = self.candidate_client.lock().await;
+            *lock = None;
+            return Ok(());
+        }
+
+        let already_open = self.candidate_client.lock().await.is_some();
+        if already_open {
+            return Ok(());
+        }
+
+        let raw_tx_opt = self.raw_tx.lock().await.clone();
+        let active_url_opt = self.active_url.lock().await.clone();
+        let has_key = !match self.shared_key.read() {
+            Ok(g) => g.is_empty(),
+            Err(p) => p.into_inner().is_empty(),
+        };
+        if let (Some(raw_tx), Some(url), true) = (raw_tx_opt, active_url_opt, has_key) {
+            let sink = self.status_sink();
+            match DeepgramClient::connect_supervised_shared(
+                self.shared_key.clone(),
+                Some(&url),
+                "candidate",
+                raw_tx,
+                sink,
+            )
+            .await
+            {
+                Ok(client) => {
+                    let mut lock = self.candidate_client.lock().await;
+                    *lock = Some(client);
+                }
+                Err(e) => {
+                    tracing::warn!(target: "ghostboard::stt", "Live enable candidate STT failed: {}", e);
+                }
+            }
+        }
+        Ok(())
+    }
+
+    pub fn is_candidate_enabled(&self) -> bool {
+        self.candidate_enabled.load(Ordering::SeqCst)
     }
 
     /// Dynamically switches the active STT listening language ("multi", "uk", "ru", "en").
@@ -283,6 +357,8 @@ impl SttOrchestrator {
         *int_lock = None;
         let mut cand_lock = self.candidate_client.lock().await;
         *cand_lock = None;
+        let mut tx_lock = self.raw_tx.lock().await;
+        *tx_lock = None;
         let mut url_lock = self.active_url.lock().await;
         *url_lock = None;
     }
@@ -336,5 +412,16 @@ mod tests {
 
         orchestrator.set_custom_stack(None).await;
         assert_eq!(orchestrator.get_custom_stack().await, None);
+    }
+
+    #[tokio::test]
+    async fn test_stt_orchestrator_candidate_enabled_default_false() {
+        let (tx, _rx) = mpsc::channel(10);
+        let orchestrator = SttOrchestrator::new(tx);
+        assert!(!orchestrator.is_candidate_enabled());
+        orchestrator.set_candidate_enabled(true).await.unwrap();
+        assert!(orchestrator.is_candidate_enabled());
+        orchestrator.set_candidate_enabled(false).await.unwrap();
+        assert!(!orchestrator.is_candidate_enabled());
     }
 }

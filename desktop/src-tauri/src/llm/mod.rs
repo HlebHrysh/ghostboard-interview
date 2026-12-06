@@ -150,6 +150,12 @@ impl LlmOrchestrator {
         eot.get_sliding_context()
     }
 
+    /// Clears pending unfinished EoT buffer without discarding 90s sliding context.
+    pub async fn reset_eot_pending(&self) {
+        let mut eot = self.eot_detector.lock().await;
+        eot.reset_pending();
+    }
+
     /// Cancels any in-flight speculative LLM generation immediately.
     /// Called when the interlocutor resumes speaking within 1.5s of question detection.
     pub async fn abort_in_flight(&self) {

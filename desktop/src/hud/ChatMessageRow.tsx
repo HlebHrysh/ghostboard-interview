@@ -30,11 +30,22 @@ export const ChatMessageRow = memo(function ChatMessageRow({
     <div
       data-tauri-drag-region="false"
       onMouseDown={(e) => e.stopPropagation()}
-      onClick={() => onSelect(message)}
-      className={`group relative rounded-xl border p-3 transition-colors duration-150 cursor-pointer select-text ${
-        isSelected
-          ? 'border-emerald-500/45 bg-[#15181b] shadow-[inset_0_1px_0_0_rgba(167,243,208,0.18)]'
-          : 'border-white/[0.07] bg-[#111114] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] hover:border-white/20 hover:bg-[#15151a]'
+      onClick={
+        isCandidate
+          ? undefined
+          : () => {
+              if (typeof window !== 'undefined' && window.getSelection()?.toString().trim()) {
+                return;
+              }
+              onSelect(message);
+            }
+      }
+      className={`group relative rounded-xl border p-3 transition-colors duration-150 select-text ${
+        isCandidate
+          ? 'ml-3 cursor-default border-emerald-500/20 bg-emerald-500/[0.04] shadow-[inset_0_1px_0_0_rgba(167,243,208,0.08)]'
+          : isSelected
+            ? 'cursor-pointer border-emerald-500/45 bg-[#15181b] shadow-[inset_0_1px_0_0_rgba(167,243,208,0.18)]'
+            : 'cursor-pointer border-white/[0.07] bg-[#111114] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] hover:border-white/20 hover:bg-[#15151a]'
       }`}
     >
       {/* Header: Speaker badge, timestamp & linked answer number */}
@@ -51,15 +62,15 @@ export const ChatMessageRow = memo(function ChatMessageRow({
           >
             <span
               className={`h-1.5 w-1.5 rounded-full shrink-0 ${
-                isInterviewer ? 'bg-emerald-400' : isCandidate ? 'bg-zinc-400' : 'bg-zinc-300'
+                isInterviewer ? 'bg-emerald-400' : isCandidate ? 'bg-emerald-300/80' : 'bg-zinc-300'
               }`}
             />
-            {isInterviewer ? "Інтерв'юер" : isCandidate ? 'Ви' : 'Вручну'}
+            {isInterviewer ? "Інтерв'юер" : isCandidate ? 'Ви · не в ШІ' : 'Вручну'}
           </span>
           <span className="text-[10px] font-mono tabular-nums text-zinc-500">{timeStr}</span>
         </div>
 
-        {answer && (
+        {answer && !isCandidate && (
           <span
             className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-mono font-medium tabular-nums ${
               isSelected
@@ -76,14 +87,14 @@ export const ChatMessageRow = memo(function ChatMessageRow({
       {/* Transcript utterance */}
       <p
         className={`text-[12.5px] leading-relaxed break-words antialiased ${
-          isCandidate ? 'text-zinc-400 italic' : 'text-zinc-100 font-medium'
+          isCandidate ? 'text-emerald-100/80' : 'text-zinc-100 font-medium'
         }`}
       >
         {message.text}
       </p>
 
-      {/* Direct Ask action if no answer yet */}
-      {!answer && (
+      {/* Direct Ask action only for interlocutor/manual utterances without an answer yet */}
+      {!answer && !isCandidate && (
         <div className="mt-2 flex justify-end border-t border-white/[0.05] pt-1.5">
           <button
             type="button"

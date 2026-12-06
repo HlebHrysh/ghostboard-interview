@@ -78,6 +78,7 @@ interface UseAudioCaptureOptions {
   triggerModeRef: React.MutableRefObject<'auto' | 'enter'>;
   userPlanRef: React.MutableRefObject<'free' | 'pro' | 'lifetime'>;
   onLiveTranscript: (text: string, isFinal: boolean, speechFinal: boolean, speaker?: 'interviewer' | 'candidate') => void;
+  onUtteranceEnd?: () => void;
   setShowTrialLimitModal: (val: boolean) => void;
   sessionDuration: number;
   setSessionDuration: (val: number) => void;
@@ -91,6 +92,7 @@ export function useAudioCapture({
   triggerModeRef,
   userPlanRef,
   onLiveTranscript,
+  onUtteranceEnd,
   setShowTrialLimitModal,
   sessionDuration,
   setSessionDuration,
@@ -118,11 +120,11 @@ export function useAudioCapture({
   const [audioSource, setAudioSourceState] = useState<'tab' | 'mic'>('tab');
   const audioSourceRef = useRef<'tab' | 'mic'>('tab');
 
-  // Strict Audio Channel Isolation mode: interviewer_only | both_split | mic_only
-  const [audioMode, setAudioModeState] = useState<AudioCaptureMode>('both_split');
-  const audioModeRef = useRef<AudioCaptureMode>('both_split');
+  // Strict Audio Channel Isolation mode: always starts on 'interviewer_only' (mic off, display-only when enabled)
+  const [audioMode, setAudioModeState] = useState<AudioCaptureMode>('interviewer_only');
+  const audioModeRef = useRef<AudioCaptureMode>('interviewer_only');
 
-  const setAudioMode = useCallback((mode: AudioCaptureMode) => {
+  const setAudioMode = useCallback(async (mode: AudioCaptureMode) => {
     setAudioModeState(mode);
     audioModeRef.current = mode;
     try {
@@ -132,8 +134,25 @@ export function useAudioCapture({
       tabCaptureRef.current?.disableMicrophone();
       setCandidateVolume(0);
       setCandidateLiveTranscript('');
+      return true;
     }
+    if (mode === 'both_split' && isCapturingRef.current && tabCaptureRef.current) {
+      const ok = await tabCaptureRef.current.enableMicrophone();
+      if (!ok) {
+        setAudioModeState('interviewer_only');
+        audioModeRef.current = 'interviewer_only';
+        toast.warning('Не вдалося увімкнути мікрофон. Перевірте дозволи браузера.');
+        return false;
+      }
+    }
+    return true;
   }, []);
+
+  const toggleCandidateMic = useCallback(async () => {
+    const next: AudioCaptureMode =
+      audioModeRef.current === 'both_split' ? 'interviewer_only' : 'both_split';
+    return setAudioMode(next);
+  }, [setAudioMode]);
 
   const setAudioSource = useCallback((src: 'tab' | 'mic') => {
     setAudioSourceState(src);
@@ -141,7 +160,12 @@ export function useAudioCapture({
     try {
       localStorage.setItem('ghostboard_audio_source', src);
     } catch {}
-  }, []);
+    if (src === 'mic') {
+      void setAudioMode('mic_only');
+    } else if (audioModeRef.current === 'mic_only') {
+      void setAudioMode('interviewer_only');
+    }
+  }, [setAudioMode]);
 
   const isCapturingRef = useRef<boolean>(false);
   const captureEpochRef = useRef<number>(0);
@@ -427,6 +451,7 @@ export function useAudioCapture({
         getDeepgramApiKey: getDynamicDeepgramKey,
         speechLanguage: speechLanguageRef.current,
         customStackOrCv,
+        onUtteranceEnd,
         onConnectionStateChange: handleSttStatusChange,
         onVolumeChange: (vol, candVol = 0) => {
           if (captureEpochRef.current !== myEpoch) return;
@@ -520,7 +545,7 @@ export function useAudioCapture({
         toast.error((err as { message?: string })?.message || 'Не вдалося підключитися до звуку. Перевірте дозволи.');
       }
     }
-  }, [onLiveTranscript, setShowTrialLimitModal, setSessionDuration, stopCapture, userPlanRef, speechLanguageRef, candidateProfileRef, getDynamicDeepgramKey]);
+  }, [onLiveTranscript, onUtteranceEnd, setShowTrialLimitModal, setSessionDuration, stopCapture, userPlanRef, speechLanguageRef, candidateProfileRef, getDynamicDeepgramKey]);
 
   const handleManualReconnect = useCallback(() => {
     if (!isCapturingRef.current) {
@@ -576,6 +601,8 @@ export function useAudioCapture({
     audioSource,
     setAudioSource,
     audioMode,
+    audioModeRef,
     setAudioMode,
+    toggleCandidateMic,
   };
 }

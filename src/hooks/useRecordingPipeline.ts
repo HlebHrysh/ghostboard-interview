@@ -176,6 +176,7 @@ export function useRecordingPipeline(options: UseRecordingPipelineOptions = {}) 
   userPlanRef.current = options.userPlan || 'free';
 
   const isFrozenRef = useRef(false);
+  const listenIsolationRef = useRef<'interviewer_only' | 'both_split' | 'mic_only'>('interviewer_only');
   const hudBroadcastRef = useRef<BroadcastChannel | null>(null);
 
   const candidateProfileRef = useRef<CandidateProfile>(
@@ -193,6 +194,8 @@ export function useRecordingPipeline(options: UseRecordingPipelineOptions = {}) 
     isFrozenRef,
     sessionModeRef,
     sessionDuration,
+    listenModeRef: listenIsolationRef,
+    userPlanRef,
   });
 
   const processAggregatedQuestionRef = useRef(copilot.processAggregatedQuestion);
@@ -250,6 +253,7 @@ export function useRecordingPipeline(options: UseRecordingPipelineOptions = {}) 
     triggerModeRef,
     userPlanRef,
     onLiveTranscript: handleLiveTranscript,
+    onUtteranceEnd: copilot.handleUtteranceEnd,
     setShowTrialLimitModal: (show: boolean) => {
       if (show && options.onPaywallTrigger) {
         options.onPaywallTrigger();
@@ -259,6 +263,7 @@ export function useRecordingPipeline(options: UseRecordingPipelineOptions = {}) 
     setSessionDuration,
     candidateProfileRef,
   });
+  listenIsolationRef.current = audioCapture.audioMode;
 
   const clearQueue = useCallback(() => {
     queueRef.current?.clear();

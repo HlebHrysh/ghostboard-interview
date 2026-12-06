@@ -352,6 +352,28 @@ async fn start_audio_capture(
     if let Some(ref lang) = stt_language {
         let _ = stt_orchestrator.set_language(lang).await;
     }
+    let effective_mode = source
+        .as_deref()
+        .map(|s| s.to_lowercase())
+        .unwrap_or_else(get_explicit_listen_mode);
+    let (resolved_mode, capture_src) = match effective_mode.as_str() {
+        "mic" | "microphone" | "mic_only" | "candidate_only" => (
+            "mic_only",
+            crate::audio::capture::CaptureSource::Microphone,
+        ),
+        "dual" | "both" | "all" => (
+            "both",
+            crate::audio::capture::CaptureSource::Dual,
+        ),
+        _ => (
+            "interviewer_only",
+            crate::audio::capture::CaptureSource::SystemLoopback,
+        ),
+    };
+    set_listen_all_flag(resolved_mode == "both");
+    set_explicit_listen_mode(resolved_mode);
+    let _ = stt_orchestrator.set_candidate_enabled(resolved_mode == "both").await;
+
     let engine_arc = state.engine.clone();
     tauri::async_runtime::spawn_blocking(move || {
         let mut engine = engine_arc.lock().map_err(|e| e.to_string())?;
@@ -374,19 +396,6 @@ async fn start_audio_capture(
             }
         }
         engine.set_devices(loopback_device, mic_device);
-        let effective_mode = source
-            .as_deref()
-            .map(|s| s.to_lowercase())
-            .unwrap_or_else(get_explicit_listen_mode);
-        let capture_src = match effective_mode.as_str() {
-            "mic" | "microphone" | "mic_only" | "candidate_only" => {
-                crate::audio::capture::CaptureSource::Microphone
-            }
-            "loopback" | "system" | "interviewer_only" | "interviewer" | "system_only" | "loopback_only" => {
-                crate::audio::capture::CaptureSource::SystemLoopback
-            }
-            _ => crate::audio::capture::CaptureSource::Dual,
-        };
         engine.set_source(capture_src);
         match engine.start() {
             Ok(()) => {
@@ -407,7 +416,7 @@ async fn start_audio_capture(
     .map_err(|e| format!("Audio capture start task failed: {}", e))?
 }
 
-static LISTEN_ALL_SOURCES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
+static LISTEN_ALL_SOURCES: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static LISTEN_MODE_NAME: std::sync::OnceLock<std::sync::RwLock<String>> = std::sync::OnceLock::new();
 
 pub fn set_listen_all_flag(enabled: bool) {
@@ -419,31 +428,32 @@ pub fn is_listen_all() -> bool {
 }
 
 pub fn set_explicit_listen_mode(mode: &str) {
-    let rw = LISTEN_MODE_NAME.get_or_init(|| std::sync::RwLock::new("both".to_string()));
+    let rw = LISTEN_MODE_NAME.get_or_init(|| std::sync::RwLock::new("interviewer_only".to_string()));
     if let Ok(mut lock) = rw.write() {
         *lock = mode.to_string();
     }
 }
 
 pub fn get_explicit_listen_mode() -> String {
-    let rw = LISTEN_MODE_NAME.get_or_init(|| std::sync::RwLock::new("both".to_string()));
+    let rw = LISTEN_MODE_NAME.get_or_init(|| std::sync::RwLock::new("interviewer_only".to_string()));
     if let Ok(lock) = rw.read() {
         lock.clone()
     } else {
-        "both".to_string()
+        "interviewer_only".to_string()
     }
 }
 
 /// Native command to switch audio capture mode: "interviewer_only" | "both" | "mic_only"
 #[tauri::command]
-fn set_listen_mode(
+async fn set_listen_mode(
     mode: String,
     audio_state: tauri::State<'_, crate::audio::GlobalAudioState>,
+    stt_orchestrator: tauri::State<'_, Arc<SttOrchestrator>>,
     hud_state: tauri::State<'_, HudChannelState>,
 ) -> Result<String, String> {
     let mode_lower = mode.to_lowercase();
     let (resolved, capture_src) = match mode_lower.as_str() {
-        "interviewer_only" | "interviewer" | "system_only" | "system" | "loopback_only" => {
+        "interviewer_only" | "interviewer" | "system_only" | "system" | "loopback_only" | "loopback" => {
             ("interviewer_only", crate::audio::capture::CaptureSource::SystemLoopback)
         }
         "mic_only" | "candidate_only" | "mic" => {
@@ -456,16 +466,18 @@ fn set_listen_mode(
     set_listen_all_flag(resolved == "both");
     set_explicit_listen_mode(resolved);
 
-    let mut engine = match audio_state.engine.lock() {
-        Ok(guard) => guard,
-        Err(poisoned) => poisoned.into_inner(),
-    };
-    if engine.config().source != capture_src {
-        engine.set_source(capture_src);
-        if engine.is_active() {
-            let _ = engine.restart();
+    // Scope synchronous std::sync::Mutex lock tightly before awaiting async STT changes
+    {
+        let mut engine = match audio_state.engine.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        };
+        if let Err(e) = engine.switch_source_live(capture_src) {
+            tracing::warn!(target: "ghostboard::audio", "Audio source switch note: {}", e);
         }
     }
+
+    let _ = stt_orchestrator.set_candidate_enabled(resolved == "both").await;
 
     let res_str = resolved.to_string();
     hud_state.broadcast(HudEvent::ListenModeChanged {
@@ -999,13 +1011,15 @@ pub fn spawn_copilot_pipeline(
     mut transcript_rx: tokio::sync::mpsc::Receiver<crate::stt::deepgram::TranscriptToken>,
 ) -> PipelineHandle {
     #[derive(Default)]
-    struct SpeechTracker {
-        last_text: String,
-        rolling_buffer: String,
-        last_is_final: bool,
-        last_token_instant: Option<std::time::Instant>,
-        last_trigger_instant: Option<std::time::Instant>,
-        triggered_text: String,
+    struct InterviewerTurnTracker {
+        turn_buffer: String,
+        latest_interim: String,
+        last_speech_at: Option<std::time::Instant>,
+        pending_question: Option<String>,
+        pending_fire_at: Option<std::time::Instant>,
+        pending_fallback_at: Option<std::time::Instant>,
+        pending_fallback_is_dangling: bool,
+        last_auto_trigger_at: Option<std::time::Instant>,
         recent_triggers: Vec<(std::time::Instant, String)>,
     }
 
@@ -1018,7 +1032,9 @@ pub fn spawn_copilot_pipeline(
             if t.elapsed() < std::time::Duration::from_secs(5) {
                 let prev_clean = prev.trim().to_lowercase();
                 if prev_clean == clean
-                    || (prev_clean.len() >= 8 && clean.len() >= 8 && (prev_clean.contains(&clean) || clean.contains(&prev_clean)))
+                    || (prev_clean.len() >= 8
+                        && clean.len() >= 8
+                        && (prev_clean.contains(&clean) || clean.contains(&prev_clean)))
                 {
                     return true;
                 }
@@ -1027,25 +1043,70 @@ pub fn spawn_copilot_pipeline(
         false
     }
 
-    let tracker = Arc::new(tokio::sync::Mutex::new(SpeechTracker::default()));
+    let tracker = Arc::new(tokio::sync::Mutex::new(InterviewerTurnTracker::default()));
+    let dispatch_notify = Arc::new(tokio::sync::Notify::new());
 
-    // 1. Task: Ingest normalized STT tokens, emit SttTranscript to HUD, and evaluate EoT
+    // 1. Task: Ingest normalized STT tokens, emit SttTranscript to HUD, and accumulate full-sentence turns
     let hud_for_stt = hud_state.clone();
     let llm_for_stt = llm_orchestrator.clone();
     let tracker_for_stt = tracker.clone();
+    let notify_for_stt = dispatch_notify.clone();
     tokio::spawn(async move {
         while let Some(token) = transcript_rx.recv().await {
             let is_candidate = token.speaker == "candidate" || token.speaker == "Ви";
             // Strict isolation: in interviewer-only mode a stray mic ("candidate") token (late socket
             // flush after a mode switch) must never reach the transcript or the AI.
             if is_candidate
-                && matches!(
-                    get_explicit_listen_mode().as_str(),
-                    "interviewer_only" | "interviewer" | "system_only" | "loopback" | "loopback_only" | "system"
-                )
+                && (!is_listen_all()
+                    || matches!(
+                        get_explicit_listen_mode().as_str(),
+                        "interviewer_only"
+                            | "interviewer"
+                            | "system_only"
+                            | "loopback"
+                            | "loopback_only"
+                            | "system"
+                    ))
             {
                 continue;
             }
+
+            if token.utterance_end {
+                if !is_candidate {
+                    let mut should_notify = false;
+                    {
+                        let mut tr = tracker_for_stt.lock().await;
+                        if tr.pending_question.is_some() {
+                            // Deepgram confirmed end-of-utterance silence: fire settled question immediately
+                            tr.pending_fire_at = Some(std::time::Instant::now());
+                            tr.pending_fallback_at = None;
+                            should_notify = true;
+                        } else if !tr.turn_buffer.trim().is_empty() {
+                            let buf = tr.turn_buffer.trim().to_string();
+                            let is_dangling = crate::llm::eot::is_dangling_ending(&buf)
+                                && !buf.ends_with('?');
+                            if !is_dangling
+                                && crate::llm::eot::is_question_heuristic(&buf)
+                                && !is_recent_duplicate(&tr.recent_triggers, &buf)
+                            {
+                                tr.pending_question = Some(buf);
+                                tr.pending_fire_at = Some(std::time::Instant::now());
+                                tr.pending_fallback_at = None;
+                                should_notify = true;
+                            } else {
+                                // Non-question / incomplete fragment abandoned on UtteranceEnd -> clear turn buffer
+                                tr.turn_buffer.clear();
+                                tr.pending_fallback_at = None;
+                            }
+                        }
+                    }
+                    if should_notify {
+                        notify_for_stt.notify_one();
+                    }
+                }
+                continue;
+            }
+
             let speaker_tag = if is_candidate {
                 "candidate".to_string()
             } else {
@@ -1061,8 +1122,7 @@ pub fn spawn_copilot_pipeline(
             });
 
             // 🛡️ SPEAKER GUARDRAIL: Candidate speech tagged "Ви" / "candidate" strictly
-            // bypasses auto-triggering LLM generation! Candidate speech is shown in the dialogue
-            // history only, unless explicitly clicked by the user to ask AI.
+            // bypasses auto-triggering LLM generation and never enters EoT history!
             if is_candidate {
                 continue;
             }
@@ -1081,167 +1141,184 @@ pub fn spawn_copilot_pipeline(
                 continue;
             }
 
-            let mut trigger_candidate = None;
-            let mut should_abort_premature = false;
-            {
+            let should_abort_premature = {
                 let mut tr = tracker_for_stt.lock().await;
-                if let Some((last_trig_at, _)) = tr.recent_triggers.last() {
-                    if last_trig_at.elapsed() <= std::time::Duration::from_millis(1500) {
-                        should_abort_premature = true;
+                let premature_resume = tr
+                    .last_auto_trigger_at
+                    .map(|t| t.elapsed() <= std::time::Duration::from_millis(1500))
+                    .unwrap_or(false);
+
+                tr.last_speech_at = Some(std::time::Instant::now());
+                // Speaker is actively continuing -> cancel any armed settle timer
+                tr.pending_fire_at = None;
+                tr.pending_question = None;
+
+                if !token.is_final && !token.speech_final {
+                    tr.latest_interim = clean;
+                    tr.pending_fallback_at = None;
+                } else if token.is_final && !token.speech_final {
+                    // Mid-sentence is_final: accumulate ONLY, never fire prematurely!
+                    crate::llm::eot::append_deduplicated_segment(&mut tr.turn_buffer, &clean);
+                    tr.latest_interim.clear();
+                    tr.pending_fallback_at =
+                        Some(std::time::Instant::now() + std::time::Duration::from_millis(1150));
+                    tr.pending_fallback_is_dangling = false;
+                } else {
+                    // speech_final: evaluate the full accumulated turn
+                    crate::llm::eot::append_deduplicated_segment(&mut tr.turn_buffer, &clean);
+                    tr.latest_interim.clear();
+                    tr.pending_fallback_at = None;
+
+                    let buf = tr.turn_buffer.trim().to_string();
+                    let word_count = buf.split_whitespace().count();
+                    let is_noise = crate::llm::eot::is_greeting_or_noise(&buf)
+                        && !crate::llm::eot::is_question_heuristic(&buf);
+                    let is_dangling =
+                        crate::llm::eot::is_dangling_ending(&buf) && !buf.ends_with('?');
+
+                    if buf.is_empty() || is_noise {
+                        tr.turn_buffer.clear();
+                    } else if is_dangling {
+                        // Hold dangling clause in turn_buffer until speaker finishes or 2.2s expires
+                        tr.pending_fallback_at = Some(
+                            std::time::Instant::now() + std::time::Duration::from_millis(2200),
+                        );
+                        tr.pending_fallback_is_dangling = true;
+                    } else if word_count >= crate::llm::eot::MIN_QUESTION_WORD_COUNT
+                        && crate::llm::eot::is_question_heuristic(&buf)
+                        && !is_recent_duplicate(&tr.recent_triggers, &buf)
+                    {
+                        let settle_ms = if buf.ends_with('?') { 280 } else { 480 };
+                        tr.pending_question = Some(buf);
+                        tr.pending_fire_at = Some(
+                            std::time::Instant::now()
+                                + std::time::Duration::from_millis(settle_ms),
+                        );
+                    } else {
+                        // Declarative statement, setup premise, or storytelling -> do NOT call LLM;
+                        // context stays in EotDetector's 90s sliding window for the following question.
+                        tr.turn_buffer.clear();
                     }
                 }
-                tr.last_text = clean.clone();
-                tr.last_is_final = token.is_final;
-                tr.last_token_instant = Some(std::time::Instant::now());
 
-                if token.is_final {
-                    crate::llm::eot::append_deduplicated_segment(&mut tr.rolling_buffer, &clean);
-                }
-
-                let current_eval_text = if !tr.rolling_buffer.is_empty() {
-                    tr.rolling_buffer.clone()
-                } else {
-                    clean.clone()
-                };
-
-                // Discard pure greetings or background webinar chatter on finalized segments
-                if (token.is_final || token.speech_final)
-                    && crate::llm::eot::is_greeting_or_noise(&current_eval_text)
-                    && !crate::llm::eot::is_question_heuristic(&current_eval_text)
-                {
-                    tr.rolling_buffer.clear();
-                    tr.last_token_instant = None;
-                    continue;
-                }
-
-                let word_count = current_eval_text.split_whitespace().count();
-                let is_dangling = crate::llm::eot::is_dangling_ending(&current_eval_text)
-                    && !current_eval_text.ends_with('?');
-                let is_question = !is_dangling && crate::llm::eot::is_question_heuristic(&current_eval_text);
-
-                if is_question && word_count >= 2 && !is_recent_duplicate(&tr.recent_triggers, &current_eval_text) {
-                    trigger_candidate = Some(current_eval_text);
-                }
-            }
+                premature_resume
+            };
 
             if should_abort_premature {
                 llm_for_stt.abort_in_flight().await;
             }
-
-            if let Some(candidate_text) = trigger_candidate {
-                let eot_result = llm_for_stt.evaluate_eot(token.speech_final || token.is_final, token.timestamp_ms).await;
-                let trigger = match eot_result {
-                    Some(t) => Some(t),
-                    None if (token.speech_final || token.is_final || candidate_text.ends_with('?'))
-                        && crate::llm::eot::is_question_heuristic(&candidate_text) =>
-                    {
-                        let now_ms = token.timestamp_ms;
-                        let context_90s = llm_for_stt.get_sliding_context().await;
-                        let focused = crate::llm::eot::extract_focused_question(&candidate_text, &context_90s);
-                        let merged_question = {
-                            let tr = tracker_for_stt.lock().await;
-                            if let Some((last_at, prev_q)) = tr.recent_triggers.last() {
-                                if last_at.elapsed() <= std::time::Duration::from_millis(1500) {
-                                    crate::llm::eot::merge_continuation_question(prev_q, &focused).merged_question
-                                } else {
-                                    focused
-                                }
-                            } else {
-                                focused
-                            }
-                        };
-                        Some(crate::llm::eot::EotTrigger {
-                            question_id: format!("q-stt-{}", now_ms),
-                            question_text: merged_question,
-                            context_90s,
-                            timestamp_ms: now_ms,
-                        })
-                    }
-                    _ => None,
-                };
-
-                if let Some(trig) = trigger {
-                    {
-                        let mut tr = tracker_for_stt.lock().await;
-                        let now_inst = std::time::Instant::now();
-                        tr.recent_triggers.retain(|(t, _)| t.elapsed() < std::time::Duration::from_secs(30));
-                        tr.recent_triggers.push((now_inst, trig.question_text.clone()));
-                        tr.last_trigger_instant = Some(now_inst);
-                        tr.triggered_text = trig.question_text.clone();
-                        tr.rolling_buffer.clear();
-                        tr.last_token_instant = None;
-                    }
-                    llm_for_stt
-                        .trigger_speculative_stream(trig, hud_for_stt.clone())
-                        .await;
-                }
-            }
         }
     });
 
-    // 2. Periodic silence watcher:
-    // 250ms (<300ms) silence for finalized sentences (is_final == true)
-    // 900ms silence for interim utterances (is_final == false)
+    // 2. Single-Owner Turn Dispatch Watcher (25ms tick + instant wake on UtteranceEnd):
+    // Fires ONLY after adaptive settle window completes without resumed speech.
     let tracker_for_silence = tracker.clone();
     let hud_for_silence = hud_state.clone();
     let llm_for_silence = llm_orchestrator.clone();
+    let notify_for_silence = dispatch_notify.clone();
     tokio::spawn(async move {
         let mut interval = tokio::time::interval(std::time::Duration::from_millis(25));
         loop {
-            interval.tick().await;
-            let mut should_trigger = false;
-            let mut text_to_trigger = String::new();
-            {
-                let mut tr = tracker_for_silence.lock().await;
-                if let Some(last_at) = tr.last_token_instant {
-                    let threshold = if tr.last_is_final {
-                        std::time::Duration::from_millis(250)
-                    } else {
-                        std::time::Duration::from_millis(900)
-                    };
-
-                    if last_at.elapsed() >= threshold {
-                        let candidate_text = if !tr.rolling_buffer.is_empty() {
-                            tr.rolling_buffer.clone()
-                        } else {
-                            tr.last_text.clone()
-                        };
-                        let word_count = candidate_text.split_whitespace().count();
-                        let is_dangling = crate::llm::eot::is_dangling_ending(&candidate_text)
-                            && !candidate_text.ends_with('?');
-
-                        if word_count >= 2
-                            && !is_dangling
-                            && !is_recent_duplicate(&tr.recent_triggers, &candidate_text)
-                            && (crate::llm::eot::is_question_heuristic(&candidate_text)
-                                || candidate_text.ends_with('?'))
-                        {
-                            tr.recent_triggers.retain(|(t, _)| t.elapsed() < std::time::Duration::from_secs(30));
-                            tr.recent_triggers.push((std::time::Instant::now(), candidate_text.clone()));
-                            tr.rolling_buffer.clear();
-                            tr.last_token_instant = None;
-                            should_trigger = true;
-                            text_to_trigger = candidate_text;
-                        }
-                    }
-                }
+            tokio::select! {
+                _ = interval.tick() => {},
+                _ = notify_for_silence.notified() => {},
             }
-            if should_trigger {
-                let now_ms = std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap_or_default()
-                    .as_millis() as u64;
 
+            let raw_candidate: Option<String> = {
+                let mut tr = tracker_for_silence.lock().await;
+                let now = std::time::Instant::now();
+                if let Some(fire_at) = tr.pending_fire_at {
+                    if now >= fire_at {
+                        let q = tr.pending_question.take();
+                        tr.pending_fire_at = None;
+                        tr.pending_fallback_at = None;
+                        tr.pending_fallback_is_dangling = false;
+                        tr.turn_buffer.clear();
+                        q
+                    } else {
+                        None
+                    }
+                } else if let Some(fb_at) = tr.pending_fallback_at {
+                    if now >= fb_at {
+                        tr.pending_fallback_at = None;
+                        if tr.pending_fallback_is_dangling {
+                            tr.pending_fallback_is_dangling = false;
+                            tr.turn_buffer.clear();
+                            None
+                        } else {
+                            let buf = std::mem::take(&mut tr.turn_buffer);
+                            let clean_buf = buf.trim().to_string();
+                            let is_dangling = crate::llm::eot::is_dangling_ending(&clean_buf)
+                                && !clean_buf.ends_with('?');
+                            let word_count = clean_buf.split_whitespace().count();
+                            if word_count >= crate::llm::eot::MIN_QUESTION_WORD_COUNT
+                                && !is_dangling
+                                && !crate::llm::eot::is_greeting_or_noise(&clean_buf)
+                                && crate::llm::eot::is_question_heuristic(&clean_buf)
+                                && !is_recent_duplicate(&tr.recent_triggers, &clean_buf)
+                            {
+                                Some(clean_buf)
+                            } else {
+                                None
+                            }
+                        }
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+
+            if let Some(question_raw) = raw_candidate {
                 let context_90s = llm_for_silence.get_sliding_context().await;
-                let trigger = crate::llm::eot::EotTrigger {
-                    question_id: format!("q-silence-{}", now_ms),
-                    question_text: text_to_trigger,
-                    context_90s,
-                    timestamp_ms: now_ms,
+                let focused =
+                    crate::llm::eot::extract_focused_question(&question_raw, &context_90s);
+
+                let final_question = {
+                    let mut tr = tracker_for_silence.lock().await;
+                    let is_cont = tr
+                        .last_auto_trigger_at
+                        .map(|t| t.elapsed() <= std::time::Duration::from_millis(1500))
+                        .unwrap_or(false);
+                    let merged = if is_cont {
+                        if let Some((_, prev_q)) = tr.recent_triggers.last() {
+                            crate::llm::eot::merge_continuation_question(prev_q, &focused)
+                                .merged_question
+                        } else {
+                            focused
+                        }
+                    } else {
+                        focused
+                    };
+                    if is_recent_duplicate(&tr.recent_triggers, &merged) {
+                        None
+                    } else {
+                        let now_inst = std::time::Instant::now();
+                        tr.recent_triggers
+                            .retain(|(t, _)| t.elapsed() < std::time::Duration::from_secs(30));
+                        tr.recent_triggers.push((now_inst, merged.clone()));
+                        tr.last_auto_trigger_at = Some(now_inst);
+                        Some(merged)
+                    }
                 };
-                llm_for_silence
-                    .trigger_speculative_stream(trigger, hud_for_silence.clone())
-                    .await;
+
+                if let Some(question_text) = final_question {
+                    let now_ms = std::time::SystemTime::now()
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .unwrap_or_default()
+                        .as_millis() as u64;
+                    llm_for_silence.reset_eot_pending().await;
+                    let trigger = crate::llm::eot::EotTrigger {
+                        question_id: format!("q-turn-{}", now_ms),
+                        question_text,
+                        context_90s,
+                        timestamp_ms: now_ms,
+                    };
+                    llm_for_silence
+                        .trigger_speculative_stream(trigger, hud_for_silence.clone())
+                        .await;
+                }
             }
         }
     });
@@ -1323,6 +1400,7 @@ pub fn spawn_copilot_pipeline(
     let llm_for_audio = llm_orchestrator.clone();
     let stt_for_audio = stt_orchestrator.clone();
     let tracker_for_audio = tracker.clone();
+    let notify_for_audio = dispatch_notify.clone();
     tokio::spawn(async move {
         let mut consecutive_speech_ticks: u32 = 0;
         const LEVEL_EMIT_INTERVAL: std::time::Duration = std::time::Duration::from_millis(90);
@@ -1356,11 +1434,6 @@ pub fn spawn_copilot_pipeline(
                 candidate_preroll.clear();
             }
 
-            let now_ms = std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap_or_default()
-                .as_millis() as u64;
-
             // 1. Emit throttled (~90ms) RMS AudioLevel events; skip silence / negligible change
             if last_level_emit.elapsed() >= LEVEL_EMIT_INTERVAL {
                 let loop_changed = (tick.interlocutor_rms - last_loop_rms).abs() >= LEVEL_DELTA_THRESHOLD;
@@ -1375,7 +1448,9 @@ pub fn spawn_copilot_pipeline(
                         interlocutor: tick.interlocutor_rms / 100.0,
                         candidate: tick.candidate_rms / 100.0,
                     });
-                    if tick.candidate_rms > 0.0 || !tick.candidate_pcm16_bytes.is_empty() {
+                    if stt_for_audio.is_candidate_enabled()
+                        && (tick.candidate_rms > 0.0 || !tick.candidate_pcm16_bytes.is_empty())
+                    {
                         hud_for_audio.broadcast(HudEvent::AudioLevel {
                             source: "microphone".to_string(),
                             level: tick.candidate_rms,
@@ -1394,10 +1469,24 @@ pub fn spawn_copilot_pipeline(
                 });
             }
 
-            // 3. If speech resumed continuously (>=300ms) while LLM was streaming, cancel
+            // 3. Extend settle deadline while interlocutor vocalizes, and abort ONLY within 1500ms of an auto-trigger
             if tick.speech_detected {
                 consecutive_speech_ticks += 1;
-                if consecutive_speech_ticks >= 10 {
+                let abort_premature = {
+                    let mut tr = tracker_for_audio.lock().await;
+                    let now = std::time::Instant::now();
+                    tr.last_speech_at = Some(now);
+                    if tr.pending_fire_at.is_some() {
+                        tr.pending_fire_at =
+                            Some(now + std::time::Duration::from_millis(260));
+                    }
+                    consecutive_speech_ticks >= 10
+                        && tr
+                            .last_auto_trigger_at
+                            .map(|t| t.elapsed() <= std::time::Duration::from_millis(1500))
+                            .unwrap_or(false)
+                };
+                if abort_premature {
                     llm_for_audio.abort_in_flight().await;
                 }
             } else {
@@ -1430,56 +1519,72 @@ pub fn spawn_copilot_pipeline(
                 interlocutor_preroll.push_back(tick.pcm16_bytes);
             }
 
-            // Acoustic Echo Gate: suppress candidate audio forwarding if interlocutor channel was active
-            let candidate_active = tick.candidate_speech_detected || tick.candidate_rms >= 1.0;
-            if candidate_active && !is_echo_bleed {
-                let was_silent = last_candidate_speech
-                    .map(|t| t.elapsed() > VAD_HANGOVER)
-                    .unwrap_or(true);
-                last_candidate_speech = Some(std::time::Instant::now());
-                if was_silent {
-                    while let Some(chunk) = candidate_preroll.pop_front() {
-                        let _ = stt_for_audio.send_candidate_audio(chunk).await;
+            // Strict candidate isolation: forward mic audio only when self-voice listening is explicitly enabled
+            if stt_for_audio.is_candidate_enabled() {
+                let candidate_active = tick.candidate_speech_detected || tick.candidate_rms >= 1.0;
+                if candidate_active && !is_echo_bleed {
+                    let was_silent = last_candidate_speech
+                        .map(|t| t.elapsed() > VAD_HANGOVER)
+                        .unwrap_or(true);
+                    last_candidate_speech = Some(std::time::Instant::now());
+                    if was_silent {
+                        while let Some(chunk) = candidate_preroll.pop_front() {
+                            let _ = stt_for_audio.send_candidate_audio(chunk).await;
+                        }
+                    }
+                    if !tick.candidate_pcm16_bytes.is_empty() {
+                        let _ = stt_for_audio.send_candidate_audio(tick.candidate_pcm16_bytes).await;
+                    }
+                } else if !is_echo_bleed && last_candidate_speech.map(|t| t.elapsed() <= VAD_HANGOVER).unwrap_or(false) {
+                    if !tick.candidate_pcm16_bytes.is_empty() {
+                        let _ = stt_for_audio.send_candidate_audio(tick.candidate_pcm16_bytes).await;
+                    }
+                } else if !tick.candidate_pcm16_bytes.is_empty() {
+                    if candidate_preroll.len() >= PRE_ROLL_CAPACITY {
+                        candidate_preroll.pop_front();
+                    }
+                    if !is_echo_bleed {
+                        candidate_preroll.push_back(tick.candidate_pcm16_bytes);
+                    } else {
+                        candidate_preroll.clear();
                     }
                 }
-                if !tick.candidate_pcm16_bytes.is_empty() {
-                    let _ = stt_for_audio.send_candidate_audio(tick.candidate_pcm16_bytes).await;
-                }
-            } else if !is_echo_bleed && last_candidate_speech.map(|t| t.elapsed() <= VAD_HANGOVER).unwrap_or(false) {
-                if !tick.candidate_pcm16_bytes.is_empty() {
-                    let _ = stt_for_audio.send_candidate_audio(tick.candidate_pcm16_bytes).await;
-                }
-            } else if !tick.candidate_pcm16_bytes.is_empty() {
-                if candidate_preroll.len() >= PRE_ROLL_CAPACITY {
-                    candidate_preroll.pop_front();
-                }
-                if !is_echo_bleed {
-                    candidate_preroll.push_back(tick.candidate_pcm16_bytes);
-                } else {
-                    candidate_preroll.clear();
-                }
+            } else {
+                candidate_preroll.clear();
             }
 
-            // 5. EoT trigger check on VAD pause boundary (>350ms silence after speech)
+            // 5. Coordinate VAD pause boundary through the same single-owner turn tracker
             if tick.pause_boundary_triggered {
-                let debounced = {
-                    let tr = tracker_for_audio.lock().await;
-                    match tr.last_trigger_instant {
-                        Some(t) => t.elapsed() >= std::time::Duration::from_millis(1200),
-                        None => true,
+                let should_notify = {
+                    let mut tr = tracker_for_audio.lock().await;
+                    let debounced = tr
+                        .last_auto_trigger_at
+                        .map(|t| t.elapsed() >= std::time::Duration::from_millis(1200))
+                        .unwrap_or(true);
+                    if debounced && tr.pending_question.is_none() && !tr.turn_buffer.trim().is_empty()
+                    {
+                        let buf = tr.turn_buffer.trim().to_string();
+                        let is_dangling =
+                            crate::llm::eot::is_dangling_ending(&buf) && !buf.ends_with('?');
+                        if !is_dangling
+                            && crate::llm::eot::is_question_heuristic(&buf)
+                            && !is_recent_duplicate(&tr.recent_triggers, &buf)
+                        {
+                            tr.pending_question = Some(buf);
+                            tr.pending_fire_at = Some(
+                                std::time::Instant::now() + std::time::Duration::from_millis(220),
+                            );
+                            tr.pending_fallback_at = None;
+                            true
+                        } else {
+                            false
+                        }
+                    } else {
+                        false
                     }
                 };
-                if debounced {
-                    if let Some(trigger) = llm_for_audio.evaluate_eot(true, now_ms).await {
-                        {
-                            let mut tr = tracker_for_audio.lock().await;
-                            tr.last_trigger_instant = Some(std::time::Instant::now());
-                            tr.triggered_text = trigger.question_text.clone();
-                        }
-                        llm_for_audio
-                            .trigger_speculative_stream(trigger, hud_for_audio.clone())
-                            .await;
-                    }
+                if should_notify {
+                    notify_for_audio.notify_one();
                 }
             }
         }
@@ -2386,6 +2491,7 @@ mod tests {
                 speech_final,
                 confidence: 0.99,
                 timestamp_ms: 1000,
+                utterance_end: false,
             }).await.unwrap();
         }
 
@@ -2417,6 +2523,7 @@ mod tests {
             speech_final: true,
             confidence: 0.99,
             timestamp_ms: 3000,
+            utterance_end: false,
         }).await.unwrap();
 
         tokio::time::sleep(std::time::Duration::from_millis(60)).await;
@@ -2493,5 +2600,73 @@ mod tests {
         // File must be written strictly to safe directory with the bare filename "passwd" (not ../../etc/passwd)
         assert!(path_str.ends_with("passwd"));
         assert!(!path_str.contains(".."));
+    }
+
+    #[test]
+    fn test_default_listen_mode_is_interviewer_only() {
+        let cfg = crate::audio::AudioEngineConfig::default();
+        assert_eq!(cfg.source, crate::audio::capture::CaptureSource::SystemLoopback);
+        assert!(!LISTEN_ALL_SOURCES.load(std::sync::atomic::Ordering::SeqCst));
+        assert_eq!(get_explicit_listen_mode(), "interviewer_only");
+    }
+
+    #[tokio::test]
+    async fn test_unified_turn_pipeline_waits_for_speech_final_and_utterance_end() {
+        let (tx, rx) = tokio::sync::mpsc::channel(32);
+        let audio_state = crate::audio::GlobalAudioState::default();
+        let hud_state = HudChannelState::new();
+        let stt = Arc::new(SttOrchestrator::new(tx.clone()));
+        let llm = Arc::new(LlmOrchestrator::new());
+
+        let mut handle = spawn_copilot_pipeline(audio_state, hud_state, stt, llm.clone(), rx);
+
+        // 1. Mid-sentence is_final && !speech_final must buffer without firing prematurely
+        tx.send(crate::stt::deepgram::TranscriptToken {
+            speaker: "interlocutor".to_string(),
+            text: "Explain how PostgreSQL handles MVCC when".to_string(),
+            is_final: true,
+            speech_final: false,
+            confidence: 0.96,
+            timestamp_ms: 1000,
+            utterance_end: false,
+        })
+        .await
+        .unwrap();
+        tokio::time::sleep(std::time::Duration::from_millis(80)).await;
+        // Pending EoT in LlmOrchestrator has NOT been consumed yet
+        let sliding_mid = llm.get_sliding_context().await;
+        assert!(sliding_mid.contains("PostgreSQL handles MVCC when"));
+
+        // 2. Completion clause + UtteranceEnd should trigger the full combined question
+        tx.send(crate::stt::deepgram::TranscriptToken {
+            speaker: "interlocutor".to_string(),
+            text: "two transactions update the same row?".to_string(),
+            is_final: true,
+            speech_final: true,
+            confidence: 0.98,
+            timestamp_ms: 1400,
+            utterance_end: false,
+        })
+        .await
+        .unwrap();
+        tx.send(crate::stt::deepgram::TranscriptToken {
+            speaker: "interlocutor".to_string(),
+            text: String::new(),
+            is_final: false,
+            speech_final: true,
+            confidence: 1.0,
+            timestamp_ms: 1500,
+            utterance_end: true,
+        })
+        .await
+        .unwrap();
+
+        tokio::time::sleep(std::time::Duration::from_millis(90)).await;
+        // Once dispatched, LlmOrchestrator's pending_text was reset while 90s sliding context retains the turn
+        assert!(llm.evaluate_eot(true, 1600).await.is_none());
+        let sliding_after = llm.get_sliding_context().await;
+        assert!(sliding_after.contains("two transactions update the same row?"));
+
+        handle.shutdown();
     }
 }

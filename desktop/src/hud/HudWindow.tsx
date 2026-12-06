@@ -26,7 +26,7 @@ import { detectBackendUrl } from '../lib/apiClient';
 import { formatScreenshotAnswer } from '../lib/screenshotAnswer';
 import { startListening, stopListening } from '../lib/audioSession';
 import { consumeDemoPending } from '../lib/demoInterview';
-import { nextLocalId, viewedAnswer, queuedAnswersCount } from '../lib/session';
+import { isViewingHistory, nextLocalId, viewedAnswer, queuedAnswersCount } from '../lib/session';
 import { getRandomBridgePhrase } from '../lib/bridgePhrases';
 import type { HudEvent, ScreenRadarSummary } from '../types/hud';
 
@@ -438,10 +438,31 @@ export function HudWindow({ onReturnToOffice }: HudWindowProps = {}) {
         return;
       }
 
-      // Escape: Return to office
+      // ArrowLeft / ArrowRight: step through historical answers cleanly without losing scroll/pin
+      if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !isInput && !e.ctrlKey && !e.metaKey && !e.altKey) {
+        const answers = session.state.answers;
+        if (answers.length > 1) {
+          e.preventDefault();
+          const currentId = activeAnswer?.id ?? answers[answers.length - 1]?.id;
+          const idx = answers.findIndex((a) => a.id === currentId);
+          if (e.key === 'ArrowLeft' && idx > 0) {
+            session.selectAnswer(answers[idx - 1].id);
+          } else if (e.key === 'ArrowRight' && idx >= 0 && idx < answers.length - 1) {
+            const nextIdx = idx + 1;
+            session.selectAnswer(nextIdx >= answers.length - 1 ? null : answers[nextIdx].id);
+          }
+          return;
+        }
+      }
+
+      // Escape: Unpin history back to live answer first; if already in live mode, return to office
       if (e.key === 'Escape' && !isInput) {
         e.preventDefault();
-        void handleReturnToOffice();
+        if (isViewingHistory(session.state) || session.state.viewAnswerId !== null) {
+          session.selectAnswer(null);
+        } else {
+          void handleReturnToOffice();
+        }
         return;
       }
 

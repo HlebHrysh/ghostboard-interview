@@ -39,6 +39,7 @@ export interface TabCaptureOptions {
     speechFinal: boolean,
     speaker?: SpeakerType
   ) => void;
+  onUtteranceEnd?: () => void;
   onConnectionStateChange?: (state: 'connected' | 'reconnecting' | 'disconnected') => void;
   customStackOrCv?: string | string[];
 }
@@ -288,11 +289,12 @@ export class TabAudioCapture {
 
       if (shouldCaptureMic) {
         try {
+          const isSplitCandidateMic = requestedSource === 'tab';
           const micAudio = await navigator.mediaDevices.getUserMedia({
             audio: {
-              echoCancellation: false,
+              echoCancellation: isSplitCandidateMic,
               noiseSuppression: true,
-              autoGainControl: false,
+              autoGainControl: isSplitCandidateMic,
             },
           });
           if (this.captureEpoch !== myEpoch) {
@@ -606,7 +608,14 @@ export class TabAudioCapture {
         this.stream.getVideoTracks()[0].onended = () => dispatchDisconnect('tab');
       }
       if (this.micStream && this.micStream.getAudioTracks()[0]) {
-        this.micStream.getAudioTracks()[0].onended = () => dispatchDisconnect('mic');
+        this.micStream.getAudioTracks()[0].onended = () => {
+          if (this.hasTabAudio) {
+            // Optional candidate mic disconnected — keep interviewer tab capture running uninterrupted
+            this.disableMicrophone();
+          } else {
+            dispatchDisconnect('mic');
+          }
+        };
       } else if (this.stream.getAudioTracks()[0] && requestedSource === 'mic') {
         this.stream.getAudioTracks()[0].onended = () => dispatchDisconnect('mic');
       }
@@ -623,54 +632,94 @@ export class TabAudioCapture {
     }
   }
 
-  public async toggleMicInMix(): Promise<boolean> {
-    if (!this.isCapturing || !this.audioContext || !this.mixedDestination) {
+  /**
+   * Attaches the user's microphone strictly to the isolated `candidateGainNode` while
+   * keeping the active interviewer tab capture & Deepgram socket warm and uninterrupted.
+   */
+  public async enableMicrophone(): Promise<boolean> {
+    if (!this.isCapturing || !this.audioContext || !this.candidateGainNode) {
       return false;
     }
 
     if (this.micStream) {
-      const nextActive = !this.isMicActive;
-      if (!nextActive) {
-        // Strict Channel Isolation: Physically stop hardware microphone track so it cannot capture voice
-        this.micStream.getAudioTracks().forEach((track) => {
-          track.stop();
+      const tracks = this.micStream.getAudioTracks();
+      const hasLiveTrack = tracks.some((t) => t.readyState !== 'ended');
+      if (hasLiveTrack) {
+        tracks.forEach((t) => {
+          t.enabled = true;
         });
-        this.micStream = null;
-        if (this.micSourceNode) {
-          try {
-            this.micSourceNode.disconnect();
-          } catch {}
-          this.micSourceNode = null;
-        }
-        this.isMicActive = false;
-        return false;
-      }
-      this.micStream.getAudioTracks().forEach((track) => {
-        track.enabled = nextActive;
-      });
-      this.isMicActive = nextActive;
-      return this.isMicActive;
-    } else {
-      try {
-        this.micStream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: false,
-            noiseSuppression: false,
-            autoGainControl: false,
-          },
-        });
-        this.micSourceNode = this.audioContext.createMediaStreamSource(this.micStream);
-        this.micSourceNode.connect(this.mixedDestination);
-        if (this.candidateGainNode) {
-          this.micSourceNode.connect(this.candidateGainNode);
-        }
         this.isMicActive = true;
+        if (this.currentOptions?.onLiveTranscript) {
+          await this.startCandidateSpeechRecognition(this.currentOptions);
+        }
         return true;
-      } catch (err) {
-        console.warn('Could not add microphone stream dynamically:', err);
+      }
+      this.disableMicrophone();
+    }
+
+    try {
+      const micAudio = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+
+      if (!this.isCapturing || !this.audioContext || !this.candidateGainNode) {
+        micAudio.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {}
+        });
         return false;
       }
+
+      if (this.audioContext.state === 'suspended') {
+        await this.audioContext.resume().catch(() => {});
+      }
+
+      const track = micAudio.getAudioTracks()[0];
+      if (track) {
+        track.onended = () => {
+          if (this.hasTabAudio) {
+            this.disableMicrophone();
+          } else {
+            this.stopCapture();
+          }
+        };
+      }
+
+      this.micStream = micAudio;
+      this.micConnectedToInterviewer = false;
+      this.micSourceNode = this.audioContext.createMediaStreamSource(micAudio);
+      // Strictly route ONLY to candidate branch (+ masterMixNode if recording) — NEVER interviewerGainNode!
+      this.micSourceNode.connect(this.candidateGainNode);
+      if (this.masterMixNode) {
+        this.micSourceNode.connect(this.masterMixNode);
+      }
+      this.isMicActive = true;
+
+      if (this.currentOptions?.onLiveTranscript) {
+        await this.startCandidateSpeechRecognition(this.currentOptions);
+      }
+      return true;
+    } catch (err) {
+      console.warn('[TabCapture] Could not enable candidate microphone dynamically:', err);
+      this.disableMicrophone();
+      return false;
     }
+  }
+
+  public async toggleMicInMix(): Promise<boolean> {
+    if (!this.isCapturing || !this.audioContext) {
+      return false;
+    }
+    if (this.isMicActive && this.micStream) {
+      this.disableMicrophone();
+      return false;
+    }
+    return this.enableMicrophone();
   }
 
   public disableMicrophone(): void {
@@ -960,6 +1009,7 @@ export class TabAudioCapture {
         onTranscript: (res: DeepgramTranscriptResult) => {
           options.onLiveTranscript?.(res.text, res.isFinal, res.speechFinal, 'interviewer');
         },
+        onUtteranceEnd: options.onUtteranceEnd,
         onStateChange: (state) => {
           options.onConnectionStateChange?.(state);
           if (typeof window !== 'undefined') {

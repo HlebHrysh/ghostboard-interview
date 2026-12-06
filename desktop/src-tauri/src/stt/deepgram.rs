@@ -299,6 +299,8 @@ pub struct TranscriptToken {
     pub timestamp_ms: u64,
     #[serde(default = "default_speaker")]
     pub speaker: String,
+    #[serde(default)]
+    pub utterance_end: bool,
 }
 
 /// Raw Deepgram WebSocket JSON structure.
@@ -335,6 +337,20 @@ pub fn parse_deepgram_json_with_speaker(
     current_time_ms: u64,
     speaker: &str,
 ) -> Option<TranscriptToken> {
+    // Deepgram's UtteranceEnd payload uses `"channel": [0, 1]` instead of `DeepgramChannel` object.
+    if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+        if val.get("type").and_then(|v| v.as_str()) == Some("UtteranceEnd") {
+            return Some(TranscriptToken {
+                text: String::new(),
+                is_final: false,
+                speech_final: true,
+                confidence: 1.0,
+                timestamp_ms: current_time_ms,
+                speaker: speaker.to_string(),
+                utterance_end: true,
+            });
+        }
+    }
     let resp: DeepgramResponse = serde_json::from_str(json_str).ok()?;
     let channel = resp.channel?;
     let alt = channel.alternatives.first()?;
@@ -350,6 +366,7 @@ pub fn parse_deepgram_json_with_speaker(
         confidence: alt.confidence.unwrap_or(1.0),
         timestamp_ms: current_time_ms,
         speaker: speaker.to_string(),
+        utterance_end: false,
     })
 }
 
@@ -1001,6 +1018,22 @@ mod tests {
         let int_token = parse_deepgram_json_with_speaker(json, 5000, "interlocutor")
             .expect("should parse interlocutor token");
         assert_eq!(int_token.speaker, "interlocutor");
+        assert!(!int_token.utterance_end);
+    }
+
+    #[test]
+    fn test_parse_deepgram_utterance_end() {
+        let json = r#"{
+            "type": "UtteranceEnd",
+            "channel": [0, 1],
+            "last_word_end": 2.15
+        }"#;
+        let token = parse_deepgram_json_with_speaker(json, 7777, "interlocutor")
+            .expect("should parse UtteranceEnd token");
+        assert!(token.utterance_end);
+        assert!(token.speech_final);
+        assert!(token.text.is_empty());
+        assert_eq!(token.speaker, "interlocutor");
     }
 
     #[tokio::test]

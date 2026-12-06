@@ -57,12 +57,15 @@ export async function POST(req: NextRequest) {
 
     const targetLang = detectQuestionLanguage(question, 'auto');
     const isEn = targetLang === 'en';
+    const isRu = targetLang === 'ru';
 
-    const candidateRole = candidateProfile?.role || 'розробник';
-    
+    const candidateRole = candidateProfile?.role || (isRu ? 'разработчик' : isEn ? 'developer' : 'розробник');
+
     const languageDirective = isEn
-      ? `OUTPUT LANGUAGE: ENGLISH. Create a very natural, spoken filler sentence to buy time. For example: "That's an interesting aspect of the architecture, from my experience..."`
-      : `OUTPUT LANGUAGE: UKRAINIAN. Згенеруй дуже природну вставну фразу-перехід, щоб потягнути час. Наприклад: "З мого досвіду, тут є кілька ключових моментів. По-перше..."`;
+      ? `OUTPUT LANGUAGE: ENGLISH. Create a natural, simple spoken transition phrase to buy a few seconds to think. For example: "Let's break this down into the main principle first and then look at the key trade-offs..."`
+      : isRu
+      ? `OUTPUT LANGUAGE: RUSSIAN. Сгенерируй естественную живую фразу-переход, чтобы спокойно выиграть пару секунд. Например: "Здесь важно сразу разделить базовый принцип работы и ключевые нюансы..."`
+      : `OUTPUT LANGUAGE: UKRAINIAN. Згенеруй природну живу фразу-перехід, щоб спокійно виграти пару секунд. Наприклад: "Тут важливо одразу розділити головний принцип роботи і ключові нюанси..."`;
 
     const systemPrompt = `Ти — розумний телесуфлер для співбесід (Anti-Panic Shield).
 Кандидат (${candidateRole}) мовчить уже 4 секунди після цього питання і починає панікувати.
@@ -70,9 +73,9 @@ export async function POST(req: NextRequest) {
 
 ТВОЄ ЗАВДАННЯ:
 Згенеруй ОДНУ рятівну фразу-перехід (максимум 10-15 слів).
-Вона має виглядати як природне продовження роздумів, яка дасть кандидату ще 10 секунд на те, щоб зібратися з думками і прочитати основні підказки, які зараз генеруються.
-Фраза не повинна містити прямої відповіді, лише професійний вступ до неї (filler transition).
-НІЯКИХ кліше типу "Добре запитання". Почни одразу з діла.
+Вона має звучати природно, як початок спокійної відповіді своїми словами, яка дасть кандидату ще 10 секунд на те, щоб зібратися з думками і прочитати основні підказки, які зараз генеруються.
+Фраза не повинна містити прямої відповіді, лише спокійний вступ до неї (filler transition).
+СУВОРО ЗАБОРОНЕНО: кліше типу "Добре запитання", а також вигадані фрази "у моєму проєкті..." / "з мого досвіду ми...". Почни одразу з діла.
 
 ${languageDirective}
 

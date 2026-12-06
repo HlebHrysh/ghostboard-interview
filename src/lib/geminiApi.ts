@@ -582,6 +582,7 @@ export interface HedgedStreamRaceOptions {
   contents: unknown[];
   systemPrompt: string;
   normalizedQuestion: string;
+  userPrompt?: string;
   history?: Array<ConversationHistoryItem>;
   generationConfig?: Record<string, unknown>;
   maxTokens?: number;
@@ -707,7 +708,7 @@ export async function runHedgedStreamRace(
       }
       groqMessages.push({
         role: 'user',
-        content: `INTERVIEW QUESTION: ${options.normalizedQuestion}`,
+        content: options.userPrompt || `INTERVIEW QUESTION: ${options.normalizedQuestion}`,
       });
 
       const res = await fetch('https://api.groq.com/openai/v1/chat/completions', {

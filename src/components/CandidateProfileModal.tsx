@@ -80,18 +80,11 @@ export const DEFAULT_CANDIDATE_PROFILE: CandidateProfile = {
     'TypeScript', 'JavaScript', 'React', 'Next.js', 'Node.js',
     'PostgreSQL', 'Docker', 'REST API', 'Tailwind CSS', 'Git'
   ],
-  petProjects: [
-    {
-      id: 'proj_default_1',
-      name: 'High-Performance Web Platform',
-      description: 'Production-ready full-stack application with real-time sync, caching, and clean modular architecture',
-      keyHighlight: 'Optimized response times, automated testing, containerized CI/CD workflow',
-    },
-  ],
+  petProjects: [],
   customContext: 'Software Engineer with strong fundamentals in clean architecture, performance optimization, and scalable modern software development.',
   cvContext: '',
   jobDescription: '',
-  customNuances: 'Від першого лиця, з реальними кейсами, впевнено і по-простому',
+  customNuances: 'Просто, чітко і по суті питання своїми словами — без вигаданих проєктів та без води',
   speakingStyle: '',
   speakingStyleBrief: '',
   aiDirectives: DEFAULT_AI_DIRECTIVES,
@@ -1599,7 +1592,7 @@ export default function CandidateProfileModal({
                           customNuances: e.target.value,
                         },
                       })}
-                      placeholder="e.g. Від першого лиця, з реальними кейсами, впевнено і по-простому..."
+                      placeholder="e.g. Просто і своїми словами, чітко по суті без вигаданих історій..."
                       className="w-full bg-[#0a0a0f] border border-white/10 hover:border-white/20 focus:border-white/40 rounded-xl p-3 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none leading-relaxed font-sans"
                     />
                     <div className="flex flex-wrap gap-1.5 pt-1">
@@ -1607,12 +1600,12 @@ export default function CandidateProfileModal({
                         type="button"
                         onClick={() => setProfile({
                           ...profile,
-                          customNuances: 'Від першого лиця, з реальними кейсами з досвіду',
-                          aiDirectives: { ...(profile.aiDirectives || DEFAULT_AI_DIRECTIVES), customNuances: 'Від першого лиця, з реальними кейсами з досвіду' }
+                          customNuances: 'Просто і своїми словами, чітко по суті без вигадок',
+                          aiDirectives: { ...(profile.aiDirectives || DEFAULT_AI_DIRECTIVES), customNuances: 'Просто і своїми словами, чітко по суті без вигадок' }
                         })}
                         className="px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/10 border border-white/10 text-xs text-zinc-300 font-sans cursor-pointer"
                       >
-                        🗣️ Від першого лиця
+                        🗣️ Своїми словами
                       </button>
                       <button
                         type="button"

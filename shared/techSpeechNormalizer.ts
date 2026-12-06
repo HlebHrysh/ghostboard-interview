@@ -208,11 +208,22 @@ export function normalizeTechnicalSpeech(text: string): string {
   return normalized;
 }
 
-export function detectQuestionLanguage(text: string, overrideLocale?: string): 'en' | 'uk' {
-  if (overrideLocale === 'en') return 'en';
-  if (!text) return 'uk';
+const RUSSIAN_QUESTION_WORDS_RE =
+  /(?<![\p{L}])(что|как|почему|зачем|чем|отличается|расскажи|расскажите|объясни|объясните|какие|какой|какая|какое|работает|между|это|или|будет|когда|где|плюсы|минусы|замыкания|процессом|потоком|устроен|работают)(?![\p{L}])/iu;
 
-  // If text has Cyrillic letters (Ukrainian / Russian), it is a non-English question
+export function detectCyrillicLanguage(text: string): 'uk' | 'ru' {
+  if (!text) return 'uk';
+  if (/[іІїЇєЄґҐ]/.test(text)) return 'uk';
+  if (/[ыЫъЪэЭёЁ]/.test(text)) return 'ru';
+  if (RUSSIAN_QUESTION_WORDS_RE.test(text)) return 'ru';
+  return 'uk';
+}
+
+export function detectQuestionLanguage(text: string, overrideLocale?: string): 'en' | 'uk' | 'ru' {
+  if (overrideLocale === 'en') return 'en';
+  if (!text) return overrideLocale === 'ru' ? 'ru' : 'uk';
+
+  // If text has Cyrillic letters (Ukrainian / Russian), distinguish Ukrainian vs Russian
   const hasCyrillic = /[а-яА-ЯёЁіІїЇєЄґҐ]/.test(text);
   if (!hasCyrillic) {
     // English question check: presence of question keywords or English letter density
@@ -221,9 +232,12 @@ export function detectQuestionLanguage(text: string, overrideLocale?: string): '
     if (hasEnglishWords || latinLetterCount > 10) {
       return 'en';
     }
+    return overrideLocale === 'ru' ? 'ru' : 'uk';
   }
 
-  return 'uk';
+  if (/[іІїЇєЄґҐ]/.test(text)) return 'uk';
+  if (/[ыЫъЪэЭёЁ]/.test(text) || RUSSIAN_QUESTION_WORDS_RE.test(text)) return 'ru';
+  return overrideLocale === 'ru' ? 'ru' : 'uk';
 }
 
 /**
@@ -235,6 +249,8 @@ export function hasTechnicalKeyword(text: string): boolean {
   const keywords = [
     'sql', 'nosql', 'postgres', 'постгрес', 'постгрі', 'mysql', 'mongodb', 'монго', 'баз дан', 'баз данных', 'бази даних', 'базах даних',
     'таблиц', 'колекці', 'коллекци', 'документ', 'індекс', 'индекс', 'b-tree', 'gin', 'gist',
+    'потік', 'поток', 'процес', 'процесс', 'памʼят', "пам'ят", 'памят', 'кэш', 'блокировк', 'блокуван',
+    'замыкан', 'замикан', 'идемпотент', 'ідемпотент', 'балансиров', 'шардирован',
     'транзакц', 'acid', 'ізоляці', 'изоляци', 'deadlock', 'дедлок', 'join', 'джоин', 'джойн',
     'alembic', 'алембік', 'алембик', 'міграц', 'миграц', 'orm', 'sqlalchemy', 'алхімі', 'алхими',
     'python', 'пайтон', 'пітон', 'питон', 'fastapi', 'фастапі', 'фастапи', 'django', 'джанго', 'drf',

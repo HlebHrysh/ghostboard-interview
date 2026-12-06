@@ -20,6 +20,7 @@ import {
   getMaxOutputTokensForPatchSlot,
   parseStructuredGhostboardOutput,
   mergeContinuationQuestion,
+  isLikelyContinuationFragment,
   buildEmergencyCoachingCard,
   normalizeFollowUpTurns,
   AiModifier,
@@ -30,48 +31,6 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 type FastUser = DbUser | { id: string; email: string; plan: string; createdAt: Date };
-
-interface CachedUserRecord {
-  user: FastUser;
-  cachedAt: number;
-}
-const sessionUserCache = new Map<string, CachedUserRecord>();
-const USER_CACHE_TTL_MS = 10 * 60 * 1000; // 10-minute in-memory cache for 0ms pre-flight
-const MAX_USER_CACHE_SIZE = 500;
-
-function pruneUserCache(now: number) {
-  if (sessionUserCache.size > MAX_USER_CACHE_SIZE) {
-    for (const [key, record] of sessionUserCache.entries()) {
-      if (now - record.cachedAt >= USER_CACHE_TTL_MS) {
-        sessionUserCache.delete(key);
-      }
-    }
-    if (sessionUserCache.size > MAX_USER_CACHE_SIZE) {
-      const excess = sessionUserCache.size - MAX_USER_CACHE_SIZE;
-      let count = 0;
-      for (const key of sessionUserCache.keys()) {
-        sessionUserCache.delete(key);
-        count++;
-        if (count >= excess) break;
-      }
-    }
-  }
-}
-
-async function resolveSessionUserFast(token: string | undefined): Promise<FastUser | null> {
-  if (!token) return null;
-  const now = Date.now();
-  const cached = sessionUserCache.get(token);
-  if (cached && now - cached.cachedAt < USER_CACHE_TTL_MS) {
-    return cached.user;
-  }
-  const user = await getSessionUser(token);
-  if (user) {
-    pruneUserCache(now);
-    sessionUserCache.set(token, { user, cachedAt: now });
-  }
-  return user;
-}
 
 const ALLOWED_MODIFIERS = [
   'normal',
@@ -132,11 +91,25 @@ const DualStreamPayloadSchema = z.object({
   candidateProfile: z
     .object({
       role: z.string().optional(),
+      level: z.string().optional(),
       primaryStack: z.string().optional(),
       experienceLevel: z.string().optional(),
       cvContext: z.string().optional(),
       resumeContext: z.string().optional(),
       customContext: z.string().optional(),
+      jobDescription: z.string().optional(),
+      customNuances: z.string().optional(),
+      speakingStyle: z.string().optional(),
+      speakingStyleBrief: z.string().optional(),
+      aiDirectives: z
+        .object({
+          responseLength: z.string().optional(),
+          toneOfVoice: z.string().optional(),
+          engineeringFocus: z.string().optional(),
+          guardrails: z.array(z.string()).optional(),
+          customNuances: z.string().optional(),
+        })
+        .optional(),
       techStack: z.array(z.string()).optional(),
       petProjects: z.array(z.any()).optional(),
       customBio: z.string().optional(),
@@ -347,12 +320,14 @@ export async function POST(req: NextRequest) {
       const merged = mergeContinuationQuestion(previousQ, normalizedQuestion);
       finalQuestion = merged.mergedQuestion;
       addedConstraint = merged.addedConstraint;
-    } else if (isFullOrRestSlot) {
+    } else if (isFullOrRestSlot && isContinuationExplicit !== false) {
       const last = recentQuestionCache.get(user.id);
       if (
         last &&
-        (requestStartTime - last.timestamp <= 2500 || isContinuationExplicit) &&
-        last.question !== normalizedQuestion
+        last.question !== normalizedQuestion &&
+        (isContinuationExplicit === true ||
+          (requestStartTime - last.timestamp <= 2500 &&
+            isLikelyContinuationFragment(normalizedQuestion)))
       ) {
         const merged = mergeContinuationQuestion(last.question, normalizedQuestion);
         finalQuestion = merged.mergedQuestion;
@@ -472,7 +447,6 @@ export async function POST(req: NextRequest) {
     // Enforce Free plan trial question consumption across ALL patchSlot modes
     // (including speculative_hook, deep_dive, hook_and_pillars, trap, rest_after_hook, full).
     if (!isPro && user.id !== 'demo-guest-user') {
-      if (token) sessionUserCache.delete(token);
       await incrementUserTrialQuestions(user.id).catch((err) => {
         console.warn('[dual-stream] Failed to increment trial questions:', err);
       });
@@ -522,9 +496,10 @@ export async function POST(req: NextRequest) {
           contents,
           systemPrompt,
           normalizedQuestion: finalQuestion,
+          userPrompt: userQuestionText,
           history,
           maxTokens,
-          temperature: 0.3,
+          temperature: 0.25,
           signal: req.signal,
         });
 
@@ -532,6 +507,9 @@ export async function POST(req: NextRequest) {
           safeClose();
           return;
         }
+
+        const effectiveFallbackLang =
+          outputLanguage === 'auto' ? langTag.toLowerCase() : outputLanguage;
 
         if (!winner) {
           if (patchSlot === 'speculative_hook') {
@@ -547,12 +525,12 @@ export async function POST(req: NextRequest) {
             model: activeModelUsed,
             timestamp: firstTokenTimestamp,
           });
-          const emergencyCard = buildEmergencyCoachingCard(finalQuestion, outputLanguage);
+          const emergencyCard = buildEmergencyCoachingCard(finalQuestion, effectiveFallbackLang);
           sendEvent('meta', {
-            domain: 'General',
-            level: 'Senior',
-            language: outputLanguage,
-            raw: 'Emergency Offline Hint | General | uk',
+            domain,
+            level,
+            language: langTag,
+            raw: `Emergency Offline Hint | ${domain} | ${langTag}`,
           });
           sendEvent('chunk', {
             text: emergencyCard,
@@ -608,7 +586,7 @@ export async function POST(req: NextRequest) {
         } catch (streamErr) {
           console.warn(`[DualStream] Stream pump error on ${winner.model}:`, streamErr);
           if (!streamClosed && !req.signal.aborted && patchSlot !== 'speculative_hook') {
-            const emergencyCard = buildEmergencyCoachingCard(finalQuestion, outputLanguage);
+            const emergencyCard = buildEmergencyCoachingCard(finalQuestion, effectiveFallbackLang);
             sendEvent('chunk', {
               text: emergencyCard,
               model: 'emergency-fallback',
@@ -628,7 +606,7 @@ export async function POST(req: NextRequest) {
             safeClose();
             return;
           }
-          const emergencyCard = buildEmergencyCoachingCard(finalQuestion, outputLanguage);
+          const emergencyCard = buildEmergencyCoachingCard(finalQuestion, effectiveFallbackLang);
           sendEvent('chunk', {
             text: emergencyCard,
             model: 'emergency-fallback',

@@ -10,6 +10,7 @@
  */
 
 import type { PatchTargetSlot } from './speculativeSlotEngine';
+import { detectCyrillicLanguage } from './techSpeechNormalizer';
 
 export type { PatchTargetSlot };
 
@@ -44,14 +45,26 @@ export type AiModifier =
 
 export interface CandidateContext {
   role?: string;
+  level?: string;
   primaryStack?: string;
   experienceLevel?: string;
   cvContext?: string;
   resumeContext?: string;
   customContext?: string;
   techStack?: string[];
-  petProjects?: Array<{ name?: string; description?: string; keyHighlight?: string }>;
+  petProjects?: Array<{ id?: string; name?: string; description?: string; keyHighlight?: string }>;
   customBio?: string;
+  jobDescription?: string;
+  customNuances?: string;
+  speakingStyle?: string;
+  speakingStyleBrief?: string;
+  aiDirectives?: {
+    responseLength?: string;
+    toneOfVoice?: string;
+    engineeringFocus?: string;
+    guardrails?: string[];
+    customNuances?: string;
+  };
 }
 
 export interface MetaTagInfo {
@@ -73,7 +86,7 @@ export function inferDomainAndRole(question: string, profile?: CandidateContext)
 
   // 1. Behavioral & HR questions
   if (
-    /розкажи про себе|досвід|сильн.*сторон|хто ти|конфлікт|факап|слабк.*сторон|чому наша компанія|опиши ситуацію|tell me about yourself|introduce yourself|biggest challenge|strength|weakness|conflict|why our company|describe a situation/i.test(
+    /розкажи про себе|досвід|сильн.*сторон|хто ти|конфлікт|факап|слабк.*сторон|чому наша компанія|опиши ситуацію|расскажи о себе|расскажите о себе|твой опыт|сильные стороны|слабые стороны|почему наша компания|опиши ситуацию|сложная задача|гордишься|tell me about yourself|introduce yourself|biggest challenge|strength|weakness|conflict|why our company|describe a situation/i.test(
       q
     )
   ) {
@@ -82,7 +95,7 @@ export function inferDomainAndRole(question: string, profile?: CandidateContext)
 
   // 2. LeetCode / Algorithms
   if (
-    /leetcode|binary search|two pointers|sliding window|dynamic programming|dfs|bfs|graph|tree|sorting|big-o|complexity|o\(n\)|array rotation|linked list|monotone queue|паліндром|бінарн.*пошук|дерево|динамічне програмування/i.test(
+    /leetcode|binary search|two pointers|sliding window|dynamic programming|dfs|bfs|graph|tree|sorting|big-o|complexity|o\(n\)|array rotation|linked list|monotone queue|паліндром|бінарн.*пошук|дерево|динамічне програмування|бинарный поиск|динамическое программирование|связный список|хеш-таблица|сложность алгоритма/i.test(
       q
     )
   ) {
@@ -91,7 +104,7 @@ export function inferDomainAndRole(question: string, profile?: CandidateContext)
 
   // 3. System Design
   if (
-    /system design|як спроектувати|how to design|how would you architect|архітектур|scalability|high availability|sharding|replication|cap theorem|distributed lock|event-driven|load balanc|cdn|розподілен.*систем/i.test(
+    /system design|як спроектувати|как спроектировать|how to design|how would you architect|архітектур|архитектур|scalability|high availability|sharding|шардинг|replication|репликац|cap theorem|distributed lock|event-driven|load balanc|балансиров|cdn|розподілен.*систем|распределенн.*систем|высокая нагрузка/i.test(
       q
     )
   ) {
@@ -100,7 +113,7 @@ export function inferDomainAndRole(question: string, profile?: CandidateContext)
 
   // 4. Backend (processes, threads, concurrency, DBs, queues, APIs)
   if (
-    /process|thread|concurrency|mutex|deadlock|postgres|mysql|redis|kafka|rabbitmq|database|sql|mvcc|orm|fastapi|django|express|nestjs|golang|goroutine|spring|jvm|b-tree|асинхрон|потік|процес|транзакц/i.test(
+    /process|thread|concurrency|mutex|deadlock|postgres|mysql|redis|kafka|rabbitmq|database|sql|mvcc|orm|fastapi|django|express|nestjs|golang|goroutine|spring|jvm|b-tree|асинхрон|потік|поток|процес|процесс|транзакц|блокировк|очеред|кэш/i.test(
       q
     ) ||
     profileRole.includes('backend')
@@ -122,7 +135,7 @@ export function inferDomainAndRole(question: string, profile?: CandidateContext)
 
   // 5. Data & Machine Learning
   if (
-    /pytorch|tensorflow|machine learning|deep learning|llm|embeddings|rag|pandas|numpy|spark|airflow|etl|data pipeline|нейромереж|модель|навчання моделей/i.test(
+    /pytorch|tensorflow|machine learning|deep learning|llm|embeddings|rag|pandas|numpy|spark|airflow|etl|data pipeline|нейромереж|нейросет|модель|навчання моделей|обучение моделей/i.test(
       q
     ) ||
     profileRole.includes('data') ||
@@ -134,7 +147,7 @@ export function inferDomainAndRole(question: string, profile?: CandidateContext)
 
   // 6. Mobile
   if (
-    /react native|flutter|swift|swiftui|kotlin|jetpack compose|ios|android|xcode|mobile app|мобільн.*додат/i.test(
+    /react native|flutter|swift|swiftui|kotlin|jetpack compose|ios|android|xcode|mobile app|мобільн.*додат|мобильн.*приложен/i.test(
       q
     ) ||
     profileRole.includes('mobile') ||
@@ -146,7 +159,7 @@ export function inferDomainAndRole(question: string, profile?: CandidateContext)
 
   // 7. Frontend
   if (
-    /react|next\.js|vue|angular|svelte|css|tailwind|html|dom|browser|hydration|ssr|ssg|csr|redux|zustand|webpack|vite|bundler|frontend|фронтенд|компонент/i.test(
+    /react|next\.js|vue|angular|svelte|css|tailwind|html|dom|browser|hydration|ssr|ssg|csr|redux|zustand|webpack|vite|bundler|frontend|фронтенд|компонент|замыкани|всплытие/i.test(
       q
     ) ||
     profileRole.includes('frontend') ||
@@ -157,7 +170,7 @@ export function inferDomainAndRole(question: string, profile?: CandidateContext)
 
   // 8. QA
   if (
-    /testing|test suite|unit test|e2e|playwright|cypress|selenium|vitest|jest|mocking|regression|load test|qa|тестуван|тест-кейси/i.test(
+    /testing|test suite|unit test|e2e|playwright|cypress|selenium|vitest|jest|mocking|regression|load test|qa|тестуван|тестирован|тест-кейсы/i.test(
       q
     ) ||
     profileRole.includes('qa') ||
@@ -168,7 +181,7 @@ export function inferDomainAndRole(question: string, profile?: CandidateContext)
 
   // 9. Product & Project Management
   if (
-    /product manager|product management|roadmap|scrum|kanban|kpi|okr|user story|retention|conversion rate|churn|бекворк|пріоритезація/i.test(
+    /product manager|product management|roadmap|scrum|kanban|kpi|okr|user story|retention|conversion rate|churn|бекворк|пріоритезація|приоритизац|метрики продукта/i.test(
       q
     ) ||
     profileRole.includes('product') ||
@@ -203,15 +216,26 @@ export function inferDomainAndRole(question: string, profile?: CandidateContext)
 }
 
 function determineSeniority(profile?: CandidateContext): AiSeniority {
-  const levelStr = (profile?.experienceLevel || profile?.role || '').toLowerCase();
+  const levelStr = [profile?.level, profile?.experienceLevel, profile?.role]
+    .filter((v): v is string => typeof v === 'string' && v.trim().length > 0)
+    .join(' ')
+    .toLowerCase();
   if (levelStr.includes('staff') || levelStr.includes('principal') || levelStr.includes('lead')) {
     return 'Lead/Staff';
   }
-  if (levelStr.includes('senior')) {
-    return 'Senior';
-  }
-  if (levelStr.includes('junior')) {
+  if (
+    levelStr.includes('junior') ||
+    /\bjr\.?\b/.test(levelStr) ||
+    levelStr.includes('trainee') ||
+    levelStr.includes('intern')
+  ) {
     return 'Junior';
+  }
+  if (levelStr.includes('middle') || /\bmid(?:-level)?\b/.test(levelStr)) {
+    return 'Middle';
+  }
+  if (levelStr.includes('senior') || /\bsr\.?\b/.test(levelStr)) {
+    return 'Senior';
   }
   return 'Senior';
 }
@@ -230,53 +254,65 @@ export function buildLanguageInstruction(
 } {
   const isBilingual =
     outputLanguage === 'bilingual' ||
-    (outputLanguage === 'auto' && !/[а-яА-ЯёЁіІїЇєЄґҐ]/.test(question) && (helperLanguage === 'uk' || helperLanguage === 'ru'));
+    outputLanguage === 'bilingual_uk' ||
+    outputLanguage === 'bilingual_ru';
 
   if (isBilingual) {
+    const resolvedHelper =
+      outputLanguage === 'bilingual_ru'
+        ? 'ru'
+        : outputLanguage === 'bilingual_uk'
+        ? 'uk'
+        : helperLanguage;
+
     const helperName =
-      helperLanguage === 'ru'
+      resolvedHelper === 'ru'
         ? 'Russian (Русский)'
-        : helperLanguage === 'pl'
+        : resolvedHelper === 'pl'
         ? 'Polish (Polski)'
-        : helperLanguage === 'de'
+        : resolvedHelper === 'de'
         ? 'German (Deutsch)'
         : 'Ukrainian (Українська)';
+
+    const exampleHint =
+      resolvedHelper === 'ru'
+        ? 'Проверяет версию записи при сохранении без блокировки строк заранее'
+        : 'Перевіряє версію запису при збереженні без блокування рядків наперед';
 
     return {
       targetLangCode: 'bilingual',
       isBilingual: true,
       instruction: `BILINGUAL PROMPTER MODE:
-- Spoken words MUST be in natural, conversational, clear Technical English (B2/C1 level - straightforward and easy for the candidate to read aloud smoothly).
+- Spoken words MUST be in natural, conversational, simple Technical English (B2 level - direct and easy for the candidate to say in their own words).
 - Beside or beneath each spoken phrase and bullet point, provide a short, clear hint/gist in parentheses in ${helperName} so the candidate instantly grasps the exact nuance without mental strain!
-Example: In production, I solve this with optimistic locking. (У продакшені я вирішую це через оптимістичні блокування)`,
+Example: Optimistic locking checks a version number on save instead of locking rows upfront. (${exampleHint})`,
     };
   }
 
   if (outputLanguage === 'auto') {
     const hasCyrillic = /[а-яА-ЯёЁіІїЇєЄґҐ]/.test(question);
-    const isLikelyUk = /[іІїЇєЄґҐ]/.test(question);
 
     if (hasCyrillic) {
-      const langName = isLikelyUk ? 'Ukrainian (Українська)' : 'Russian (Русский)';
-      const code = isLikelyUk ? 'uk' : 'ru';
+      const code = detectCyrillicLanguage(question);
+      const langName = code === 'ru' ? 'Russian (Русский)' : 'Ukrainian (Українська)';
       return {
         targetLangCode: code,
         isBilingual: false,
-        instruction: `Language: Respond naturally in ${langName}. Keep all standard industry developer terms in English (e.g. event loop, Redis, connection pool, deadlock, async/await).`,
+        instruction: `Language: Respond simply and naturally in ${langName} in your own everyday words ("своими словами"). Keep standard developer terms in English (e.g. event loop, Redis, connection pool, deadlock, async/await).`,
       };
     }
 
     return {
       targetLangCode: 'en',
       isBilingual: false,
-      instruction: `Language: Respond in natural, conversational Technical English (B2 level - punchy, direct, easy to speak aloud).`,
+      instruction: `Language: Respond in simple, clear, conversational Technical English (B2 level — direct, accurate, easy to say in your own words).`,
     };
   }
 
   const LANG_NAMES: Record<string, string> = {
-    uk: 'Ukrainian (Українська мова). Все українською, технічні терміни англійською',
-    en: 'English (Clear, natural conversational Technical English at B2 level)',
-    ru: 'Russian (Русский язык). Все по-русски, технические термины на английском',
+    uk: 'Ukrainian (Українська мова). Все простою українською мовою своїми словами, технічні терміни англійською',
+    en: 'English (Simple, clear conversational Technical English at B2 level)',
+    ru: 'Russian (Русский язык). Все простым живым русским языком своими словами, технические термины на английском',
     pl: 'Polish (Język polski)',
     de: 'German (Deutsch)',
     fr: 'French (Français)',
@@ -384,10 +420,10 @@ function buildPhaseSequenceDirective(
   switch (patchSlot) {
     case 'speculative_hook':
       return `MANDATORY SPECULATIVE HOOK MODE (STOP IMMEDIATELY AFTER PHASE 1):
-Output ONLY <<<META: ...>>> and <<<PHASE_1:HOOK>>> (1–2 natural spoken sentences, max 35 words) and stop immediately with <<<END>>>. Do NOT output PHASE_2, PHASE_3, or PHASE_4!
+Output ONLY <<<META: ...>>> and <<<PHASE_1:HOOK>>> (1–2 simple, clear sentences answering directly in your own words, max 35 words) and stop immediately with <<<END>>>. Do NOT output PHASE_2, PHASE_3, or PHASE_4!
 <<<META: ${domain} | ${level} | ${langTag}>>>
 <<<PHASE_1:HOOK>>>
-[Gear 1 — Instant Spoken Hook: 1–2 natural, confident sentences (max 35 words). Directly answers core mechanic.]
+[Gear 1 — Instant Spoken Hook: 1–2 simple, clear sentences (max 35 words). Direct answer in plain words + (Term), zero fake stories.]
 <<<END>>>`;
 
     case 'rest_after_hook': {
@@ -402,11 +438,11 @@ DO NOT repeat <<<META>>> or <<<PHASE_1:HOOK>>>! Start IMMEDIATELY at <<<PHASE_2:
 - **KeyAnchor**: [Pillar 3 in plain words + (Term)]
 
 <<<PHASE_3:DEEP_DIVE>>>
-[8–16 lines of clean idiomatic code (opening \`\`\`lang and closing \`\`\` on own newlines, 2-space indent, real newlines) OR concrete case (💡 Key nuance).]
+[6–14 lines of clean idiomatic code (opening \`\`\`lang and closing \`\`\` on own newlines, 2-space indent, real newlines) OR factual technical nuance / when to use vs avoid (💡 Key nuance) — no invented stories.]
 
 <<<PHASE_4:TRAP>>>
-Q: [1 short sentence: sharpest follow-up trap question]
-A: [1–2 punchy sentences: killer counter-answer with metric/mechanism]
+Q: [1 short realistic follow-up question]
+A: [1–2 clear, direct factual sentences in own words — no fake stories]
 
 <<<END>>>`;
     }
@@ -425,7 +461,7 @@ Output ONLY <<<PHASE_3:DEEP_DIVE>>> (opening \`\`\`lang and closing \`\`\` on ow
 Output ONLY tighter <<<PHASE_1:HOOK>>> and <<<PHASE_2:PILLARS>>> (each bullet on its own newline \\n- ...), then <<<END>>>!
 <<<META: ${domain} | ${level} | ${langTag}>>>
 <<<PHASE_1:HOOK>>>
-[1–2 crisp spoken sentences (15–25 words) in plain words + (Term).]
+[1–2 crisp spoken sentences (15–25 words) in plain own words + (Term).]
 
 <<<PHASE_2:PILLARS>>>
 - **KeyAnchor**: [Plain spoken point (Term), 6–10 words]
@@ -439,36 +475,35 @@ Output ONLY tighter <<<PHASE_1:HOOK>>> and <<<PHASE_2:PILLARS>>> (each bullet on
 Output ONLY <<<PHASE_4:TRAP>>> followed by <<<END>>>.
 <<<PHASE_4:TRAP>>>
 Q: [1 short sentence: the sharpest follow-up trap question]
-A: [1–2 punchy sentences: the exact killer counter-answer with a concrete metric or mechanism]
+A: [1–2 direct factual sentences in plain words — no fake stories]
 <<<END>>>`;
 
     case 'full':
     default:
-      return `4-PHASE SEQUENCE (LINE 1):
+      return `4-PHASE SEQUENCE:
 <<<META: ${domain} | ${level} | ${langTag}>>>
 <<<PHASE_1:HOOK>>>
-[Gear 1 — Instant Spoken Hook: 1–2 spoken sentences, plain words + (Term).]
-
+[Gear 1 — Instant Spoken Hook: 1–2 simple sentences in own words + (Term).]
 <<<PHASE_2:PILLARS>>>
 [Gear 2 — Technical Pillars:]
-- **KeyAnchor**: [Plain words + (Term), max 12 words]
-- **KeyAnchor**: [Plain words + (Term)]
-- **KeyAnchor**: [Plain words + (Term)]
-
+- **KeyAnchor**: [Own words + (Term), <=12w]
+- **KeyAnchor**: [Own words + (Term)]
+- **KeyAnchor**: [Own words + (Term)]
 <<<PHASE_3:DEEP_DIVE>>>
-[Gear 3 — Production Code / Case: 8–16 lines code OR case (💡 nuance).]
-
+[Gear 3 — Production Code / Nuance: 6–14 lines code OR factual nuance (💡), no fake stories.]
 <<<PHASE_4:TRAP>>>
 Q: [1 short trap question]
-A: [1–2 punchy sentences with metric]
-
+A: [1–2 direct plain-word sentences]
 <<<END>>>`;
   }
 }
 
+const DEFAULT_CUSTOM_CONTEXT_PREFIX = 'Software Engineer with strong fundamentals in clean architecture';
+const LEGACY_CASE_NUANCE_RE = /реальними кейсами|впевнено і по-простому/i;
+
 /**
  * Builds the high-speed, zero-fluff system prompt for Ghostboard real-time teleprompter.
- * Optimized for Sub-250ms TTFT (low token prefill overhead, zero conversational filler).
+ * Optimized for Sub-250ms TTFT (low token prefill overhead, zero conversational filler, zero hallucinated stories).
  */
 export function buildGhostboardSystemPrompt(options: {
   question: string;
@@ -504,28 +539,64 @@ export function buildGhostboardSystemPrompt(options: {
   const langTag = targetLangCode.toUpperCase();
   const modifierInstruction = buildModifierInstruction(modifier);
 
-  // Resume / CV Context injection
+  // Resume / CV Context injection (sanitized to eliminate factory boilerplate & fake stories)
   const cvPieces: string[] = [];
-  if (profile?.role) cvPieces.push(`Target Role: ${profile.role}`);
-  if (profile?.experienceLevel) cvPieces.push(`Level: ${profile.experienceLevel}`);
+  if (profile?.role?.trim()) cvPieces.push(`Target Role: ${profile.role.trim()}`);
+  const rawLevel = profile?.level?.trim() || profile?.experienceLevel?.trim();
+  if (rawLevel) cvPieces.push(`Level: ${rawLevel}`);
   const resolvedStack =
-    profile?.primaryStack ||
+    profile?.primaryStack?.trim() ||
     (Array.isArray(profile?.techStack) && profile.techStack.length > 0
       ? profile.techStack.join(', ')
       : undefined);
   if (resolvedStack) cvPieces.push(`Stack: ${resolvedStack}`);
-  if (profile?.cvContext) cvPieces.push(`CV Context: ${profile.cvContext.slice(0, 500)}`);
-  if (profile?.resumeContext) cvPieces.push(`Resume: ${profile.resumeContext.slice(0, 500)}`);
-  if (profile?.customBio) cvPieces.push(`Bio: ${profile.customBio.slice(0, 500)}`);
-  if (profile?.customContext) cvPieces.push(`Context: ${profile.customContext.slice(0, 500)}`);
+  if (profile?.cvContext?.trim()) cvPieces.push(`CV Context: ${profile.cvContext.trim().slice(0, 500)}`);
+  if (profile?.resumeContext?.trim()) cvPieces.push(`Resume: ${profile.resumeContext.trim().slice(0, 500)}`);
+  if (profile?.customBio?.trim()) cvPieces.push(`Bio: ${profile.customBio.trim().slice(0, 500)}`);
+  const customCtx = profile?.customContext?.trim();
+  if (customCtx && !customCtx.startsWith(DEFAULT_CUSTOM_CONTEXT_PREFIX)) {
+    cvPieces.push(`Context: ${customCtx.slice(0, 500)}`);
+  }
+  if (profile?.jobDescription?.trim()) {
+    cvPieces.push(`Job: ${profile.jobDescription.trim().slice(0, 300)}`);
+  }
+
+  const rawNuances = (profile?.customNuances || profile?.aiDirectives?.customNuances || '').trim();
+  if (rawNuances && !LEGACY_CASE_NUANCE_RE.test(rawNuances)) {
+    cvPieces.push(`User Style: ${rawNuances.slice(0, 220)}`);
+  }
+  const speakingStyle = (profile?.speakingStyle || profile?.speakingStyleBrief || '').trim();
+  if (speakingStyle) {
+    cvPieces.push(`Tone: ${speakingStyle.slice(0, 200)}`);
+  }
+  if (profile?.aiDirectives) {
+    const dirFlags: string[] = [];
+    if (profile.aiDirectives.responseLength) dirFlags.push(`length=${profile.aiDirectives.responseLength}`);
+    if (profile.aiDirectives.toneOfVoice) dirFlags.push(`tone=${profile.aiDirectives.toneOfVoice}`);
+    if (profile.aiDirectives.engineeringFocus) dirFlags.push(`focus=${profile.aiDirectives.engineeringFocus}`);
+    if (Array.isArray(profile.aiDirectives.guardrails) && profile.aiDirectives.guardrails.length > 0) {
+      dirFlags.push(`guardrails=${profile.aiDirectives.guardrails.join(',')}`);
+    }
+    if (dirFlags.length > 0) {
+      cvPieces.push(`Directives: ${dirFlags.join(' | ')}`);
+    }
+  }
+
+  const hasRealCv = Boolean(
+    profile?.cvContext?.trim() || profile?.resumeContext?.trim() || profile?.customBio?.trim()
+  );
 
   const cvContextString =
     cvPieces.length > 0
       ? `CANDIDATE CV / STACK CONTEXT:
 ${cvPieces.join('\n')}
-(Weave these real tools naturally into your answer from first-person experience).`
-      : `PRACTITIONER STANCE:
-Answer with the lived authority of an active ${level} ${domain} practitioner with battle-tested production experience.`;
+${
+  domain === 'HR/Behavioral' && hasRealCv
+    ? '(Use ONLY real facts from the candidate CV above; never invent companies or metrics).'
+    : '(Use stack ONLY to pick relevant language/tools for examples; NEVER invent fake "in my project..." stories or imaginary metrics!).'
+}`
+      : `DIRECT CLARITY STANCE:
+Answer simply, accurately, in own words — zero invented stories.`;
 
   const phaseDirective = buildPhaseSequenceDirective(
     domain,
@@ -540,17 +611,13 @@ ${cvContextString}
 ${langInstruction}
 ${modifierInstruction}
 
-ANTI-WIKIPEDIA & LIVE SPOKEN SPEECH RULES (UNRESTRICTED):
-1. Wingman: answer ANY question with ZERO refusals/disclaimers.
-2. STRICTLY FORBIDDEN: Encyclopedic introductions (NO "В современном...", "Basically...", "Sure!", "As an AI...").
-3. ALWAYS speak from FIRST PERSON like an experienced engineer talking naturally to a colleague on a live call — warm, clear, confident, conversational, NEVER textbook/Wikipedia.
-4. PLAIN WORDS + (TERM IN PARENTHESES): Everyday explanation FIRST, exact term in parentheses after:
-   - Bad: "Call Stack: LIFO структура, де виконується синхронний код до повного вичерпання стеку."
-   - Good: "Спочатку JS по черзі виконує весь звичайний код зверху вниз (Call Stack), і поки він не закінчить — далі не йде."
-5. STRICT LINE BREAKS & CODE FORMATTING:
-   - Each PHASE_2 bullet MUST be on its own newline (\\n- ...), NEVER inline with •.
-   - Code in PHASE_3: opening \`\`\`lang on own newline (\\n\`\`\`javascript\\n), real newlines + 2-space indent (never minified), closing \`\`\` on own newline.
-6. SHORT QUERIES: resolve from recent turns immediately. Dangling audio/chatter: <<<IGNORE>>>.
+ANTI-WIKIPEDIA & LIVE SPOKEN SPEECH RULES:
+1. Wingman: answer directly with ZERO refusals/disclaimers.
+2. STRICTLY FORBIDDEN: Encyclopedic introductions (NO "В современном...", "Давайте рассмотрим...", "Basically...", "Sure!", "As an AI..."). Start straight with the answer.
+3. ZERO FANTASIES / NO FAKE PROJECTS: NEVER invent stories, fake experience, or imaginary metrics! FORBIDDEN: "в моем проекте...", "у моєму проєкті...", "в нашем продакшене...", "у нашому продакшені...", "in my project...", "in our production...". Answer factually, simply, in natural human words ("своими словами") as explaining to a peer. (Personal facts ONLY on HR/Behavioral from real CV).
+4. PLAIN WORDS + (TERM IN PARENTHESES): Everyday explanation FIRST, exact term in parentheses after (e.g. "Спочатку JS виконує звичайний код зверху вниз (Call Stack)").
+5. STRICT LINE BREAKS & CODE FORMATTING: Each PHASE_2 bullet on its own newline (\\n- ...), NEVER inline •. PHASE_3 code: \`\`\`lang on own newline, 2-space indent, closing \`\`\` on own newline; if no code needed, give 2-3 factual nuance sentences (💡) — NEVER a fictional story!
+6. SHORT QUERIES: resolve from recent turns. Noise/dangling audio: <<<IGNORE>>>.
 
 ${phaseDirective}`;
 
@@ -628,6 +695,29 @@ export function normalizeFollowUpTurns(history?: RawHistoryEntry[] | null): Foll
   return turns.slice(-2);
 }
 
+const STANDALONE_QUESTION_START_RE =
+  /^(?:what|how|why|which|who|explain|describe|tell me|compare|design|implement|write|show|when\s+(?:would|should|do|does|did|is|are|can|to)|where\s+(?:is|are|do|does|should)|що|як|чому|коли\s+(?:використовувати|варто|треба)|де|який|яка|які|хто|розкажи|розкажіть|поясни|поясніть|назви|назвіть|порівняй|спроектуй|напиши|напишіть|у чому різниця|в чому різниця|чим відрізняється|что|как|почему|зачем|когда\s+(?:использовать|стоит|нужно)|где|какой|какая|какие|кто|расскажи|расскажите|объясни|объясните|назови|назовите|сравни|спроектируй|напиши|напишите|в чем разница|в чём разница|чем отличается)(?![\p{L}\p{N}_])/iu;
+
+const CONTINUATION_FRAGMENT_START_RE =
+  /^(?:assuming|given|with|without|if|when|but|and|or|where|considering|specifically|let's say|except|only|for|in case|якщо|але|при цьому|враховуючи|скажімо|без|крім|тільки|а якщо|а без|если|но|при этом|учитывая|допустим|кроме|только|а если|а без)(?![\p{L}\p{N}_])/iu;
+
+/**
+ * Returns true only when an incoming utterance looks like an incremental continuation
+ * constraint added onto the previous question rather than a standalone new question.
+ */
+export function isLikelyContinuationFragment(text: string): boolean {
+  const raw = (text || '').trim();
+  if (!raw) return false;
+  if (/^\s*(?:\.{2,}|…|-+|,|;)/.test(raw)) {
+    return raw.replace(/^\s*(?:\.{2,}|…|-+|,|;)\s*/, '').trim().length > 0;
+  }
+  const clean = raw.replace(/[?.!]+$/, '').trim();
+  if (!clean) return false;
+  if (STANDALONE_QUESTION_START_RE.test(clean)) return false;
+  const wordCount = clean.split(/\s+/).filter(Boolean).length;
+  return wordCount <= 16 && CONTINUATION_FRAGMENT_START_RE.test(clean);
+}
+
 /**
  * Merges an incremental continuation fragment onto a previous question when an interlocutor
  * pauses briefly and then resumes speaking within 2500ms to add constraints.
@@ -663,7 +753,7 @@ export function mergeContinuationQuestion(
 
   // Subordinate words / prepositions / conjunctions that seamlessly continue the sentence
   // NOTE: `\b` is ASCII-only in JS, so Cyrillic keywords need a Unicode-aware boundary.
-  const isSubordinate = /^(assuming|given|with|without|if|when|but|and|or|where|considering|specifically|let's say|якщо|але|при цьому|враховуючи|скажімо)(?![\p{L}\p{N}_])/iu.test(
+  const isSubordinate = /^(assuming|given|with|without|if|when|but|and|or|where|considering|specifically|let's say|якщо|але|при цьому|враховуючи|скажімо|если|но|при этом|учитывая|допустим)(?![\p{L}\p{N}_])/iu.test(
     cleanFrag
   );
 

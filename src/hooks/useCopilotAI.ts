@@ -295,7 +295,7 @@ const MESSAGES: Record<string, CopilotMessages> = {
     refined: 'Відповідь скориговано!',
     refineFailed: 'Не вдалося скоригувати відповідь',
     updating: 'Оновлюю відповідь...',
-    defaultHints: ['Поясни внутрішню архітектуру та механізми памʼяті', 'Наведи практичний приклад зі свого стеку'],
+    defaultHints: ['Поясни базовий принцип роботи простими словами', 'Ключові компроміси та коли це варто використовувати'],
     refineLabels: {
       under_the_hood: '⚙️ Поглиблюю механіку "Під капотом"...',
       code: '💻 Генерую практичний код...',
@@ -316,7 +316,7 @@ const MESSAGES: Record<string, CopilotMessages> = {
     refined: 'Ответ скорректирован!',
     refineFailed: 'Не удалось скорректировать ответ',
     updating: 'Обновляю ответ...',
-    defaultHints: ['Объясни внутреннюю архитектуру и работу с памятью', 'Приведи практический пример из своего стека'],
+    defaultHints: ['Объясни базовый принцип работы простыми словами', 'Ключевые компромиссы и когда это стоит использовать'],
     refineLabels: {
       under_the_hood: '⚙️ Углубляю механику «под капотом»...',
       code: '💻 Генерирую практический код...',
@@ -337,7 +337,7 @@ const MESSAGES: Record<string, CopilotMessages> = {
     refined: 'Answer refined!',
     refineFailed: 'Could not refine the answer',
     updating: 'Updating answer...',
-    defaultHints: ['Explain the internal architecture and memory behavior', 'Give a practical example from your stack'],
+    defaultHints: ['Explain the core mechanism in simple words', 'Key trade-offs and when to use this approach'],
     refineLabels: {
       under_the_hood: '⚙️ Digging into the internals...',
       code: '💻 Generating practical code...',
@@ -419,6 +419,7 @@ interface UseCopilotAIOptions {
   sessionDuration: number;
   listenModeRef?: React.MutableRefObject<ListenIsolationMode>;
   micStreamRef?: React.MutableRefObject<MediaStream | null>;
+  userPlanRef?: React.MutableRefObject<'free' | 'pro' | 'lifetime' | string>;
 }
 
 export function useCopilotAI({
@@ -433,6 +434,7 @@ export function useCopilotAI({
   sessionDuration,
   listenModeRef,
   micStreamRef,
+  userPlanRef,
 }: UseCopilotAIOptions) {
   const [interviewQAs, setInterviewQAs] = useState<InterviewQAItem[]>([]);
   const interviewQAsRef = useRef<InterviewQAItem[]>([]);
@@ -587,6 +589,7 @@ export function useCopilotAI({
 
   const startSpeculativeHookPrefetch = useCallback(
     async (interimQuestion: string) => {
+      if (userPlanRef?.current === 'free') return;
       const cleanQ = interimQuestion.trim();
       if (!cleanQ || isCopilotGeneratingRef.current) return;
 
@@ -677,7 +680,7 @@ export function useCopilotAI({
         }
       }
     },
-    [buildRecentHistory, candidateProfileRef, isConciseRef, outputLanguageRef]
+    [buildRecentHistory, candidateProfileRef, isConciseRef, outputLanguageRef, userPlanRef]
   );
 
   const processAggregatedQuestion = async (
@@ -1103,9 +1106,7 @@ export function useCopilotAI({
             )
           : null;
 
-        const finalHook = finalMerged
-          ? finalMerged.hook
-          : finalParsed.hook.slice(0, 240);
+        const finalHook = finalMerged ? finalMerged.hook : finalParsed.hook;
         const finalQuickAnswer = finalMerged ? finalMerged.hook : finalParsed.hook;
         const finalPillars = finalMerged ? finalMerged.pillars : finalParsed.pillars;
         const finalDeepDive = finalMerged ? finalMerged.deepDive : finalParsed.deepDive;
@@ -1346,8 +1347,11 @@ export function useCopilotAI({
       pendingFragmentsRef.current.push(clean);
     }
 
-    // Idea #1: Speculative Hook Prefetch Engine during Interim Speech
+    // Idea #1: Speculative Hook Prefetch Engine during Interim Speech (skip on Free plan to protect 5-question trial quota)
     if (!isFinal && !speechFinal) {
+      if (userPlanRef?.current === 'free') {
+        return null;
+      }
       const normalizedInterim = normalizeTechnicalSpeech(clean);
       const interimWords = normalizedInterim.split(/\s+/).filter(Boolean);
       if (interimWords.length >= 6 && !isCopilotGeneratingRef.current) {
@@ -1470,7 +1474,7 @@ export function useCopilotAI({
     }
 
     return null;
-  }, [abortInFlight, abortSpeculativePrefetch, clearSpeculativeDebounce, listenModeRef, micStreamRef, startSpeculativeHookPrefetch]);
+  }, [abortInFlight, abortSpeculativePrefetch, clearSpeculativeDebounce, listenModeRef, micStreamRef, startSpeculativeHookPrefetch, userPlanRef]);
 
   const handleManualEnterTrigger = useCallback((liveTranscript: string) => {
     const msg = getMsg(outputLanguageRef.current);
@@ -1479,15 +1483,13 @@ export function useCopilotAI({
       return;
     }
 
-    const fragments = [...pendingFragmentsRef.current];
-    if (liveTranscript && liveTranscript.trim()) {
-      const last = fragments[fragments.length - 1];
-      if (!last || !last.toLowerCase().includes(liveTranscript.trim().toLowerCase())) {
-        fragments.push(liveTranscript.trim());
-      }
-    }
+    const storyTexts = interviewerStoryClausesRef.current.map((c) => c.text);
+    const combinedText = accumulateUtteranceSegments([
+      ...storyTexts,
+      ...pendingFragmentsRef.current,
+      ...(liveTranscript && liveTranscript.trim() ? [liveTranscript.trim()] : []),
+    ]);
 
-    const combinedText = fragments.join(' ').trim();
     if (!combinedText || combinedText.length < 3 || isFillerOrNoise(combinedText)) {
       toast.info(msg.noTranscript, {
         id: 'no-transcript-enter',
@@ -1495,6 +1497,8 @@ export function useCopilotAI({
       return;
     }
 
+    interviewerStoryClausesRef.current = [];
+    interviewerStoryBufferRef.current = '';
     processAggregatedQuestion(combinedText, true);
   }, []);
 
@@ -1878,7 +1882,7 @@ export function useCopilotAI({
             ? ''
             : (
                 parsedExplain.hook ||
-                stripControlTagsAndPartialDelimiters(accumulated).slice(0, 240)
+                stripControlTagsAndPartialDelimiters(accumulated).slice(0, 600)
               ).trim();
 
           if (explanation) {

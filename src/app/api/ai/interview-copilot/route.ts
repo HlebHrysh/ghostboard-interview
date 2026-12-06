@@ -172,6 +172,7 @@ export async function POST(req: NextRequest) {
 - In "nativeTranslation": provide an accurate, high-clarity 1-2 sentence translation or gist in ${effectiveNativeLang} so the candidate can instantly understand subtle technical nuances without mental strain.`
       : '';
     const isEn = effectiveOutputLang === 'en';
+    const isRu = effectiveOutputLang === 'ru';
     const geminiApiKey = getCleanGeminiKey();
 
     const candidateRole = candidateProfile?.role?.trim() || 'Software Engineer';
@@ -179,18 +180,36 @@ export async function POST(req: NextRequest) {
     const techStackStr = Array.isArray(candidateProfile?.techStack) && candidateProfile.techStack.length > 0
       ? candidateProfile.techStack.join(', ')
       : 'TypeScript, JavaScript, React, Next.js, Node.js, Python, PostgreSQL, Docker, REST API, Git';
-    const petProjectsStr = Array.isArray(candidateProfile?.petProjects) && candidateProfile.petProjects.length > 0
-      ? candidateProfile.petProjects.map((p: { name?: string; description?: string; keyHighlight?: string }) => `- ${p.name}: ${p.description} (Key highlight: ${p.keyHighlight})`).join('\n')
-      : '- Scalable Production Platform: Modern stack with automated CI/CD, database indexing, and clean service architecture';
-    const customContextStr = candidateProfile?.customContext || 'Software Engineer with deep understanding of CS fundamentals, architecture patterns, performance optimization and production reliability.';
+    const realPetProjects = Array.isArray(candidateProfile?.petProjects)
+      ? candidateProfile.petProjects.filter(
+          (p: { id?: string; name?: string; description?: string; keyHighlight?: string }) =>
+            p && p.id !== 'proj_default_1' && p.name && p.name !== 'High-Performance Web Platform'
+        )
+      : [];
+    const petProjectsStr =
+      realPetProjects.length > 0
+        ? realPetProjects
+            .map((p: { name?: string; description?: string; keyHighlight?: string }) =>
+              `- ${p.name}: ${p.description}${p.keyHighlight ? ` (Key highlight: ${p.keyHighlight})` : ''}`
+            )
+            .join('\n')
+        : '';
+    const rawCustomCtx = (candidateProfile?.customContext || '').trim();
+    const customContextStr =
+      rawCustomCtx && !rawCustomCtx.startsWith('Software Engineer with strong fundamentals in clean architecture')
+        ? rawCustomCtx
+        : '';
     
     const jobDescriptionStr = candidateProfile?.jobDescription || '';
     const cvContextStr = [candidateProfile?.cvContext, user?.resumeContext].filter(Boolean).join('\n\n');
-    const customNuancesStr = (
+    const rawCustomNuances = (
       candidateProfile?.customNuances ||
       candidateProfile?.aiDirectives?.customNuances ||
       ''
     ).trim();
+    const customNuancesStr = /реальними кейсами|впевнено і по-простому/i.test(rawCustomNuances)
+      ? ''
+      : rawCustomNuances;
     const speakingStyleStr = (
       candidateProfile?.speakingStyle ||
       candidateProfile?.speakingStyleBrief ||
@@ -296,36 +315,34 @@ CANDIDATE'S TARGET VACANCY & ACTIVE PROFILE:
 - Target Position / Vacancy: "${candidateRole}"
 - Target Seniority Level: ${candidateLevel.toUpperCase()}
 - Active Tech Stack: ${techStackStr}
-- Actual Pet-Projects to reference:
-${petProjectsStr}
-- Background Highlights: ${customContextStr}
+${petProjectsStr ? `- Candidate Projects (use ONLY for HR/Resume questions):\n${petProjectsStr}` : ''}
+${customContextStr ? `- Background Highlights: ${customContextStr}` : ''}
 ${jobDescriptionStr ? `- JOB DESCRIPTION (TARGET ROLE REQUIREMENTS): ${jobDescriptionStr}` : ''}
 ${cvContextStr ? `- CANDIDATE'S EXTENDED CV CONTEXT: ${cvContextStr}` : ''}
 ${compiledAiDirectives}
 ${userWishesDirective}
 ${speakingStyleDirective}
 
-CRITICAL RULES FOR TARGET ROLE ALIGNMENT & AUTHENTICITY:
-0. EXACT VACANCY ALIGNMENT: The candidate wrote "${candidateRole}" as their target vacancy. Every explanation, code sample, performance optimization, and architectural consideration MUST strictly match this target vacancy and their active tech stack (${techStackStr}).
-1. SENIORITY CALIBRATION: Calibrate depth to a ${candidateLevel.toUpperCase()} level. Balance technical rigor with real production trade-offs, runtime mechanics, scale bottlenecks, and resilience patterns.
+CRITICAL RULES FOR CLARITY, ACCURACY & ZERO FANTASY:
+0. EXACT VACANCY ALIGNMENT: Tailor terminology, code examples, and depth to "${candidateRole}" (${candidateLevel.toUpperCase()}) and stack (${techStackStr}).
+1. ZERO FANTASIES / NO FAKE PROJECTS: NEVER invent stories, fake work experience, or imaginary metrics! Strictly FORBIDDEN phrases: "в моем проекте...", "у моєму проєкті...", "в нашем продакшене...", "у нашому продакшені...", "in my project...", "in our production...". Answer the exact question factually, simply, and in clear everyday words ("своими словами"). Use personal background ONLY on behavioral/introductory questions and ONLY from provided CV/projects.
 2. QUESTION INTENT-BASED STRUCTURING:
-   - FOR THEORETICAL / CONCEPTUAL QUESTIONS ("що таке", "різниця між", "як працює", "what is", "difference between"):
-     * "startHook": 1 crystal-clear, punchy sentence delivering the direct technical definition or core distinction immediately (e.g. "The fundamental difference lies in memory isolation: processes have separate virtual address spaces, while threads share the process heap.").
-     * "quickAnswer": 1-2 authoritative sentences detailing runtime/engine mechanics and scale implications.
-     * "hints": Exactly 3 bullet points with **bold technical keywords** covering (1) internal runtime mechanism, (2) production trade-offs/edge cases, (3) real-world scenario from ${techStackStr}.
-   - FOR ARCHITECTURE / SYSTEM DESIGN QUESTIONS ("як спроектувати", "як масштабувати", "how to design", "how to scale"):
-     * "startHook": Direct architectural decision (e.g. "For this workload I would choose an event-driven decoupled architecture using a distributed log...").
-     * "hints": Focus on latency vs throughput, consistency models (CAP), partition resilience, and bottleneck mitigation.
-   - FOR BEHAVIORAL / RESUME QUESTIONS ("розкажи про себе", "досвід", "сильні сторони", "tell about yourself", "biggest challenge"):
-     * Natural, confident first-person narrative matching candidate role (${candidateRole}), background, and stack (STAR method: Situation, Task, Action, Result).
+   - FOR THEORETICAL / CONCEPTUAL QUESTIONS ("що таке", "різниця між", "як працює", "что такое", "в чем разница", "what is", "difference between"):
+     * "startHook": 1 simple, clear sentence answering the core idea directly in your own words without textbook stiffness.
+     * "quickAnswer": 1-2 direct, accurate sentences explaining how it works and why it matters.
+     * "hints": Exactly 3 bullet points with **bold technical keywords** covering (1) core mechanism, (2) practical trade-offs/edge cases, (3) when to use vs avoid.
+   - FOR ARCHITECTURE / SYSTEM DESIGN QUESTIONS ("як спроектувати", "як масштабувати", "как спроектировать", "how to design", "how to scale"):
+     * "startHook": Direct architectural choice in plain words.
+     * "hints": Focus on latency vs throughput, consistency vs availability, bottlenecks, and trade-offs.
+   - FOR BEHAVIORAL / RESUME QUESTIONS ("розкажи про себе", "расскажи о себе", "досвід", "tell about yourself", "biggest challenge"):
+     * Natural first-person summary using ONLY real provided CV/profile context and stack (${techStackStr}).
    - FOR ALGORITHM / CODING QUESTIONS:
-     * Time & Space complexity ($O(N)$, $O(1)$) in "startHook", followed by idiomatic code in candidate's primary language.
-3. AUTHENTIC ENGINEERING VOICE & CV INTEGRATION:
-   - Weave the candidate's real tools (${techStackStr}), architectures, and CV context into the hints and trade-offs naturally without sounding like an AI assistant.
-   - Speak with confident senior authority, avoiding textbook clichés or evasive preambles.
+     * Optimal approach + Time & Space complexity ($O(N)$, $O(1)$) in "startHook", followed by clean idiomatic code.
+3. NATURAL OWN WORDS:
+   - Explain as if speaking naturally to a colleague: simple, concrete, accurate, never robotic or encyclopedic.
 4. ZERO FILLER & INSTANT OPENING:
-   - STRICTLY FORBIDDEN: Conversational filler such as "Sure!", "Great question!", "Basically...", "Under the hood...", "In essence...", "As you know...".
-   - Start immediately with the core technical takeaway.
+   - STRICTLY FORBIDDEN: Conversational filler such as "Sure!", "Great question!", "Basically...", "Under the hood...", "In essence...", "В современном программировании...".
+   - Start immediately with the direct answer.
 5. ${languageDirective}
 ${translationDirective}
 6. SPOKEN TELEPROMPTER CADENCE:
@@ -347,10 +364,10 @@ ${triggerMode === 'enter' ? '\nNOTE: The candidate triggered this response on-de
 3. In the "question" output field: Return the CLEAN, PROFESSIONALLY FORMULATED, SPECIFIC TARGET QUESTION.
 4. "quickAnswer", "startHook", and "hints" MUST ANSWER THIS TARGET QUESTION DIRECTLY.
 5. For behavioral or self-introductory questions ("розкажи про себе", "досвід", "сильні сторони"): Formulate a strong, natural, authentic developer pitch matching the candidate's background, core role (${candidateRole}), stack (${techStackStr}), and competitive strengths.
-6. For technical questions: Give personal lived experience, concrete architectural decisions, and trade-offs.
-7. "startHook": Direct, confident spoken opening sentence for the candidate to say aloud immediately (10-18 words maximum, zero conversational filler, straight into the core mechanism).
-8. "quickAnswer": 1-2 tight, authoritative sentences containing the direct answer and core architecture decision.
-9. "hints": Exactly 3 realistic, practical bullet points with **bold technical keywords**, edge cases, and real-life production trade-offs.
+6. For technical questions: give a clear, accurate answer straight to the point in your own words, with concrete mechanics and trade-offs — NEVER invent fake personal project stories.
+7. "startHook": Direct, simple spoken opening sentence answering the question immediately (10-18 words, zero filler, zero "in my project").
+8. "quickAnswer": 1-2 clear, accurate sentences explaining the core mechanic in simple words.
+9. "hints": Exactly 3 realistic, practical bullet points with **bold technical keywords**, edge cases, and trade-offs.
 10. "codeSnippet":
    - ONLY provide code if the question is an algorithmic problem, coding question, or explicitly asks for code/syntax implementation.
    - For behavioral questions, self-introductions, architecture overviews: STRICTLY SET "codeSnippet": null. DO NOT invent dummy code!
@@ -495,26 +512,38 @@ Return ONLY valid JSON matching this schema:
         success: true,
         question: normalizedQuestion,
         startHook: isEn
-          ? `I am a ${candidateRole} focused on high-performance architecture, clean code, and reliable systems.`
-          : `Мене звати розробник на позицію ${candidateRole}. Мій фокус — чиста архітектура, висока надійність та практичний результат.`,
+          ? `I am a ${candidateRole} focused on clean architecture, predictable systems, and reliable engineering.`
+          : isRu
+          ? `Я ${candidateRole}, специализируюсь на чистой архитектуре, надёжности и понятном поддерживаемом коде.`
+          : `Я ${candidateRole}, фокусуюсь на чистій архітектурі, надійності систем та зрозумілому коді.`,
         quickAnswer: isEn
-          ? `My core stack includes ${techStackStr}. My key strength is solid computer science fundamentals, fast debugging, and production-tested engineering practices.`
-          : `Мій основний стек — ${techStackStr}. Моя найсильніша сторона — глибоке розуміння архітектури, уникнення вузьких місць і проектування надійних масштабованих рішень.`,
+          ? `My core stack includes ${techStackStr}. My key strength is solid engineering fundamentals, clear debugging, and pragmatic technical decisions.`
+          : isRu
+          ? `Мой основной стек — ${techStackStr}. Сильная сторона — уверенная инженерная база, быстрая локализация багов и прагматичные архитектурные решения.`
+          : `Мій основний стек — ${techStackStr}. Сильна сторона — міцна інженерна база, швидкий дебаг та прагматичні архітектурні рішення.`,
         hints: isEn
           ? [
-              `Solid CS foundation and hands-on experience in ${candidateRole}`,
+              `Solid engineering foundation in ${candidateRole}`,
               `Core stack: ${techStackStr.split(',').slice(0, 5).join(', ')}`,
-              'Proven track record in solving real production and architecture bottlenecks',
+              'Focus on clean separation of responsibilities and measurable trade-offs',
+            ]
+          : isRu
+          ? [
+              `Уверенная инженерная база в роли ${candidateRole}`,
+              `Основной стек: ${techStackStr.split(',').slice(0, 5).join(', ')}`,
+              'Фокус на чистой архитектуре, устранении узких мест и надёжности',
             ]
           : [
-              `Міцна інженерна база та практичний досвід у ролі ${candidateRole}`,
-              `Практичний стек: ${techStackStr.split(',').slice(0, 5).join(', ')}`,
-              'Сильна сторона: проектування чистої архітектури, уникнення bottle-neck та надійність',
+              `Міцна інженерна база у ролі ${candidateRole}`,
+              `Основний стек: ${techStackStr.split(',').slice(0, 5).join(', ')}`,
+              'Фокус на чистій архітектурі, усуненні вузьких місць та надійності',
             ],
         codeSnippet: undefined,
         deliveryTip: isEn
-          ? 'Speak with confidence, keep a steady pace, and focus on the business impact of your technical decisions.'
-          : 'Говори спокійно та впевнено, роби акцент на практичних результатах та чистоті архітектури.',
+          ? 'Speak calmly and stick strictly to your real projects and stack.'
+          : isRu
+          ? 'Говорите спокойно и опирайтесь только на реальный опыт и свой стек.'
+          : 'Говоріть спокійно та спирайтеся лише на реальний досвід і свій стек.',
         tag: '#Introduction',
         confidenceScore: 98,
       });
@@ -522,27 +551,37 @@ Return ONLY valid JSON matching this schema:
 
     // General technical fallback
     let fallbackHook = isEn
-      ? 'The architecture relies on asynchronous event scheduling, decoupling, and resource isolation.'
-      : 'Архітектура базується на подієвій моделі, розвʼязці компонентів та ізоляції ресурсів.';
+      ? 'This relies on clean separation of responsibilities, predictable state, and non-blocking execution.'
+      : isRu
+      ? 'Здесь ключевое — чёткое разделение ответственности, предсказуемое состояние и неблокирующее выполнение.'
+      : 'Тут ключове — чіткий поділ відповідальності, передбачуваний стан і неблокуюче виконання.';
     let fallbackCode: string | undefined = undefined;
 
     if (refinement === 'under_the_hood') {
       fallbackHook = isEn
         ? 'The underlying mechanism operates on memory allocation, event scheduling, and non-blocking I/O.'
-        : 'Механізм працює на рівні виділення памʼяті, планувальника подій та неблокуючого вводу-виводу.';
+        : isRu
+        ? 'На низком уровне всё упирается в выделение памяти, планировщик событий и неблокирующий I/O.'
+        : 'На низькому рівні механізм працює через виділення памʼяті, планувальник подій та неблокуючий ввід-вивід.';
     } else if (refinement === 'code') {
       fallbackHook = isEn
-        ? `Here is how to implement this cleanly in ${candidateRole}:`
-        : `Ось як виглядає чиста реалізація для ${candidateRole}:`;
+        ? `Here is a concise implementation example:`
+        : isRu
+        ? `Вот компактный пример реализации на практике:`
+        : `Ось компактний приклад реалізації на практиці:`;
       fallbackCode = getDynamicFallbackCode(candidateRole, techStackStr);
     } else if (refinement === 'shorter') {
       fallbackHook = isEn
         ? 'In short: modular abstraction, non-blocking execution, and predictable state transitions.'
-        : 'Головна суть: модульна абстракція, неблокуюче виконання та передбачуваність стану.';
+        : isRu
+        ? 'Коротко: разделение ответственности, неблокирующая обработка и предсказуемый поток данных.'
+        : 'Коротко: модульна абстракція, неблокуюче виконання та передбачуваний потік даних.';
     } else if (refinement === 're_angle') {
       fallbackHook = isEn
-        ? 'From a production reliability viewpoint, fault isolation and resource cleanup are key.'
-        : 'З точки зору продакшн-відмовостійкості ключовим є ізоляція помилок та очищення ресурсів.';
+        ? 'From a reliability standpoint, fault isolation and bounded resource cleanup are key.'
+        : isRu
+        ? 'С точки зрения надёжности ключевую роль играет изоляция сбоев и контроль ресурсов.'
+        : 'З точки зору надійності ключовим є ізоляція збоїв та контроль ресурсів.';
     }
 
     if (!isPro) {
@@ -556,23 +595,33 @@ Return ONLY valid JSON matching this schema:
       question: normalizedQuestion,
       startHook: fallbackHook,
       quickAnswer: isEn
-        ? `The solution is built on state abstraction and event handling, ensuring clean separation of concerns.`
-        : `Рішення базується на абстракції стану та неблокуючій обробці подій із чітким розділенням відповідальності.`,
+        ? `Break the problem down into the core data flow, resource lifecycle, and the main trade-off between speed and consistency.`
+        : isRu
+        ? `Разберите задачу через поток данных, жизненный цикл ресурсов и ключевой компромисс между скоростью и консистентностью.`
+        : `Розкладіть відповідь на потік даних, життєвий цикл ресурсів та ключовий компроміс між швидкістю і консистентністю.`,
       hints: isEn
         ? [
-            'Explain the lifecycle and memory implications (Heap / Stack)',
-            'Highlight performance trade-offs (O(1) vs O(N)) and indexing/caching',
-            `Reference a hands-on case from your ${candidateRole} experience`,
+            'Explain the core mechanism and memory/latency impact in simple words',
+            'Highlight practical trade-offs (speed vs memory, consistency vs availability)',
+            'Mention when this approach fits well and when to avoid it',
+          ]
+        : isRu
+        ? [
+            'Объясните базовый принцип работы и влияние на память/задержку простыми словами',
+            'Укажите ключевые компромиссы (скорость vs память, простота vs масштабирование)',
+            'Уточните, когда этот подход уместен, а когда лучше выбрать альтернативу',
           ]
         : [
-            'Поясни життєвий цикл та як це впливає на пам’ять (Heap / Stack)',
-            'Згадай про продуктивність (O(1) vs O(N)) та оптимізацію',
-            `Наведи практичний приклад зі свого досвіду як ${candidateRole}`,
+            'Поясніть базовий принцип роботи та вплив на памʼять/затримку простими словами',
+            'Назвіть ключові компроміси (швидкість vs памʼять, простота vs масштабування)',
+            'Уточніть, коли цей підхід доречний, а коли краще обрати альтернативу',
           ],
       codeSnippet: fallbackCode,
-      deliveryTip: !isEn
-        ? 'Говори спокійно та впевнено, відповідай чітко по суті питання.'
-        : 'Speak with confidence and answer directly on point.',
+      deliveryTip: isEn
+        ? 'Speak calmly and answer directly to the point in your own words.'
+        : isRu
+        ? 'Отвечайте спокойно, простыми словами и чётко по сути вопроса.'
+        : 'Говоріть спокійно, простими словами і чітко по суті питання.',
       tag: '#TechnicalInterview',
     });
   } catch (err: unknown) {

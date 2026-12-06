@@ -10,7 +10,7 @@ import {
   parseAnswer,
   cleanStreamText,
   stripQuestionContext,
-} from '../desktop/src/lib/answerParser';
+} from '@shared/answerParser';
 
 describe('AI Phase 4 Trap Shield & Continuation Merge Suite', () => {
   describe('Task 1: Predictive Follow-Up Trap Shield (<<<PHASE_4:TRAP>>>)', () => {

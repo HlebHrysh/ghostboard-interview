@@ -56,7 +56,7 @@ const LEGACY_LOCAL_API_URL = 'http://localhost:3000';
 // Falls back to legacy chrome.storage.sync values for users upgrading.
 async function loadSettings() {
   const keys = ['apiUrl', 'outputLanguage', 'authToken'];
-  const local = await chrome.storage.local.get(keys);
+  const local = (chrome.storage?.local?.get ? await chrome.storage.local.get(keys) : null) || {};
   let legacy = {};
   if (keys.some((k) => local[k] === undefined) && chrome.storage.sync) {
     try { legacy = await chrome.storage.sync.get(keys); } catch { legacy = {}; }

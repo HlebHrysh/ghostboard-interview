@@ -6,7 +6,7 @@ import {
 import {
   holdUnclosedTagBuffer,
   parseBlocks,
-} from '../desktop/src/lib/answerParser';
+} from '@shared/answerParser';
 import { parseDualStreamDelimiters } from '../desktop/src/lib/streamClient';
 
 describe('Code block isolation across Web & Desktop streaming parsers', () => {

@@ -12,7 +12,7 @@ import {
   normalizeCollapsedMarkdown,
   parseBlocks,
   extractCode,
-} from '../desktop/src/lib/answerParser';
+} from '@shared/answerParser';
 
 describe('Task 1: Zero-Config Brain (Autonomous Domain & Profession Classification)', () => {
   const testCases: Array<{ question: string; expectedDomain: AiDomain; roleHint?: string }> = [
@@ -65,25 +65,25 @@ describe('Task 1: Zero-Config Brain (Autonomous Domain & Profession Classificati
     expect(systemPrompt).toContain('CANDIDATE CV / STACK CONTEXT');
   });
 
-  it('answers from practitioner perspective when CV is empty', () => {
+  it('answers directly and simply without invented stories when CV is empty', () => {
     const { systemPrompt } = buildGhostboardSystemPrompt({
       question: 'How do you configure Prometheus alerts?',
     });
 
-    expect(systemPrompt).toContain('PRACTITIONER STANCE');
-    expect(systemPrompt).toContain('battle-tested production experience');
+    expect(systemPrompt).toContain('DIRECT CLARITY STANCE');
+    expect(systemPrompt).toContain('zero invented stories');
   });
 });
 
 describe('Task 2: Anti-Wikipedia & Live Spoken Delivery (1-Second Scan)', () => {
-  it('strictly forbids encyclopedic and robotic preambles in system prompt', () => {
+  it('strictly forbids encyclopedic and robotic preambles and fake project stories in system prompt', () => {
     const { systemPrompt } = buildGhostboardSystemPrompt({
       question: 'Explain garbage collection in Go',
     });
 
     expect(systemPrompt).toContain('ANTI-WIKIPEDIA & LIVE SPOKEN SPEECH RULES');
     expect(systemPrompt).toContain('STRICTLY FORBIDDEN: Encyclopedic introductions');
-    expect(systemPrompt).toContain('ALWAYS speak from FIRST PERSON');
+    expect(systemPrompt).toContain('ZERO FANTASIES / NO FAKE PROJECTS');
     expect(systemPrompt).toContain('PLAIN WORDS + (TERM IN PARENTHESES)');
     expect(systemPrompt).toContain('STRICT LINE BREAKS & CODE FORMATTING');
   });

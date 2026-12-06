@@ -1,19 +1,7 @@
 "use client";
 
-import React, { useState, useRef, useEffect } from "react";
-import {
-  Check,
-  Plus,
-  X,
-  Sparkles,
-  FileText,
-  Upload,
-  AlertCircle,
-  CheckCircle2,
-  ChevronRight,
-  ShieldCheck,
-  FileUp,
-} from "lucide-react";
+import React, { useState, useRef, useEffect, useMemo } from "react";
+import { Check, Plus, X, FileText, Upload, Trash2, RotateCcw, Save, Loader2 } from "lucide-react";
 import { toast } from "sonner";
 import { CandidateProfile } from "@/components/CandidateProfileModal";
 
@@ -34,6 +22,65 @@ interface SpecializationTabProps {
   onResumeContextChange: (val: string) => void;
   onSaveResumeContext: () => void;
 }
+
+function Card({
+  id,
+  n,
+  title,
+  desc,
+  done,
+  optional,
+  isUa,
+  children,
+}: {
+  id: string;
+  n: number;
+  title: string;
+  desc: string;
+  done: boolean;
+  optional?: boolean;
+  isUa: boolean;
+  children: React.ReactNode;
+}) {
+  return (
+  <section
+    id={id}
+    className="scroll-mt-28 rounded-3xl border border-white/[0.08] bg-zinc-950/75 p-5 backdrop-blur-xl shadow-[inset_0_1px_0_0_rgba(255,255,255,0.06)] sm:p-7"
+  >
+    <header className="mb-5 flex items-start gap-3.5">
+      <span
+        className={`mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-full text-xs font-semibold ${
+          done ? "bg-[#00d294] text-black" : "border border-white/20 text-zinc-400"
+        }`}
+      >
+        {done ? <Check className="h-3.5 w-3.5" strokeWidth={3} /> : n}
+      </span>
+      <div className="min-w-0 flex-1">
+        <h3 className="flex flex-wrap items-center gap-2 text-base font-semibold tracking-tight text-white">
+          {title}
+          {optional && (
+            <span className="rounded-full border border-white/10 px-2 py-0.5 text-[10px] font-normal text-zinc-500">
+              {isUa ? "необов'язково" : "optional"}
+            </span>
+          )}
+        </h3>
+        <p className="mt-0.5 text-xs leading-relaxed text-zinc-400">{desc}</p>
+      </div>
+    </header>
+    <div className="space-y-5">{children}</div>
+  </section>
+  );
+}
+
+function Label({ children, hint }: { children: React.ReactNode; hint?: string }) {
+  return (
+  <div className="mb-1.5 flex items-baseline justify-between gap-3">
+    <span className="text-xs font-medium text-zinc-200">{children}</span>
+    {hint && <span className="text-[11px] text-zinc-500">{hint}</span>}
+  </div>
+  );
+}
+
 
 export function SpecializationTab({
   candidateProfile,
@@ -59,6 +106,9 @@ export function SpecializationTab({
   const [isUploadingPdf, setIsUploadingPdf] = useState(false);
   const [uploadScanStep, setUploadScanStep] = useState<string>("");
   const [isDragging, setIsDragging] = useState(false);
+  const [hydrated, setHydrated] = useState(false);
+  const [baseline, setBaseline] = useState<string | null>(null);
+  const [isSyncing, setIsSyncing] = useState(false);
 
   // Hydrate unified CandidateProfile & ResumeContext from server (matching Desktop)
   useEffect(() => {
@@ -102,14 +152,12 @@ export function SpecializationTab({
           onResumeContextChange(data.resumeContext);
         }
       })
-      .catch(() => {});
+      .catch(() => {})
+      .finally(() => setHydrated(true));
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  const syncCandidateProfileToServer = (
-    profileToSave: CandidateProfile | null,
-    contextToSave?: string
-  ) => {
+  const syncCandidateProfileToServer = (profileToSave: CandidateProfile | null, contextToSave?: string) => {
     if (!profileToSave && !contextToSave) return;
     fetch("/api/profile/context", {
       method: "POST",
@@ -121,15 +169,65 @@ export function SpecializationTab({
     }).catch(() => {});
   };
 
-  const handleSavePersonaWithServerSync = () => {
-    syncCandidateProfileToServer(candidateProfile, resumeContext);
-    onSaveProfile();
+  const snapshot = useMemo(
+    () => JSON.stringify({ p: candidateProfile, r: resumeContext }),
+    [candidateProfile, resumeContext]
+  );
+  const savedRef = useRef<{ p: CandidateProfile | null; r: string } | null>(null);
+
+  useEffect(() => {
+    if (hydrated && baseline === null) {
+      setBaseline(snapshot);
+      savedRef.current = { p: candidateProfile, r: resumeContext };
+    }
+  }, [hydrated, baseline, snapshot, candidateProfile, resumeContext]);
+
+  const isDirty = baseline !== null && baseline !== snapshot;
+
+  // Single, awaited save for the whole page: server first, then local copy.
+  const handleSaveAll = async () => {
+    if (!candidateProfile) return;
+    setIsSyncing(true);
+    try {
+      const res = await fetch("/api/profile/context", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ candidateProfile, resumeContext }),
+      });
+      if (!res.ok) throw new Error("save failed");
+      onSaveProfile();
+      setBaseline(snapshot);
+      savedRef.current = { p: candidateProfile, r: resumeContext };
+    } catch {
+      toast.error(isUa ? "Не вдалося зберегти. Спробуйте ще раз" : "Couldn't save. Please try again");
+    } finally {
+      setIsSyncing(false);
+    }
   };
 
-  const handleSaveContextWithServerSync = () => {
-    syncCandidateProfileToServer(candidateProfile, resumeContext);
-    onSaveResumeContext();
+  const handleDiscard = () => {
+    const saved = savedRef.current;
+    if (!saved) return;
+    if (saved.p) onProfileChange(saved.p);
+    onResumeContextChange(saved.r);
   };
+
+  const ensureProfile = (): CandidateProfile =>
+    candidateProfile || { role: "", level: "middle", age: 24, techStack: [], petProjects: [], customContext: "", cvContext: "", jobDescription: "" };
+  const patch = (changes: Partial<CandidateProfile>) => onProfileChange({ ...ensureProfile(), ...changes });
+
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "s") {
+        e.preventDefault();
+        if (isDirty && !isSyncing) void handleSaveAll();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isDirty, isSyncing, candidateProfile, resumeContext]);
+
 
   const rolePresets = [
     { key: "fullstack", label: "Full-Stack" },
@@ -145,25 +243,17 @@ export function SpecializationTab({
   ];
 
   const levels = [
-    { id: "junior", label: isUa ? "Junior (1-2 р.)" : "Junior (1-2 yrs)" },
-    { id: "middle", label: isUa ? "Middle (2-4 р.)" : "Middle (2-4 yrs)" },
-    { id: "senior", label: isUa ? "Senior (5+ р.)" : "Senior (5+ yrs)" },
-    { id: "lead", label: isUa ? "Lead / Architect" : "Lead / Architect" },
+    { id: "junior", label: "Junior", sub: isUa ? "1–2 роки" : "1–2 yrs" },
+    { id: "middle", label: "Middle", sub: isUa ? "2–4 роки" : "2–4 yrs" },
+    { id: "senior", label: "Senior", sub: isUa ? "5+ років" : "5+ yrs" },
+    { id: "lead", label: "Lead", sub: "Architect" },
   ];
 
-  // Calculate Profile Completeness Percentage
   const hasRole = Boolean(candidateProfile?.role?.trim());
-  const hasLevel = Boolean(candidateProfile?.level);
   const stackCount = candidateProfile?.techStack?.length || 0;
-  const hasStack = stackCount >= 3;
   const hasCv = Boolean(resumeContext?.trim() || candidateProfile?.cvContext?.trim());
-
-  let completeness = 0;
-  if (hasRole) completeness += 25;
-  if (hasLevel) completeness += 15;
-  if (hasStack) completeness += 25;
-  else if (stackCount > 0) completeness += 10;
-  if (hasCv) completeness += 35;
+  const hasJd = Boolean(candidateProfile?.jobDescription?.trim());
+  const cvChars = resumeContext.trim().length;
 
   // PDF / DOCX Upload & Extraction Handler
   const processPdfFile = async (file: File) => {
@@ -261,158 +351,49 @@ export function SpecializationTab({
     }
   };
 
+  const inputCls =
+    "w-full rounded-xl border border-white/10 bg-zinc-900/60 px-4 py-2.5 text-sm text-white placeholder-zinc-500 transition-colors focus:border-red-500/40 focus:outline-none focus:ring-2 focus:ring-red-500/10";
+
+  const sections = [
+    { id: "sp-cv", n: 1, title: isUa ? "Резюме" : "Resume", done: hasCv },
+    { id: "sp-role", n: 2, title: isUa ? "Роль і грейд" : "Role & level", done: hasRole },
+    { id: "sp-stack", n: 3, title: isUa ? "Стек" : "Stack", done: stackCount >= 3 },
+    { id: "sp-job", n: 4, title: isUa ? "Вакансія" : "Target job", done: hasJd },
+  ];
+
   return (
-    <div className="space-y-6">
-      {/* ── 0. Profile Completeness Progress Status Banner ── */}
-      <div className="p-5 sm:p-6 rounded-3xl surface-specular bg-gradient-to-r from-[#08080b] via-[#0F090C] to-[#08080b] backdrop-blur-md space-y-4 shadow-xl">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-          <div className="space-y-1">
-            <div className="flex items-center gap-2">
-              <ShieldCheck className="w-4 h-4 text-red-400" />
-              <h3 className="text-sm font-bold gb-crimson-display font-mono uppercase tracking-wider">
-                {isUa ? "Готовність профілю до інтерв'ю" : "Profile Readiness Score"}
-              </h3>
-              <span
-                className={`text-[10px] font-mono px-2 py-0.5 rounded-full font-bold uppercase ${
-                  completeness >= 85
-                    ? "bg-red-500/15 text-red-200 border border-red-500/35"
-                    : completeness >= 50
-                    ? "bg-white/10 text-zinc-200 border border-white/20"
-                    : "bg-red-900/20 text-red-300 border border-red-500/30"
-                }`}
-              >
-                {completeness}% {completeness >= 85 ? (isUa ? "Готовий до бою" : "Combat Ready") : (isUa ? "Потрібні дані" : "Action Needed")}
-              </span>
-            </div>
-            <p className="text-xs text-zinc-400">
-              {isUa
-                ? "Чим повніше заповнений профіль і завантажено CV, тим точніше Copilot відповідає на технічні питання за вашим стеком."
-                : "The more complete your persona and CV context, the more authentically Copilot answers on your behalf."}
-            </p>
-          </div>
-
+    <div className="space-y-5 pb-28">
+      {/* Step navigator */}
+      <div className="flex flex-wrap gap-2">
+        {sections.map((s) => (
           <button
+            key={s.id}
             type="button"
-            onClick={handleSavePersonaWithServerSync}
-            disabled={isSavingProfile}
-            className="btn-resend-primary inline-flex items-center justify-center gap-1.5 !rounded-xl !px-4 !py-2 text-xs font-semibold cursor-pointer disabled:opacity-50 shrink-0 self-start sm:self-auto"
+            onClick={() => document.getElementById(s.id)?.scrollIntoView({ behavior: "smooth", block: "start" })}
+            className={`inline-flex cursor-pointer items-center gap-2 rounded-full border px-3 py-1.5 text-xs transition-colors ${
+              s.done
+                ? "border-[#00d294]/25 bg-[#00d294]/[0.06] text-zinc-200"
+                : "border-white/10 bg-white/[0.03] text-zinc-400 hover:text-white"
+            }`}
           >
-            <Check className="h-3.5 w-3.5" />
-            <span>
-              {isSavingProfile
-                ? isUa
-                  ? "Збереження..."
-                  : "Saving..."
-                : isUa
-                ? "Зберегти всі зміни"
-                : "Save Persona"}
-            </span>
+            <span className={s.done ? "text-[#00d294]" : "text-zinc-600"}>{s.done ? "✓" : s.n}</span>
+            {s.title}
           </button>
-        </div>
-
-        {/* Progress Bar */}
-        <div className="space-y-2">
-          <div className="h-2 w-full rounded-full bg-white/[0.06] overflow-hidden border border-white/10">
-            <div
-              className={`h-full transition-all duration-500 rounded-full ${
-                completeness >= 85
-                  ? "bg-gradient-to-r from-[#DC2626] via-[#EF4444] to-[#FFFFFF] shadow-[0_0_12px_rgba(239,68,68,0.55)]"
-                  : completeness >= 50
-                  ? "bg-gradient-to-r from-red-700 via-red-500 to-rose-300 shadow-[0_0_12px_rgba(239,68,68,0.35)]"
-                  : "bg-gradient-to-r from-red-900 to-red-500"
-              }`}
-              style={{ width: `${Math.max(completeness, 8)}%` }}
-            />
-          </div>
-
-          {/* Checklist Pills */}
-          <div className="flex flex-wrap items-center gap-2 pt-1 text-[11px] font-mono">
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border ${
-                hasRole
-                  ? "bg-red-500/10 text-red-200 border-red-500/25"
-                  : "bg-white/[0.02] text-zinc-500 border-white/[0.06]"
-              }`}
-            >
-              {hasRole ? "✓" : "○"} {isUa ? "Цільова роль" : "Role"}
-            </span>
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border ${
-                hasLevel
-                  ? "bg-red-500/10 text-red-200 border-red-500/25"
-                  : "bg-white/[0.02] text-zinc-500 border-white/[0.06]"
-              }`}
-            >
-              {hasLevel ? "✓" : "○"} {isUa ? "Грейд" : "Seniority"}
-            </span>
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border ${
-                hasStack
-                  ? "bg-red-500/10 text-red-200 border-red-500/25"
-                  : "bg-white/[0.02] text-zinc-500 border-white/[0.06]"
-              }`}
-            >
-              {hasStack ? "✓" : "○"} {isUa ? "Стек (3+ теги)" : "Tech Stack (3+)"}
-            </span>
-            <span
-              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg border ${
-                hasCv
-                  ? "bg-red-500/10 text-red-200 border-red-500/25"
-                  : "bg-red-500/15 text-red-300 border-red-500/35 animate-pulse font-bold"
-              }`}
-            >
-              {hasCv ? "✓" : "⚠️"} {isUa ? "PDF Резюме / Контекст" : "CV Context"}
-            </span>
-          </div>
-        </div>
+        ))}
       </div>
 
-      {/* ── 1. Interactive CV Notice Banner (If CV is not yet uploaded) ── */}
-      {!hasCv && (
-        <div className="gb-iridescent-card gb-iridescent-beam p-5 sm:p-6 rounded-3xl flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-          <div className="flex items-start gap-3.5">
-            <div className="p-2.5 rounded-2xl bg-sky-500/15 border border-sky-400/30 text-sky-300 shrink-0 mt-0.5">
-              <FileUp className="w-5 h-5" />
-            </div>
-            <div className="space-y-1">
-              <h4 className="text-sm font-bold text-white font-mono">
-                {isUa
-                  ? "Завантажте CV, щоб Copilot відповідав за вашим реальним досвідом"
-                  : "Upload your CV so Copilot speaks from your authentic experience"}
-              </h4>
-              <p className="text-xs text-zinc-300 leading-relaxed font-sans max-w-xl">
-                {isUa
-                  ? "ШІ автоматично проаналізує ваш PDF, витягне стек технологій, минулі проєкти та компанії, щоб формулювати відповіді у стилі вашої кар'єри."
-                  : "Our neural scanner extracts your tech stack, past achievements, and role history so answers sound authentically yours."}
-              </p>
-            </div>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            disabled={isUploadingPdf}
-            className="btn-resend-primary text-xs font-mono !py-2.5 !px-5 shrink-0 flex items-center justify-center gap-2 cursor-pointer shadow-[0_0_20px_rgba(255,255,255,0.2)]"
-          >
-            <Upload className="w-3.5 h-3.5" />
-            <span>{isUa ? "Завантажити PDF резюме" : "Upload PDF Resume"}</span>
-          </button>
-        </div>
-      )}
-
-      {/* ── 2. PDF Drag-and-Drop / Ingestion Zone ── */}
-      <div
-        onDragOver={(e) => {
-          e.preventDefault();
-          setIsDragging(true);
-        }}
-        onDragLeave={() => setIsDragging(false)}
-        onDrop={handleDrop}
-        className={`relative overflow-hidden rounded-3xl border transition-all p-6 text-center space-y-3 ${
-          isDragging
-            ? "border-red-400 bg-red-500/10 shadow-[0_0_30px_rgba(239,68,68,0.18)]"
-            : "border-dashed border-white/15 bg-[#0A0A0D]/75 hover:border-red-500/35 hover:bg-[#0A0A0D]/90"
-        }`}
+      {/* 1. Resume */}
+      <Card
+        isUa={isUa}
+        id="sp-cv"
+        n={1}
+        done={hasCv}
+        title={isUa ? "Ваше резюме" : "Your resume"}
+        desc={
+          isUa
+            ? "Завантажте файл — ми самі витягнемо роль, стек і проєкти. Або вставте текст вручну. Копілот відповідатиме з вашого реального досвіду."
+            : "Upload a file and we'll extract role, stack and projects. Or paste text manually. Copilot answers from your real experience."
+        }
       >
         <input
           ref={fileInputRef}
@@ -420,148 +401,104 @@ export function SpecializationTab({
           accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
           className="hidden"
           onChange={(e) => {
-            if (e.target.files && e.target.files[0]) {
-              processPdfFile(e.target.files[0]);
-            }
+            if (e.target.files && e.target.files[0]) processPdfFile(e.target.files[0]);
+            e.target.value = "";
           }}
         />
-
-        {isUploadingPdf ? (
-          <div className="py-4 space-y-3">
-            <div className="w-10 h-10 rounded-full border-2 border-red-500/20 border-t-red-500 animate-spin mx-auto" />
-            <div className="space-y-1">
-              <span className="text-xs font-mono font-bold text-white block">
-                {isUa ? "Обробка резюме нейромережею..." : "Scanning CV with Gemini Vision..."}
-              </span>
-              <span className="text-xs text-red-400 font-mono animate-pulse">
-                {uploadScanStep || "..."}
-              </span>
+        <div
+          onDragOver={(e) => {
+            e.preventDefault();
+            setIsDragging(true);
+          }}
+          onDragLeave={() => setIsDragging(false)}
+          onDrop={handleDrop}
+          className={`rounded-2xl border border-dashed p-5 transition-colors ${
+            isDragging ? "border-red-400 bg-red-500/10" : "border-white/15 bg-white/[0.02]"
+          }`}
+        >
+          {isUploadingPdf ? (
+            <div className="flex items-center gap-3">
+              <Loader2 className="h-5 w-5 animate-spin text-red-400" />
+              <div>
+                <p className="text-sm font-medium text-white">{isUa ? "Аналізуємо резюме…" : "Analyzing your resume…"}</p>
+                <p className="text-xs text-zinc-400">{uploadScanStep || "…"}</p>
+              </div>
             </div>
-          </div>
-        ) : (
-          <div className="py-2 flex flex-col items-center gap-2">
-            <div className="w-10 h-10 rounded-2xl bg-white/[0.04] border border-white/10 flex items-center justify-center text-zinc-300">
-              <FileText className="w-5 h-5" />
+          ) : (
+            <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+              <div className="flex items-center gap-3">
+                <span className="flex h-10 w-10 items-center justify-center rounded-xl border border-white/10 bg-white/[0.04] text-zinc-300">
+                  <FileText className="h-5 w-5" />
+                </span>
+                <div>
+                  <p className="text-sm font-medium text-white">
+                    {hasCv
+                      ? isUa
+                        ? `Резюме збережено · ${cvChars.toLocaleString()} символів`
+                        : `Resume on file · ${cvChars.toLocaleString()} characters`
+                      : isUa
+                      ? "Перетягніть PDF або DOCX сюди"
+                      : "Drop a PDF or DOCX here"}
+                  </p>
+                  <p className="text-[11px] text-zinc-500">
+                    {isUa ? "До 10 МБ · файл обробляється в пам'яті й не зберігається" : "Up to 10 MB · processed in memory, the file itself is not stored"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => fileInputRef.current?.click()}
+                className="inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-zinc-950 transition-all hover:bg-zinc-200 active:scale-[0.97]"
+              >
+                <Upload className="h-3.5 w-3.5" />
+                {hasCv ? (isUa ? "Замінити файл" : "Replace file") : isUa ? "Обрати файл" : "Choose file"}
+              </button>
             </div>
-            <div className="space-y-0.5">
-              <p className="text-xs font-medium text-white">
-                {isUa
-                  ? "Перетягніть PDF-файл резюме сюди або натисніть для вибору"
-                  : "Drag & drop your PDF resume here, or browse files"}
-              </p>
-              <p className="text-[11px] text-zinc-500 font-mono">
-                PDF до 15 МБ • 100% приватність (дані обробляються в RAM)
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="mt-1 px-4 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/10 border border-white/10 text-xs font-mono text-zinc-200 hover:text-white transition-all cursor-pointer"
-            >
-              {isUa ? "Обрати PDF файл" : "Choose PDF File"}
-            </button>
-          </div>
-        )}
-      </div>
-
-      {/* ── 3. Target Role & Persona Card ── */}
-      <div className="relative overflow-hidden rounded-3xl surface-specular bg-[#0A0A0D]/80 p-6 sm:p-8 backdrop-blur-md shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-6">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold gb-crimson-display tracking-tight">
-                {isUa ? "Цільова посада та стек для ШІ" : "Target Role & Copilot Persona"}
-              </h2>
-            </div>
-            <p className="mt-1 text-xs text-zinc-400">
-              {isUa
-                ? "Копілот адаптує глибину системного дизайну, термінологію та стиль коду під ваш профіль"
-                : "Copilot calibrates system architecture depth, phrasing, and code snippets to your target role"}
-            </p>
-          </div>
-
-          <button
-            type="button"
-            onClick={handleSavePersonaWithServerSync}
-            disabled={isSavingProfile}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 self-start sm:self-auto"
-          >
-            <Check className="h-3.5 w-3.5" />
-            <span>
-              {isSavingProfile
-                ? isUa
-                  ? "Збереження..."
-                  : "Saving..."
-                : isUa
-                ? "Зберегти профіль"
-                : "Save Persona"}
-            </span>
-          </button>
+          )}
         </div>
 
-        {/* Target Job Title Input */}
-        <div className="space-y-2">
-          <label className="text-xs font-medium text-zinc-300 block">
-            {isUa
-              ? "Цільова посада / Вакансія (довільний текст):"
-              : "Target Job Title / Vacancy (freeform):"}
-          </label>
-          <input
-            type="text"
-            value={candidateProfile?.role || ""}
-            onChange={(e) => {
-              if (candidateProfile) {
-                onProfileChange({ ...candidateProfile, role: e.target.value });
-              }
-            }}
+        <div>
+          <Label hint={`${cvChars.toLocaleString()} ${isUa ? "симв." : "chars"}`}>
+            {isUa ? "Текст резюме (можна редагувати)" : "Resume text (editable)"}
+          </Label>
+          <textarea
+            value={resumeContext}
+            onChange={(e) => onResumeContextChange(e.target.value)}
             placeholder={
               isUa
-                ? "Наприклад: Senior Backend Engineer (Python / FastAPI) у Revolut"
-                : "e.g. Senior Backend Engineer (Python / FastAPI) at Revolut"
+                ? "5 років з Go, Kubernetes, Kafka. Вів міграцію платіжного шлюзу на 40k RPS…"
+                : "5 years with Go, Kubernetes, Kafka. Led a payment gateway migration at 40k RPS…"
             }
-            className="w-full rounded-xl border border-white/10 bg-zinc-900/60 px-4 py-2.5 text-sm text-white placeholder-zinc-500 transition-all focus:border-white/30 focus:outline-none focus:ring-0"
+            className={`${inputCls} min-h-[160px] resize-y text-[13px] leading-relaxed`}
           />
+          {hasCv && (
+            <button
+              type="button"
+              onClick={() => onResumeContextChange("")}
+              className="mt-2 inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-500 transition-colors hover:text-red-300"
+            >
+              <Trash2 className="h-3 w-3" />
+              {isUa ? "Очистити текст" : "Clear text"}
+            </button>
+          )}
         </div>
+      </Card>
 
-        {/* Experience Level Selector */}
-        <div className="space-y-2">
-          <label className="text-xs font-medium text-zinc-300 block">
-            {isUa ? "Рівень досвіду (Грейд):" : "Seniority Level:"}
-          </label>
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
-            {levels.map((lvl) => {
-              const isSelected = (candidateProfile?.level || "middle") === lvl.id;
-              return (
-                <button
-                  key={lvl.id}
-                  type="button"
-                  onClick={() => {
-                    if (candidateProfile) {
-                      onProfileChange({
-                        ...candidateProfile,
-                        level: lvl.id as "junior" | "middle" | "senior" | "lead",
-                        age: lvl.id === "junior" ? 21 : lvl.id === "middle" ? 24 : lvl.id === "senior" ? 28 : 33,
-                      });
-                    }
-                  }}
-                  className={`py-2 px-3 rounded-xl text-xs font-medium transition-all text-center cursor-pointer border ${
-                    isSelected
-                      ? "bg-white text-zinc-950 border-white font-semibold shadow-[0_0_20px_rgba(255,255,255,0.12)]"
-                      : "bg-zinc-900/40 border-white/[0.08] text-zinc-400 hover:text-white hover:bg-zinc-900/80"
-                  }`}
-                >
-                  {lvl.label}
-                </button>
-              );
-            })}
-          </div>
-        </div>
-
-        {/* Role Presets */}
-        <div className="space-y-2">
-          <label className="text-xs font-medium text-zinc-300 block">
-            {isUa ? "Швидкі готові шаблони ролей:" : "Quick Role Presets:"}
-          </label>
+      {/* 2. Role & level */}
+      <Card
+        isUa={isUa}
+        id="sp-role"
+        n={2}
+        done={hasRole}
+        title={isUa ? "Роль і грейд" : "Role & seniority"}
+        desc={
+          isUa
+            ? "Від цього залежить глибина відповідей: системний дизайн, термінологія, складність коду."
+            : "Sets the depth of answers: system design, terminology and code complexity."
+        }
+      >
+        <div>
+          <Label>{isUa ? "Швидкий вибір" : "Quick pick"}</Label>
           <div className="flex flex-wrap gap-1.5">
             {rolePresets.map((item) => {
               const isSelected = selectedRoleKey === item.key;
@@ -570,10 +507,11 @@ export function SpecializationTab({
                   key={item.key}
                   type="button"
                   onClick={() => onSelectPreset(item.key)}
-                  className={`px-3 py-1.5 rounded-lg text-xs transition-all cursor-pointer border ${
+                  aria-pressed={isSelected}
+                  className={`cursor-pointer rounded-lg border px-3 py-1.5 text-xs transition-colors ${
                     isSelected
-                      ? "bg-white/20 border-white/40 text-white font-semibold"
-                      : "bg-white/[0.03] border-white/[0.06] text-zinc-400 hover:text-zinc-200 hover:bg-white/[0.06]"
+                      ? "border-red-500/40 bg-red-500/15 font-semibold text-white"
+                      : "border-white/[0.08] bg-white/[0.03] text-zinc-400 hover:bg-white/[0.07] hover:text-zinc-100"
                   }`}
                 >
                   {item.label}
@@ -583,112 +521,193 @@ export function SpecializationTab({
           </div>
         </div>
 
-        {/* Tech Stack Tags Box */}
-        <div className="rounded-2xl border border-white/[0.06] bg-zinc-900/40 p-4 space-y-3">
-          <div className="flex items-center justify-between">
-            <span className="text-xs font-medium text-zinc-300">
-              {isUa ? "Активний стек технологій:" : "Active Tech Stack:"}
-            </span>
-            <span className="text-zinc-400 font-mono text-[11px] bg-white/10 px-2 py-0.5 rounded border border-white/10">
-              {candidateProfile?.techStack?.length || 0}
-            </span>
-          </div>
+        <div>
+          <Label hint={isUa ? "Змінює пресет — можна відредагувати" : "Overrides the preset — edit freely"}>
+            {isUa ? "Назва посади" : "Job title"}
+          </Label>
+          <input
+            type="text"
+            value={candidateProfile?.role || ""}
+            onChange={(e) => patch({ role: e.target.value })}
+            placeholder={isUa ? "Senior Backend Engineer (Python / FastAPI)" : "Senior Backend Engineer (Python / FastAPI)"}
+            className={inputCls}
+          />
+        </div>
 
-          <div className="flex flex-wrap gap-1.5">
-            {candidateProfile?.techStack?.map((tech) => (
-              <span
-                key={tech}
-                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs bg-white/[0.06] text-zinc-200 border border-white/10"
-              >
-                <span>{tech}</span>
+        <div>
+          <Label>{isUa ? "Грейд" : "Seniority"}</Label>
+          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="radiogroup">
+            {levels.map((lvl) => {
+              const isSelected = (candidateProfile?.level || "middle") === lvl.id;
+              return (
                 <button
+                  key={lvl.id}
                   type="button"
-                  onClick={() => onRemoveTag(tech)}
-                  className="text-zinc-400 hover:text-red-400 p-0.5 transition-colors cursor-pointer"
-                  title="Remove tag"
+                  role="radio"
+                  aria-checked={isSelected}
+                  onClick={() =>
+                    patch({
+                      level: lvl.id as "junior" | "middle" | "senior" | "lead",
+                      age: lvl.id === "junior" ? 21 : lvl.id === "middle" ? 24 : lvl.id === "senior" ? 28 : 33,
+                    })
+                  }
+                  className={`cursor-pointer rounded-xl border px-3 py-2.5 text-center transition-all ${
+                    isSelected
+                      ? "border-white bg-white text-zinc-950 shadow-[0_0_20px_rgba(255,255,255,0.12)]"
+                      : "border-white/[0.08] bg-zinc-900/40 text-zinc-300 hover:bg-zinc-900/80"
+                  }`}
                 >
-                  <X className="h-3 w-3" />
+                  <span className="block text-xs font-semibold">{lvl.label}</span>
+                  <span className={`block text-[10px] ${isSelected ? "text-zinc-600" : "text-zinc-500"}`}>{lvl.sub}</span>
                 </button>
-              </span>
-            ))}
-          </div>
-
-          {/* Add Tag Row */}
-          <div className="flex items-center gap-2 pt-1">
-            <input
-              type="text"
-              value={newProfileTag}
-              onChange={(e) => onNewTagChange(e.target.value)}
-              onKeyDown={(e) => {
-                if (e.key === "Enter") {
-                  e.preventDefault();
-                  onAddTag();
-                }
-              }}
-              placeholder={
-                isUa
-                  ? "Додати технологію (напр. Redis, Docker, Kafka)..."
-                  : "Add technology (e.g. Redis, Docker, Kafka)..."
-              }
-              className="flex-1 rounded-xl border border-white/10 bg-zinc-900/60 px-3.5 py-2 text-xs text-white placeholder-zinc-500 transition-all focus:border-white/30 focus:outline-none"
-            />
-            <button
-              type="button"
-              onClick={onAddTag}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-white hover:bg-white/10 transition-colors cursor-pointer"
-            >
-              <Plus className="h-3.5 w-3.5" />
-              <span>{isUa ? "Додати" : "Add"}</span>
-            </button>
+              );
+            })}
           </div>
         </div>
-      </div>
+      </Card>
 
-      {/* ── 4. Adaptive Resume & Project Context Injection ── */}
-      <div className="relative overflow-hidden rounded-3xl border border-white/[0.08] bg-zinc-950/75 p-6 sm:p-8 backdrop-blur-md shadow-[0_24px_48px_-12px_rgba(0,0,0,0.8)] space-y-4">
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
-          <div>
-            <div className="flex items-center gap-2">
-              <h2 className="text-base font-semibold text-white tracking-tight">
-                {isUa ? "Персональний контекст (CV / Резюме)" : "Adaptive Resume & Project Context"}
-              </h2>
+      {/* 3. Stack */}
+      <Card
+        isUa={isUa}
+        id="sp-stack"
+        n={3}
+        done={stackCount >= 3}
+        title={isUa ? "Стек технологій" : "Tech stack"}
+        desc={
+          isUa
+            ? "Додайте мінімум 3 технології — Копілот говоритиме саме ними. Enter або кома додає тег."
+            : "Add at least 3 technologies — Copilot will speak in them. Press Enter or comma to add."
+        }
+      >
+        <div className="min-h-[44px] rounded-2xl border border-white/[0.06] bg-zinc-900/40 p-3">
+          {stackCount === 0 ? (
+            <p className="py-1 text-xs text-zinc-500">{isUa ? "Поки порожньо — оберіть роль або додайте вручну" : "Nothing yet — pick a role or add manually"}</p>
+          ) : (
+            <div className="flex flex-wrap gap-1.5">
+              {candidateProfile?.techStack?.map((tech) => (
+                <span
+                  key={tech}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-white/10 bg-white/[0.06] px-2.5 py-1 text-xs text-zinc-100"
+                >
+                  {tech}
+                  <button
+                    type="button"
+                    onClick={() => onRemoveTag(tech)}
+                    aria-label={`${isUa ? "Видалити" : "Remove"} ${tech}`}
+                    className="cursor-pointer text-zinc-500 transition-colors hover:text-red-400"
+                  >
+                    <X className="h-3 w-3" />
+                  </button>
+                </span>
+              ))}
             </div>
-            <p className="mt-1 text-xs text-zinc-400">
-              {isUa
-                ? "Вставте текст вашого резюме. Копілот автоматично інтегрує ваші реальні проєкти у кожну відповідь"
-                : "Paste your resume or project stories. Copilot weaves your authentic experience into every live answer"}
-            </p>
-          </div>
-
+          )}
+        </div>
+        <div className="flex items-center gap-2">
+          <input
+            type="text"
+            value={newProfileTag}
+            onChange={(e) => onNewTagChange(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === "Enter" || e.key === ",") {
+                e.preventDefault();
+                onAddTag();
+              }
+            }}
+            placeholder={isUa ? "Redis, Docker, Kafka…" : "Redis, Docker, Kafka…"}
+            className={`${inputCls} flex-1 !py-2 !text-xs`}
+          />
           <button
             type="button"
-            onClick={handleSaveContextWithServerSync}
-            disabled={isSavingContext}
-            className="inline-flex items-center justify-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-zinc-950 hover:bg-zinc-200 active:scale-[0.98] transition-all cursor-pointer disabled:opacity-50 self-start sm:self-auto"
+            onClick={onAddTag}
+            disabled={!newProfileTag.trim()}
+            className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.05] px-3.5 py-2 text-xs font-medium text-white transition-colors hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-40"
           >
-            <Check className="h-3.5 w-3.5" />
-            <span>
-              {isSavingContext
-                ? isUa
-                  ? "Збереження..."
-                  : "Saving..."
-                : isUa
-                ? "Зберегти контекст"
-                : "Save Context"}
-            </span>
+            <Plus className="h-3.5 w-3.5" />
+            {isUa ? "Додати" : "Add"}
           </button>
         </div>
+        <p className={`text-[11px] ${stackCount >= 3 ? "text-[#00d294]" : "text-zinc-500"}`}>
+          {stackCount >= 3
+            ? isUa ? `✓ ${stackCount} технологій — достатньо` : `✓ ${stackCount} technologies — good to go`
+            : isUa ? `Ще ${3 - stackCount} до мінімуму` : `${3 - stackCount} more to reach the minimum`}
+        </p>
+      </Card>
 
-        <textarea
-          value={resumeContext}
-          onChange={(e) => onResumeContextChange(e.target.value)}
-          placeholder={
-            isUa
-              ? "Наприклад: 5 років досвіду з Go, Kubernetes та Kafka. Працював над платіжним шлюзом з навантаженням 40k RPS. Оптимізував час запитів до Postgres..."
-              : "e.g. 5 years building high-throughput microservices in Go, Kafka, and Postgres. Led payment gateway migration processing 40k RPS..."
-          }
-          className="w-full rounded-2xl border border-white/10 bg-zinc-900/60 p-4 text-xs text-white placeholder-zinc-500 transition-all focus:border-white/30 focus:outline-none resize-y min-h-[140px] leading-relaxed"
-        />
+      {/* 4. Target job */}
+      <Card
+        isUa={isUa}
+        id="sp-job"
+        n={4}
+        done={hasJd}
+        optional
+        title={isUa ? "Вакансія, на яку йдете" : "The job you're targeting"}
+        desc={
+          isUa
+            ? "Вставте опис вакансії — Копілот підсвітить те, що хоче почути рекрутер, і підлаштує відповіді."
+            : "Paste the job description — Copilot emphasises what the recruiter wants to hear."
+        }
+      >
+        <div>
+          <Label>{isUa ? "Компанія" : "Company"}</Label>
+          <input
+            type="text"
+            value={candidateProfile?.targetCompany || ""}
+            onChange={(e) => patch({ targetCompany: e.target.value })}
+            placeholder="Revolut, Stripe, Grammarly…"
+            className={inputCls}
+          />
+        </div>
+        <div>
+          <Label hint={`${(candidateProfile?.jobDescription || "").length.toLocaleString()} ${isUa ? "симв." : "chars"}`}>
+            {isUa ? "Опис вакансії" : "Job description"}
+          </Label>
+          <textarea
+            value={candidateProfile?.jobDescription || ""}
+            onChange={(e) => patch({ jobDescription: e.target.value })}
+            placeholder={isUa ? "Вставте текст вакансії з LinkedIn, DOU або сайту компанії…" : "Paste the posting from LinkedIn or the company site…"}
+            className={`${inputCls} min-h-[140px] resize-y text-[13px] leading-relaxed`}
+          />
+        </div>
+      </Card>
+
+      {/* Sticky save bar */}
+      <div className="pointer-events-none fixed inset-x-0 bottom-20 z-30 flex justify-center px-4 lg:bottom-6">
+        <div
+          className={`pointer-events-auto flex w-full max-w-xl items-center justify-between gap-3 rounded-2xl border px-4 py-3 shadow-[0_16px_48px_rgba(0,0,0,0.7)] backdrop-blur-xl transition-all duration-300 ${
+            isDirty
+              ? "translate-y-0 border-red-500/30 bg-zinc-950/95 opacity-100"
+              : "pointer-events-none translate-y-4 border-white/10 bg-zinc-950/80 opacity-0"
+          }`}
+          role="status"
+          aria-live="polite"
+        >
+          <span className="flex items-center gap-2 text-xs text-zinc-200">
+            <span className="h-2 w-2 animate-pulse rounded-full bg-red-500 shadow-[0_0_10px_rgba(239,68,68,0.8)]" />
+            {isUa ? "Є незбережені зміни" : "Unsaved changes"}
+            <kbd className="hidden rounded border border-white/10 px-1.5 font-mono text-[10px] text-zinc-500 sm:inline">Ctrl/⌘ S</kbd>
+          </span>
+          <span className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDiscard}
+              disabled={isSyncing}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl border border-white/10 px-3 py-2 text-xs text-zinc-400 transition-colors hover:text-white disabled:opacity-50"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              {isUa ? "Скасувати" : "Discard"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleSaveAll()}
+              disabled={isSyncing || !isDirty}
+              className="inline-flex cursor-pointer items-center gap-1.5 rounded-xl bg-white px-4 py-2 text-xs font-semibold text-zinc-950 transition-all hover:bg-zinc-200 active:scale-[0.97] disabled:opacity-60"
+            >
+              {isSyncing ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
+              {isSyncing ? (isUa ? "Зберігаємо…" : "Saving…") : isUa ? "Зберегти" : "Save"}
+            </button>
+          </span>
+        </div>
       </div>
     </div>
   );

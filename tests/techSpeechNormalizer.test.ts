@@ -96,9 +96,9 @@ describe("techSpeechNormalizer", () => {
     });
   });
 
-  describe("Web and Desktop normalizer synchronization", () => {
-    it("guarantees web and desktop normalizer modules produce identical results", async () => {
-      const desktopNormalizer = await import("../desktop/src/lib/techSpeechNormalizer");
+  describe("Web and Shared normalizer synchronization", () => {
+    it("guarantees web and shared normalizer modules produce identical results", async () => {
+      const sharedNormalizer = await import("@shared/techSpeechNormalizer");
       const testInputs = [
         "постгрес",
         "селері",
@@ -124,29 +124,27 @@ describe("techSpeechNormalizer", () => {
       ];
 
       for (const input of testInputs) {
-        expect(desktopNormalizer.normalizeTechnicalSpeech(input)).toBe(
+        expect(sharedNormalizer.normalizeTechnicalSpeech(input)).toBe(
           normalizeTechnicalSpeech(input)
         );
-        expect(desktopNormalizer.isFillerOrNoise(input)).toBe(
+        expect(sharedNormalizer.isFillerOrNoise(input)).toBe(
           isFillerOrNoise(input)
         );
-        expect(desktopNormalizer.hasTechnicalKeyword(input)).toBe(
+        expect(sharedNormalizer.hasTechnicalKeyword(input)).toBe(
           hasTechnicalKeyword(input)
         );
-        expect(desktopNormalizer.detectQuestionLanguage(input)).toBe(
+        expect(sharedNormalizer.detectQuestionLanguage(input)).toBe(
           detectQuestionLanguage(input)
         );
       }
     });
 
-    it("verifies Web and Desktop source files share the identical ruleset", async () => {
-      const fs = await import("fs");
-      const path = await import("path");
-      const webPath = path.resolve(__dirname, "../src/lib/techSpeechNormalizer.ts");
-      const desktopPath = path.resolve(__dirname, "../desktop/src/lib/techSpeechNormalizer.ts");
-      const webContent = fs.readFileSync(webPath, "utf-8").trim();
-      const desktopContent = fs.readFileSync(desktopPath, "utf-8").trim();
-      expect(desktopContent).toBe(webContent);
+    it("verifies Web normalizer cleanly re-exports the shared normalizer", async () => {
+      const sharedNormalizer = await import("@shared/techSpeechNormalizer");
+      expect(normalizeTechnicalSpeech).toBe(sharedNormalizer.normalizeTechnicalSpeech);
+      expect(detectQuestionLanguage).toBe(sharedNormalizer.detectQuestionLanguage);
+      expect(hasTechnicalKeyword).toBe(sharedNormalizer.hasTechnicalKeyword);
+      expect(isFillerOrNoise).toBe(sharedNormalizer.isFillerOrNoise);
     });
   });
 });

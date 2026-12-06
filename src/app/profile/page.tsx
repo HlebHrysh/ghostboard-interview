@@ -1,33 +1,19 @@
 "use client";
 
 import React, { useState, useEffect } from "react";
-import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { motion, AnimatePresence } from "framer-motion";
-import {
-  ArrowLeft,
-  Sparkles,
-  Shield,
-  User,
-  Activity,
-  FileText,
-  ArrowRight,
-} from "lucide-react";
+import { Sparkles, Shield, Activity, Flame, LayoutDashboard } from "lucide-react";
 import {
   ROLE_PRESETS,
   CandidateProfile,
   getStoredCandidateProfile,
 } from "@/components/CandidateProfileModal";
 import { UnifiedNavbar } from "@/components/ui/UnifiedNavbar";
-import { UnifiedFooter } from "@/components/ui/UnifiedFooter";
-import { GhostDetectiveLogo } from "@/components/ui/GhostDetectiveLogo";
 import { SubpageStripesContainer } from "@/components/ui/SubpageStripesContainer";
 import { useLocale } from "@/contexts/LocaleContext";
 import { getProfileTranslations } from "@/lib/profileI18n";
-import { CabinetHeader } from "@/components/cabinet/CabinetHeader";
-import { TelemetryBento } from "@/components/cabinet/TelemetryBento";
-import { LiveCopilotMonitor } from "@/components/cabinet/LiveCopilotMonitor";
 import { SubscriptionStatusCard } from "./SubscriptionStatusCard";
 import { DeviceManager, DeviceSession } from "@/components/cabinet/DeviceManager";
 import { SecuritySettings } from "@/components/cabinet/SecuritySettings";
@@ -35,7 +21,8 @@ import { SpecializationTab } from "@/components/cabinet/SpecializationTab";
 import { SessionHistoryTab } from "@/components/cabinet/SessionHistoryTab";
 import { BattleCheatSheetTab } from "@/components/cabinet/BattleCheatSheetTab";
 import { CVBattleCards } from "./CVBattleCards";
-import { Flame } from "lucide-react";
+import { ProfileSidebar, ProfileNavItem } from "@/components/cabinet/ProfileSidebar";
+import { ProfileOverview } from "@/components/cabinet/ProfileOverview";
 
 interface UserAccount {
   id: string;
@@ -45,14 +32,14 @@ interface UserAccount {
   role?: string | null;
 }
 
-type TabType = "specialization" | "cheat_sheet" | "sessions" | "security_billing";
+type TabType = "overview" | "specialization" | "cheat_sheet" | "sessions" | "security_billing";
 
 export default function ProfilePage() {
   const router = useRouter();
   const { locale } = useLocale();
   const t = getProfileTranslations(locale);
 
-  const [activeTab, setActiveTab] = useState<TabType>("specialization");
+  const [activeTab, setActiveTab] = useState<TabType>("overview");
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<UserAccount | null>(null);
   const [candidateProfile, setCandidateProfile] = useState<CandidateProfile | null>(null);
@@ -220,7 +207,7 @@ export default function ProfilePage() {
     try {
       const params = new URLSearchParams(window.location.search);
       const tabParam = params.get("tab");
-      if (tabParam === "sessions" || tabParam === "security_billing" || tabParam === "specialization" || tabParam === "cheat_sheet") {
+      if (tabParam === "overview" || tabParam === "sessions" || tabParam === "security_billing" || tabParam === "specialization" || tabParam === "cheat_sheet") {
         setActiveTab(tabParam as TabType);
       }
     } catch {}
@@ -229,6 +216,16 @@ export default function ProfilePage() {
       isMounted = false;
     };
   }, [router]);
+
+  const selectTab = (id: string) => {
+    setActiveTab(id as TabType);
+    try {
+      const url = new URL(window.location.href);
+      url.searchParams.set("tab", id);
+      window.history.replaceState(null, "", url.toString());
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch {}
+  };
 
   const reloadStats = () => {
     fetch("/api/sessions/history")
@@ -328,6 +325,20 @@ export default function ProfilePage() {
     }
   };
 
+  useEffect(() => {
+    const order: TabType[] = ["overview", "specialization", "cheat_sheet", "sessions", "security_billing"];
+    const onKey = (e: KeyboardEvent) => {
+      const el = e.target as HTMLElement | null;
+      if (e.metaKey || e.ctrlKey || e.altKey) return;
+      if (el && (el.tagName === "INPUT" || el.tagName === "TEXTAREA" || el.tagName === "SELECT" || el.isContentEditable)) return;
+      const idx = Number(e.key) - 1;
+      if (idx >= 0 && idx < order.length) selectTab(order[idx]);
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
   if (loading) {
     return (
       <div className="min-h-screen gb-page-canvas flex flex-col items-center justify-center font-sans text-zinc-400 gap-4 selection:bg-red-500/30 selection:text-white">
@@ -346,206 +357,46 @@ export default function ProfilePage() {
     );
   }
 
-  const tabs: Array<{ id: TabType; label: string; icon: React.ComponentType<{ className?: string }> }> = [
-    {
-      id: "specialization",
-      label: locale === "ua" ? "ШІ-Профіль та Резюме" : "AI Profile & Resume",
-      icon: Sparkles,
-    },
-    {
-      id: "cheat_sheet",
-      label: locale === "ua" ? "Шпаргалка перед боєм" : "Battle Cheat-Sheet",
-      icon: Flame,
-    },
-    {
-      id: "sessions",
-      label: locale === "ua" ? "Історія сесій та Скоркарди" : "Sessions & Scorecards",
-      icon: Activity,
-    },
-    {
-      id: "security_billing",
-      label: locale === "ua" ? "Підписка та Безпека" : "Subscription & Security",
-      icon: Shield,
-    },
+
+  const ua = locale === "ua";
+  const hasCv = Boolean(resumeContext.trim() || candidateProfile?.cvContext);
+  const navItems: ProfileNavItem[] = [
+    { id: "overview", label: ua ? "Огляд" : "Overview", hint: ua ? "Готовність та live-монітор" : "Readiness & live monitor", icon: LayoutDashboard },
+    { id: "specialization", label: ua ? "ШІ-профіль" : "AI Profile", hint: ua ? "Роль, стек, резюме" : "Role, stack, resume", icon: Sparkles, badge: hasCv ? "✓" : null },
+    { id: "cheat_sheet", label: ua ? "Шпаргалка" : "Cheat-Sheet", hint: ua ? "Батл-карти перед боєм" : "Battle cards before the call", icon: Flame },
+    { id: "sessions", label: ua ? "Сесії" : "Sessions", hint: ua ? "Історія та скоркарди" : "History & scorecards", icon: Activity, badge: sessionCount || null },
+    { id: "security_billing", label: ua ? "Акаунт" : "Account", hint: ua ? "Підписка та безпека" : "Billing & security", icon: Shield },
   ];
+  const current = navItems.find((n) => n.id === activeTab) ?? navItems[0];
 
   return (
-    <div className="min-h-screen gb-page-canvas text-[#F7EFF1] flex flex-col justify-between selection:bg-red-500/30 selection:text-white font-sans antialiased">
+    <div className="min-h-screen gb-page-canvas text-[#F7EFF1] flex flex-col selection:bg-red-500/30 selection:text-white font-sans antialiased">
       <UnifiedNavbar />
 
-      <SubpageStripesContainer pattern="blueprint" className="flex-1 py-8 sm:py-12 px-4 sm:px-6">
-        <main className="max-w-4xl mx-auto w-full space-y-8">
-          {/* ── Sub-header Navigation Strip ── */}
-          <div className="flex items-center justify-between pb-4 border-b border-white/[0.08]">
-            <div className="flex items-center gap-3">
-              <Link
-                href="/interview"
-                className="inline-flex items-center gap-1.5 rounded-xl border border-white/10 bg-white/[0.03] px-3 py-2 text-xs font-medium text-zinc-300 transition-colors hover:border-red-500/35 hover:bg-red-500/[0.06] hover:text-white cursor-pointer group"
-                title={t.backToCopilotTooltip}
-              >
-                <ArrowLeft className="w-4 h-4 transition-transform group-hover:-translate-x-0.5" />
-                <span className="hidden xs:inline">{t.backToCopilot}</span>
-              </Link>
-              <div>
-                <div className="flex items-center gap-2">
-                  <GhostDetectiveLogo size="mini" />
-                  <h2 className="text-base font-semibold tracking-tight flex items-center gap-2 gb-crimson-display">
-                    {t.title}
-                  </h2>
-                </div>
-                <p className="text-xs text-zinc-400 mt-0.5">
-                  {locale === "ua"
-                    ? "Керування обліковим записом, тарифом та спеціалізацією"
-                    : "Account clearance, subscription tier & interview persona"}
-                </p>
-              </div>
-            </div>
-
-            <Link
-              href="/interview"
-              className="btn-resend-primary inline-flex items-center gap-2 !rounded-xl !px-4 !py-2 text-xs font-semibold"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{t.launchCopilot}</span>
-            </Link>
-          </div>
-
-          {/* ── Zone 1: Profile & Identity Header ── */}
-          <CabinetHeader
+      <SubpageStripesContainer pattern="blueprint" className="flex-1 py-6 sm:py-10 px-4 sm:px-6">
+        <main className="mx-auto grid w-full max-w-6xl gap-6 pb-24 lg:grid-cols-[288px_minmax(0,1fr)] lg:gap-8 lg:pb-0">
+          <ProfileSidebar
             user={user}
             locale={locale}
+            items={navItems}
+            active={activeTab}
+            onSelect={selectTab}
             isLoggingOut={isLoggingOut}
             onLogout={handleLogout}
           />
 
-          {/* ── Zone 2: Core Telemetry Bento ── */}
-          <TelemetryBento
-            sessionCount={sessionCount}
-            totalQuestions={totalQuestions}
-            locale={locale}
-          />
-
-          {/* ── Zone 2.5: Live Desktop & Copilot Monitor ── */}
-          <LiveCopilotMonitor locale={locale} userEmail={user?.email} />
-
-          {/* ── Zone 2.8: First-Screen Quick CV Context & Session History Strip ── */}
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            <div className="surface-specular rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-xs font-mono text-zinc-300 font-semibold uppercase tracking-wider">
-                    <FileText className="w-4 h-4 text-red-400" />
-                    <span>{locale === "ua" ? "Резюме та ШІ-контекст" : "CV & AI Context"}</span>
-                  </span>
-                  <span
-                    className={`px-2.5 py-0.5 rounded-full text-xs font-mono border ${
-                      resumeContext.trim() || candidateProfile?.cvContext
-                        ? "bg-red-500/15 border-red-400/35 text-red-200"
-                        : "bg-white/[0.05] border-white/15 text-zinc-300"
-                    }`}
-                  >
-                    {resumeContext.trim() || candidateProfile?.cvContext
-                      ? locale === "ua"
-                        ? "Калібровано"
-                        : "Calibrated"
-                      : locale === "ua"
-                        ? "Очікує CV"
-                        : "Pending CV"}
-                  </span>
-                </div>
-                <p className="text-sm font-semibold text-white truncate">
-                  {candidateProfile?.role || "Software Engineer"}
-                </p>
-                <p className="text-xs text-zinc-400 line-clamp-2">
-                  {resumeContext.trim() ||
-                    candidateProfile?.cvContext ||
-                    (locale === "ua"
-                      ? "Додайте текст резюме або стек технологій, щоб телесуфлер відповідав від вашого імені."
-                      : "Upload or paste your resume so Copilot grounds every answer in your real projects.")}
-                </p>
+          <section className="min-w-0 space-y-6">
+            <div className="hidden items-end justify-between lg:flex">
+              <div>
+                <h1 className="text-2xl font-semibold tracking-tight gb-crimson-display">{current.label}</h1>
+                <p className="mt-0.5 text-sm text-zinc-500">{current.hint}</p>
               </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab("specialization")}
-                className="w-fit inline-flex items-center gap-1.5 text-xs font-mono text-zinc-200 hover:text-white cursor-pointer"
-              >
-                <span>{locale === "ua" ? "Завантажити / Редагувати CV" : "Upload / Edit CV"}</span>
-                <ArrowRight className="w-3.5 h-3.5 text-red-400" />
-              </button>
+              <span className="font-mono text-[11px] text-zinc-600">{ua ? "Клавіші 1–5 перемикають розділи" : "Press 1–5 to switch sections"}</span>
             </div>
 
-            <div className="surface-specular rounded-3xl p-5 sm:p-6 flex flex-col justify-between gap-4">
-              <div className="space-y-2">
-                <div className="flex items-center justify-between gap-2">
-                  <span className="inline-flex items-center gap-2 text-xs font-mono text-zinc-300 font-semibold uppercase tracking-wider">
-                    <Activity className="w-4 h-4 text-red-400" />
-                    <span>{locale === "ua" ? "Останні сесії та Скоркарди" : "Recent Sessions & Scorecards"}</span>
-                  </span>
-                  <span className="px-2.5 py-0.5 rounded-full text-xs font-mono bg-white/[0.06] border border-white/[0.1] text-zinc-200">
-                    {sessionCount} {locale === "ua" ? "сесій" : "sessions"}
-                  </span>
-                </div>
-                <p className="text-sm font-semibold text-white">
-                  {totalQuestions} {locale === "ua" ? "розібраних питань у Copilot & Arena" : "questions answered across Copilot & Arena"}
-                </p>
-                <p className="text-xs text-zinc-400">
-                  {locale === "ua"
-                    ? "Миттєвий доступ до архіву відповідей, таймінгів та експорту скоркардів."
-                    : "Instant access to transcript history, latency logs, and shareable scorecards."}
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveTab("sessions")}
-                className="w-fit inline-flex items-center gap-1.5 text-xs font-mono text-zinc-200 hover:text-white cursor-pointer"
-              >
-                <span>{locale === "ua" ? "Відкрити історію сесій" : "Open Session History"}</span>
-                <ArrowRight className="w-3.5 h-3.5 text-red-400" />
-              </button>
-            </div>
-          </div>
-
-          {/* ── Zone 3: Main Workspace with Tabbed Navigation ── */}
-          <div className="space-y-6">
-            {/* Elegant Tab Pills Bar */}
-            <div className="flex items-center gap-1.5 p-1 rounded-2xl spatial-glass-window border border-white/[0.1] w-full sm:w-fit">
-              {tabs.map((tab) => {
-                const Icon = tab.icon;
-                const isActive = activeTab === tab.id;
-                return (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setActiveTab(tab.id)}
-                    className={`relative flex-1 sm:flex-initial inline-flex items-center justify-center gap-2 px-4 py-2.5 rounded-xl text-xs font-medium transition-all cursor-pointer ${
-                      isActive ? "text-white" : "text-zinc-400 hover:text-zinc-200"
-                    }`}
-                  >
-                    {isActive && (
-                      <motion.div
-                        layoutId="activeTabPill"
-                        className="absolute inset-0 rounded-xl bg-red-500/15 border border-red-500/35 shadow-[0_2px_14px_rgba(239,68,68,0.18)]"
-                        transition={{ type: "spring", stiffness: 300, damping: 26 }}
-                      />
-                    )}
-                    <Icon className="w-3.5 h-3.5 relative z-10" />
-                    <span className="relative z-10">{tab.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-
-            {/* Tab Panes with Fluid Transitions */}
-            <AnimatePresence mode="wait">
-              {activeTab === "specialization" && (
-                <motion.div
-                  key="specialization"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <SpecializationTab
+            {/* Kept mounted so unsaved edits and the save bar survive tab switches */}
+            <div hidden={activeTab !== "specialization"} className="animate-in fade-in duration-200">
+              <SpecializationTab
                     candidateProfile={candidateProfile}
                     selectedRoleKey={selectedRoleKey}
                     newProfileTag={newProfileTag}
@@ -562,83 +413,63 @@ export default function ProfilePage() {
                     onResumeContextChange={(val) => setResumeContext(val)}
                     onSaveResumeContext={handleSaveResumeContext}
                   />
-                </motion.div>
-              )}
+            </div>
 
-              {activeTab === "cheat_sheet" && (
-                <motion.div
-                  key="cheat_sheet"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.2 }}
-                  className="space-y-8"
-                >
-                  <CVBattleCards
+            <AnimatePresence mode="wait">
+              <motion.div
+                key={activeTab}
+                initial={{ opacity: 0, y: 12 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={{ opacity: 0, y: -8 }}
+                transition={{ type: "spring", stiffness: 350, damping: 28, mass: 0.6 }}
+              >
+                {activeTab === "overview" && (
+                  <ProfileOverview
                     candidateProfile={candidateProfile}
                     resumeContext={resumeContext}
+                    sessionCount={sessionCount}
+                    totalQuestions={totalQuestions}
+                    plan={user?.plan || "free"}
+                    userEmail={user?.email}
                     locale={locale}
+                    onNavigate={selectTab}
                   />
-                  <div className="pt-6 border-t border-white/10">
-                    <BattleCheatSheetTab
-                      candidateProfile={candidateProfile}
-                      resumeContext={resumeContext}
-                      locale={locale}
-                    />
-                  </div>
-                </motion.div>
-              )}
+                )}
 
-              {activeTab === "sessions" && (
-                <motion.div
-                  key="sessions"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.2 }}
-                >
-                  <SessionHistoryTab locale={locale} onRefreshStats={reloadStats} />
-                </motion.div>
-              )}
+                {activeTab === "cheat_sheet" && (
+                  <div className="space-y-8">
+                    <CVBattleCards candidateProfile={candidateProfile} resumeContext={resumeContext} locale={locale} />
+                    <div className="pt-6 border-t border-white/10">
+                      <BattleCheatSheetTab candidateProfile={candidateProfile} resumeContext={resumeContext} locale={locale} />
+                    </div>
+                  </div>
+                )}
 
-              {activeTab === "security_billing" && (
-                <motion.div
-                  key="security_billing"
-                  initial={{ opacity: 0, y: 10 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={{ opacity: 0, y: -10 }}
-                  transition={{ duration: 0.2 }}
-                  className="grid grid-cols-1 lg:grid-cols-12 gap-6 items-start"
-                >
-                  <div className="lg:col-span-5 space-y-6">
-                    <SubscriptionStatusCard
-                      plan={user?.plan || "free"}
-                      locale={locale}
-                      onManageBilling={handleManageBilling}
-                    />
+                {activeTab === "sessions" && <SessionHistoryTab locale={locale} onRefreshStats={reloadStats} />}
+
+                {activeTab === "security_billing" && (
+                  <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-start">
+                    <div className="xl:col-span-5 space-y-6">
+                      <SubscriptionStatusCard plan={user?.plan || "free"} locale={locale} onManageBilling={handleManageBilling} />
+                    </div>
+                    <div className="xl:col-span-7 space-y-6">
+                      <DeviceManager
+                        devices={devices}
+                        loading={loadingDevices}
+                        locale={locale}
+                        onRefresh={loadDevices}
+                        onRevokeDevice={handleRevokeDevice}
+                        onRevokeAllOthers={handleRevokeAllOthers}
+                      />
+                      <SecuritySettings locale={locale} onPasswordChange={handlePasswordChange} />
+                    </div>
                   </div>
-                  <div className="lg:col-span-7 space-y-6">
-                    <DeviceManager
-                      devices={devices}
-                      loading={loadingDevices}
-                      locale={locale}
-                      onRefresh={loadDevices}
-                      onRevokeDevice={handleRevokeDevice}
-                      onRevokeAllOthers={handleRevokeAllOthers}
-                    />
-                    <SecuritySettings
-                      locale={locale}
-                      onPasswordChange={handlePasswordChange}
-                    />
-                  </div>
-                </motion.div>
-              )}
+                )}
+              </motion.div>
             </AnimatePresence>
-          </div>
+          </section>
         </main>
       </SubpageStripesContainer>
-
-      <UnifiedFooter />
     </div>
   );
 }

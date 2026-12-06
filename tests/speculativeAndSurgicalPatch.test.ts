@@ -17,7 +17,7 @@ import {
   mergeRawAnswerWithSlotPatch,
   parseAnswer,
   parsedAnswerToSlots,
-} from '../desktop/src/lib/answerParser';
+} from '@shared/answerParser';
 import {
   applySlotMergeToBuffer,
   buildAnswerPayload,

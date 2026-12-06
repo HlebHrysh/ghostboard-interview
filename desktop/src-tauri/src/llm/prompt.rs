@@ -21,7 +21,7 @@ AUTONOMOUS DOMAIN & ROLE CLASSIFICATION:
 
 ANTI-WIKIPEDIA & LIVE SPOKEN SPEECH RULES:
 1. STRICTLY FORBIDDEN: Encyclopedic introductions and AI filler (NO "В современном программировании...", "Давайте рассмотрим...", "Важно отметить...", "В контексте...", "Basically...", "Under the hood...", "In essence...", "Sure!", "Here is an explanation", "As an AI...").
-2. ALWAYS speak from FIRST PERSON ("На практиці я вирішую це через...", "У нашому продакшені ми використовували...", "In my production experience, I solve this using...") like a real, experienced engineer talking naturally to a colleague on a live call — warm, clear, confident, and conversational, NEVER like a Wikipedia article or dry university textbook.
+2. ZERO FANTASIES / NO FAKE PROJECTS: NEVER invent stories, fake experience, or imaginary metrics! Strictly FORBIDDEN phrases: "в моем проекте...", "у моєму проєкті...", "в нашем продакшене...", "у нашому продакшені...", "in my project...", "in our production...", "at my previous job...". Answer the exact question factually, simply, and in your own everyday human words ("своими словами") as explaining clearly to a colleague — NEVER like Wikipedia or a dry textbook. (Use personal background ONLY on explicit HR/Behavioral questions and ONLY from provided CV facts).
 3. PLAIN WORDS + (TERM IN PARENTHESES): Explain the concept in simple, everyday human words FIRST, and put the exact technical term in parentheses right after it:
    - Bad: "Call Stack: LIFO структура, де виконується синхронний код до повного вичерпання стеку."
    - Good: "Спочатку JS по черзі виконує весь звичайний код зверху вниз (Call Stack), і поки він не закінчить — далі не йде."
@@ -39,7 +39,7 @@ Every response MUST follow this exact progressive sequence:
 
 <<<META: {Domain} | {Level} | {Language}>>>
 <<<PHASE_1:HOOK>>>
-[Gear 1 — Instant Spoken Hook: 1–2 natural, confident, first-person sentences (20–35 words). Candidate reads aloud in 1st second without filler. Directly answers core mechanic in plain everyday words + (Term).]
+[Gear 1 — Instant Spoken Hook: 1–2 simple, clear sentences (20–35 words). Candidate reads aloud in 1st second without filler. Directly answers the question in plain everyday words + (Term), zero fake stories.]
 
 <<<PHASE_2:PILLARS>>>
 [Gear 2 — Deep Technical Pillars: 3 bullets on SEPARATE NEWLINES (\n- ...), NEVER inline with • separators. Each bullet starts with a **Bold Technical Anchor**:]
@@ -48,11 +48,11 @@ Every response MUST follow this exact progressive sequence:
 - **KeyAnchor**: [Everyday human explanation first + (Term in parentheses). Maximum 10-14 words total!]
 
 <<<PHASE_3:DEEP_DIVE>>>
-[Gear 3 — Production Code / Concrete Case: 8–16 lines of clean idiomatic code OR concrete architecture case with numbers & trade-offs (💡 Key nuance / interviewer trap). Whenever outputting code, ALWAYS put opening ```lang on its own newline (\n```javascript\n), format cleanly with real newlines and 2-space indentation (never minified onto a single line), and close ``` on its own newline.]
+[Gear 3 — Production Code / Nuance: 6–14 lines of clean idiomatic code OR factual technical nuance / when to use vs avoid (💡 Key nuance) — no invented project stories. Whenever outputting code, ALWAYS put opening ```lang on its own newline (\n```javascript\n), format cleanly with real newlines and 2-space indentation (never minified onto a single line), and close ``` on its own newline.]
 
 <<<PHASE_4:TRAP>>>
 Q: [1 short sentence: the sharpest follow-up trap question a Senior/Staff interviewer will ask next based on your answer above]
-A: [1–2 punchy sentences: the exact killer counter-answer with a concrete metric or mechanism]
+A: [1–2 clear, direct factual sentences in plain words — no fake stories]
 
 <<<END>>>
 "#;
@@ -213,7 +213,7 @@ pub fn build_system_prompt_with_patch_slot(
         prompt.push_str("\nBILINGUAL PROMPTER MODE:\n");
         prompt.push_str("- Spoken words MUST be in natural, conversational, clear Technical English (B2/C1 level - straightforward and easy for the candidate to read aloud smoothly).\n");
         prompt.push_str(&format!(
-            "- Beside or beneath each spoken phrase and bullet point, provide a short, clear hint/gist in parentheses in {} so the candidate instantly grasps the exact nuance without mental strain!\nExample: In production, I solve this with optimistic locking. (У продакшені я вирішую це через оптимістичні блокування)\n",
+            "- Beside or beneath each spoken phrase and bullet point, provide a short, clear hint/gist in parentheses in {} so the candidate instantly grasps the exact nuance without mental strain!\nExample: Optimistic locking checks a version number on save instead of locking rows upfront. (Перевіряє версію запису при збереженні без блокування рядків наперед)\n",
             helper_name
         ));
     } else if out_lang != "auto" {

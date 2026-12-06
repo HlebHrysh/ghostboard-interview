@@ -13,7 +13,7 @@ import {
 import {
   extractPillarAnchors as extractPillarAnchorsDesktop,
   matchSpokenTranscriptToPillars as matchSpokenTranscriptToPillarsDesktop,
-} from '../desktop/src/lib/voiceAnchorTracker';
+} from '@shared/voiceAnchorTracker';
 
 describe('Task 1: Dynamic CV-Aware Deepgram Keyterm Builder', () => {
   it('extracts custom CV tech terms (ClickHouse, Temporal, Zustand, ScyllaDB) ahead of core keyterms', () => {

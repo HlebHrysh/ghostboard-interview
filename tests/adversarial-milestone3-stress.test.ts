@@ -5,7 +5,7 @@ import {
   hasTechnicalKeyword,
   detectQuestionLanguage,
   isolateTargetQuestionHeuristics,
-} from '../desktop/src/lib/techSpeechNormalizer';
+} from '@shared/techSpeechNormalizer';
 import {
   parseDualStreamDelimiters,
   DualStreamClient,
@@ -13,7 +13,7 @@ import {
 import {
   parseStreamingMarkdown,
   type MarkdownSection,
-} from '../desktop/src/lib/answerParser';
+} from '@shared/answerParser';
 
 describe('Challenger M3 Stress Suite — Technical Speech & UI Stability', () => {
   describe('1. Extreme Cyrillic Tech Slang & Phonetic Stress', () => {

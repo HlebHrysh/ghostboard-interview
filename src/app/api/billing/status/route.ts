@@ -1,22 +1,20 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser } from '@/lib/serverDb';
+import { extractSessionToken } from '@/lib/devGuard';
 import {
-  BILLING_PLANS,
   FREE_TIER_QUOTAS,
   getBillingCapabilities,
+  getPublicBillingPlans,
   getUserBillingSummary,
 } from '@/lib/billing';
 
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
-  const cookieToken = req.cookies.get('ghostboard_session')?.value?.trim();
-  const bearerToken = req.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  let sessionUser = cookieToken ? await getSessionUser(cookieToken) : null;
-  if (!sessionUser && bearerToken && bearerToken !== cookieToken) {
-    sessionUser = await getSessionUser(bearerToken);
-  }
+  const token = extractSessionToken(req);
+  const sessionUser = token ? await getSessionUser(token) : null;
   const capabilities = getBillingCapabilities();
+  const publicPlans = getPublicBillingPlans();
 
   if (!sessionUser) {
     return NextResponse.json(
@@ -26,11 +24,12 @@ export async function GET(req: NextRequest) {
         planExpiresAt: null,
         provider: null,
         billingCycle: null,
+        cancelAtPeriodEnd: false,
         lastPaymentId: null,
         cardTokenAvailable: false,
         freeQuotas: FREE_TIER_QUOTAS,
         capabilities,
-        plans: BILLING_PLANS,
+        plans: publicPlans,
       },
       {
         headers: {
@@ -59,11 +58,12 @@ export async function GET(req: NextRequest) {
       planExpiresAt: summary.planExpiresAt,
       provider: summary.provider,
       billingCycle: summary.billingCycle,
+      cancelAtPeriodEnd: summary.cancelAtPeriodEnd,
       lastPaymentId: summary.lastPaymentId,
       cardTokenAvailable: summary.cardTokenAvailable,
       freeQuotas: FREE_TIER_QUOTAS,
       capabilities,
-      plans: BILLING_PLANS,
+      plans: publicPlans,
     },
     {
       headers: {

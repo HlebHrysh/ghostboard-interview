@@ -1,23 +1,105 @@
 "use client";
 
-import React, { useState } from "react";
-import { KeyRound, Eye, EyeOff, Check, X, ShieldCheck } from "lucide-react";
+import React, { useEffect, useState } from "react";
+import { KeyRound, Eye, EyeOff, Check, ShieldCheck, BellOff, Trash2, AlertTriangle } from "lucide-react";
 import { toast } from "sonner";
 
 interface SecuritySettingsProps {
   locale: string;
+  userEmail?: string;
   onPasswordChange: (currentPassword: string, newPassword: string) => Promise<boolean>;
 }
 
 export function SecuritySettings({
   locale,
+  userEmail,
   onPasswordChange,
 }: SecuritySettingsProps) {
+  const isUa = locale === "ua";
   const [currentPassword, setCurrentPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [showCurrent, setShowCurrent] = useState(false);
   const [showNew, setShowNew] = useState(false);
   const [submitting, setSubmitting] = useState(false);
+
+  const [marketingOptOut, setMarketingOptOut] = useState(false);
+  const [savingNotifications, setSavingNotifications] = useState(false);
+
+  const [showDeleteModal, setShowDeleteModal] = useState(false);
+  const [deleteConfirmText, setDeleteConfirmText] = useState("");
+  const [deletingAccount, setDeletingAccount] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem("ghostboard_marketing_opt_out");
+      if (saved === "true") setMarketingOptOut(true);
+    } catch {}
+  }, []);
+
+  const handleToggleMarketingOptOut = async () => {
+    const nextValue = !marketingOptOut;
+    setMarketingOptOut(nextValue);
+    setSavingNotifications(true);
+    try {
+      const res = await fetch("/api/profile/notifications", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ marketingOptOut: nextValue }),
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Failed to update notification preferences");
+      }
+      try {
+        localStorage.setItem("ghostboard_marketing_opt_out", String(nextValue));
+      } catch {}
+      toast.success(
+        nextValue
+          ? isUa
+            ? "Ви відписалися від маркетингових листів"
+            : "Unsubscribed from marketing emails"
+          : isUa
+          ? "Підписку на оновлення продукту відновлено"
+          : "Product update emails enabled"
+      );
+    } catch (err: unknown) {
+      setMarketingOptOut(!nextValue);
+      toast.error(
+        (err as { message?: string })?.message ||
+          (isUa ? "Не вдалося оновити налаштування розсилки" : "Failed to update email preferences")
+      );
+    } finally {
+      setSavingNotifications(false);
+    }
+  };
+
+  const handleDeleteAccount = async () => {
+    if (deleteConfirmText.trim().toUpperCase() !== "DELETE") return;
+    setDeletingAccount(true);
+    try {
+      const res = await fetch("/api/auth/account", {
+        method: "DELETE",
+        credentials: "same-origin",
+      });
+      if (!res.ok) {
+        const data = (await res.json().catch(() => ({}))) as { error?: string };
+        throw new Error(data.error || "Failed to delete account");
+      }
+      try {
+        Object.keys(localStorage).forEach((k) => {
+          if (k.startsWith("ghostboard_")) localStorage.removeItem(k);
+        });
+      } catch {}
+      toast.success(isUa ? "Акаунт видалено назавжди" : "Account permanently deleted");
+      window.location.href = "/";
+    } catch (err: unknown) {
+      toast.error(
+        (err as { message?: string })?.message ||
+          (isUa ? "Не вдалося видалити акаунт" : "Failed to delete account")
+      );
+      setDeletingAccount(false);
+    }
+  };
 
   // Live Password Strength Checklist
   const hasMinLength = newPassword.length >= 8;
@@ -191,16 +273,152 @@ export function SecuritySettings({
             <ShieldCheck className="h-3.5 w-3.5" />
             <span>
               {submitting
-                ? locale === "ua"
+                ? isUa
                   ? "Оновлення..."
                   : "Updating..."
-                : locale === "ua"
+                : isUa
                 ? "Оновити пароль"
                 : "Update Password"}
             </span>
           </button>
         </div>
       </form>
+
+      {/* Email Notifications Opt-Out Section */}
+      <div className="border-t border-white/[0.08] pt-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-white/[0.08] bg-zinc-900/40 p-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-white/[0.08] bg-white/[0.04] text-zinc-300">
+              <BellOff className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-xs font-semibold text-white">
+                {isUa ? "Маркетингові листи та сповіщення" : "Email & Marketing Notifications"}
+              </h3>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                {isUa
+                  ? "Відпишіться від продуктових анонсів та листів нагадувань (сервісні чеки та безпека залишаться)."
+                  : "Opt out of product updates and marketing emails (transactional security & billing receipts stay active)."}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={marketingOptOut}
+            disabled={savingNotifications}
+            onClick={() => void handleToggleMarketingOptOut()}
+            className={`shrink-0 rounded-xl border px-3.5 py-2 text-xs font-mono font-medium transition-colors cursor-pointer disabled:opacity-50 ${
+              marketingOptOut
+                ? "border-emerald-500/35 bg-emerald-500/15 text-emerald-200"
+                : "border-white/15 bg-white/[0.05] text-zinc-200 hover:bg-white/10"
+            }`}
+          >
+            {marketingOptOut
+              ? isUa
+                ? "Відписано ✓"
+                : "Opted Out ✓"
+              : isUa
+              ? "Відписатися від листів"
+              : "Unsubscribe Emails"}
+          </button>
+        </div>
+      </div>
+
+      {/* Danger Zone: Account Deletion */}
+      <div className="border-t border-white/[0.08] pt-6">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 rounded-2xl border border-rose-500/25 bg-rose-950/20 p-4">
+          <div className="flex items-start gap-3">
+            <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-rose-500/30 bg-rose-500/15 text-rose-300">
+              <Trash2 className="h-4 w-4" />
+            </div>
+            <div>
+              <h3 className="text-xs font-semibold text-rose-200">
+                {isUa ? "Небезпечна зона · Видалення акаунту" : "Danger Zone · Delete Account"}
+              </h3>
+              <p className="mt-0.5 text-xs text-zinc-400">
+                {isUa
+                  ? "Безповоротно видаляє профіль, резюме, історію співбесід і привʼязані пристрої."
+                  : "Permanently deletes your profile, resume context, session history, and paired devices."}
+              </p>
+            </div>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => {
+              setDeleteConfirmText("");
+              setShowDeleteModal(true);
+            }}
+            className="shrink-0 rounded-xl border border-rose-500/40 bg-rose-600/20 px-4 py-2 text-xs font-mono font-semibold text-rose-200 hover:bg-rose-600/35 transition-colors cursor-pointer"
+          >
+            {isUa ? "Видалити акаунт" : "Delete Account"}
+          </button>
+        </div>
+      </div>
+
+      {/* Explicit Confirmation Modal for Account Deletion */}
+      {showDeleteModal && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-label={isUa ? "Підтвердження видалення акаунту" : "Confirm Account Deletion"}
+          className="fixed inset-0 z-[120] flex items-center justify-center bg-black/85 p-4 backdrop-blur-md"
+        >
+          <div className="w-full max-w-md rounded-3xl border border-rose-500/35 bg-[#09090d] p-6 shadow-2xl space-y-4">
+            <div className="flex items-start gap-3">
+              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-2xl border border-rose-500/35 bg-rose-500/15 text-rose-400">
+                <AlertTriangle className="h-5 w-5" />
+              </div>
+              <div>
+                <h4 className="text-base font-bold text-white">
+                  {isUa ? "Видалити акаунт назавжди?" : "Delete your account permanently?"}
+                </h4>
+                <p className="mt-1 text-xs text-zinc-400 leading-relaxed">
+                  {isUa
+                    ? `Цю дію неможливо скасувати.${userEmail ? ` Акаунт ${userEmail} буде знищено.` : ""} Введіть DELETE для підтвердження.`
+                    : `This action cannot be undone.${userEmail ? ` Account ${userEmail} will be permanently erased.` : ""} Type DELETE to confirm.`}
+                </p>
+              </div>
+            </div>
+
+            <input
+              type="text"
+              value={deleteConfirmText}
+              onChange={(e) => setDeleteConfirmText(e.target.value)}
+              placeholder="DELETE"
+              autoFocus
+              className="w-full rounded-xl border border-rose-500/30 bg-black px-3.5 py-2.5 text-sm font-mono text-white placeholder-zinc-600 focus:border-rose-400 focus:outline-none"
+            />
+
+            <div className="flex items-center justify-end gap-2 pt-2">
+              <button
+                type="button"
+                disabled={deletingAccount}
+                onClick={() => setShowDeleteModal(false)}
+                className="rounded-xl border border-white/15 bg-white/[0.05] px-4 py-2 text-xs font-medium text-zinc-200 hover:bg-white/10 cursor-pointer"
+              >
+                {isUa ? "Скасувати" : "Cancel"}
+              </button>
+              <button
+                type="button"
+                disabled={deletingAccount || deleteConfirmText.trim().toUpperCase() !== "DELETE"}
+                onClick={() => void handleDeleteAccount()}
+                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-semibold text-white hover:bg-rose-500 disabled:opacity-40 disabled:cursor-not-allowed cursor-pointer"
+              >
+                {deletingAccount
+                  ? isUa
+                    ? "Видалення..."
+                    : "Deleting..."
+                  : isUa
+                  ? "Підтвердити видалення"
+                  : "Confirm Delete"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

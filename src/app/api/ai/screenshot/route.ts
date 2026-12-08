@@ -3,8 +3,12 @@ import { callGeminiWithFallback, FLASH_MODELS, getCleanGeminiKey } from '@/lib/g
 import { syncStore } from '@/lib/interviewSyncStore';
 import { validateOrigin, checkRateLimit } from '@/lib/rateLimit';
 import { getSessionUser } from '@/lib/serverDb';
-import { resolveEffectivePlan } from '@/lib/devGuard';
+import { can } from '@/lib/plans';
+import { logger } from '@/lib/logger';
+import { extractSessionToken, resolveEffectivePlan } from '@/lib/devGuard';
 import { corsPreflight, withCors } from '@/lib/cors';
+
+const log = logger.child({ component: 'screenshotAi' });
 
 // User-partitioned cache for latest screenshot analysis (strictly isolated per user)
 interface CachedScreenshot {
@@ -116,7 +120,7 @@ export async function POST(req: NextRequest) {
     }
 
     const effectivePlan = resolveEffectivePlan(user);
-    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
+    const isPro = can(effectivePlan, 'screenshot_ai');
     if (!isPro) {
       return withCors(
         req,
@@ -328,14 +332,12 @@ Do not wrap JSON in backticks or markdown fences. Output pure JSON only.`;
       generationConfig: {
         responseMimeType: 'application/json',
         temperature: 0.25,
-        thinkingConfig: {
-          thinkingBudget: 0,
-        },
+        maxOutputTokens: 3072,
       },
     });
 
     if (!result.ok || !result.text) {
-      console.error('[Screenshot API] Gemini call failed:', result.error);
+      log.error('[Screenshot API] Gemini call failed', { error: result.error });
       return withCors(
         req,
         NextResponse.json(
@@ -402,28 +404,25 @@ Do not wrap JSON in backticks or markdown fences. Output pure JSON only.`;
         'GET, POST, OPTIONS'
       );
     } catch (parseErr) {
-      console.error('[Screenshot API] Failed to parse JSON:', parseErr, result.text);
+      log.error('[Screenshot API] Failed to parse JSON', undefined, parseErr);
       return withCors(
         req,
         NextResponse.json(
           {
-            codeFound: true,
-            language: 'Code',
-            topic: 'Аналіз скріншота',
-            summary: result.text.slice(0, 500),
-            quickAnswer: result.text.slice(0, 300),
-            hints: ['Проаналізовано за допомогою Gemini Vision.'],
+            success: false,
+            error: 'AI returned an invalid screenshot analysis format. Please retry.',
+            retryable: true,
           },
-          { status: 200 }
+          { status: 502 }
         ),
         'GET, POST, OPTIONS'
       );
     }
   } catch (err: unknown) {
-    console.error('[Screenshot API] Fatal error:', err);
+    log.error('[Screenshot API] Fatal error', undefined, err);
     return withCors(
       req,
-      NextResponse.json({ error: (err as { message?: string })?.message || 'Server error' }, { status: 500 }),
+      NextResponse.json({ error: 'Server error' }, { status: 500 }),
       'GET, POST, OPTIONS'
     );
   }

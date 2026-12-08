@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest';
 import { SUPPORTED_LOCALES, TRANSLATIONS, type SupportedLocale } from '../src/lib/i18n';
 import { AUTH_I18N } from '../src/lib/authI18n';
 import { PRICING_I18N } from '../src/lib/pricingI18n';
-import { LANDING_I18N } from '../src/lib/landingI18n';
+import { getSystemPagesI18n } from '../src/lib/systemPagesI18n';
 import { MODALS_I18N } from '../src/lib/modalsI18n';
 import { MOCK_I18N } from '../src/lib/mockI18n';
 import { HISTORY_I18N } from '../src/lib/historyI18n';
@@ -57,12 +57,65 @@ describe('i18n 10-Locale Exhaustive Coverage', () => {
     }
   });
 
-  it('contains valid translations for all 10 locales in LANDING_I18N', () => {
+  it('contains password reset copy and honest stealth labels without fabricated stats in AUTH_I18N', () => {
     for (const loc of expectedLocales) {
-      const l = LANDING_I18N[loc];
-      expect(l, `Missing landing translation for ${loc}`).toBeDefined();
-      expect(l.hero.line1.length).toBeGreaterThan(0);
-      expect(l.demo.title.length).toBeGreaterThan(0);
+      const a = AUTH_I18N[loc];
+      expect(a.login.forgotPasswordLink.length).toBeGreaterThan(0);
+      expect(a.forgotPassword).toBeDefined();
+      expect(Object.values(a.forgotPassword).every((v) => typeof v !== 'string' || v.length > 0)).toBe(true);
+      expect(a.resetPassword).toBeDefined();
+      expect(Object.values(a.resetPassword).every((v) => typeof v !== 'string' || v.length > 0)).toBe(true);
+      const raw = JSON.stringify(a);
+      expect(raw).not.toMatch(/1[,.\s\u00a0]?420/);
+      expect(raw).not.toContain('GHOST CLEARANCE LEVEL 1');
+    }
+  });
+
+  it('contains honest billing, refund policy, and non-contradictory telemetry copy in LEGAL_I18N', () => {
+    for (const loc of expectedLocales) {
+      const l = LEGAL_I18N[loc];
+      expect(l.terms.refundTitle?.length ?? 0).toBeGreaterThan(0);
+      expect(l.terms.refundText?.length ?? 0).toBeGreaterThan(0);
+      const raw = JSON.stringify(l);
+      expect(raw).toContain('Stripe');
+      expect(raw).toContain('Lemon Squeezy');
+      expect(raw).toContain('Monobank');
+      expect(raw).toContain('support@ghostboard.ai');
+      expect(raw.toLowerCase()).not.toContain('zero external telemetry');
+      expect(raw.toLowerCase()).not.toContain('100% local in your browser only');
+    }
+  });
+
+  it('contains no fabricated numbers or stale latency strings in HOME_I18N', () => {
+    for (const loc of expectedLocales) {
+      const raw = JSON.stringify(HOME_I18N[loc]);
+      expect(raw).not.toMatch(/14[,.\s\u00a0]?000/);
+      expect(raw).not.toContain('0.00%');
+      expect(raw).not.toContain('~180ms');
+    }
+  });
+
+  it('contains zero Cyrillic leakage in non-ua locales across public dictionaries', () => {
+    const cyrillicRe = /[\u0400-\u04FF]/;
+    for (const loc of expectedLocales) {
+      if (loc === 'ua') continue;
+      expect(JSON.stringify(HOME_I18N[loc]), `HOME_I18N[${loc}]`).not.toMatch(cyrillicRe);
+      expect(JSON.stringify(AUTH_I18N[loc]), `AUTH_I18N[${loc}]`).not.toMatch(cyrillicRe);
+      expect(JSON.stringify(PRICING_I18N[loc]), `PRICING_I18N[${loc}]`).not.toMatch(cyrillicRe);
+      expect(JSON.stringify(LEGAL_I18N[loc]), `LEGAL_I18N[${loc}]`).not.toMatch(cyrillicRe);
+      expect(JSON.stringify(MODALS_I18N[loc]), `MODALS_I18N[${loc}]`).not.toMatch(cyrillicRe);
+    }
+  });
+
+  it('provides full Polish (pl) and English system page dictionaries including new download & diagnostic strings', () => {
+    for (const loc of ['en', 'ua', 'pl'] as const) {
+      const sys = getSystemPagesI18n(loc);
+      expect(sys.smartDownloadButton.releaseMeta.length).toBeGreaterThan(0);
+      expect(sys.downloadPage.guestQrTitle.length).toBeGreaterThan(0);
+      expect(sys.guideSections.diagnosticWidget.tabAudioLabel.length).toBeGreaterThan(0);
+      if (loc !== 'ua') {
+        expect(JSON.stringify(sys), `systemPagesI18N[${loc}]`).not.toMatch(/[\u0400-\u04FF]/);
+      }
     }
   });
 

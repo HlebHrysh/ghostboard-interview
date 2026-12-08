@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { prisma, getSessionUser } from '@/lib/serverDb';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
 import { failDbInProduction } from '@/lib/envGuard';
+import { extractSessionToken } from '@/lib/devGuard';
+import { logger } from '@/lib/logger';
 import crypto from 'crypto';
+
+const log = logger.child({ component: 'sessionsShare' });
 
 export async function POST(req: NextRequest) {
   try {
@@ -18,9 +22,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const token =
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+    const token = extractSessionToken(req);
     const user = token ? await getSessionUser(token) : null;
 
     if (!user) {
@@ -67,7 +69,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ slug: newSlug });
       } catch (dbErr) {
         failDbInProduction(dbErr);
-        console.warn('Prisma error in share route, generating fallback slug:', dbErr);
+        log.warn('Prisma error in share route, generating fallback slug', undefined, dbErr);
       }
     }
 
@@ -89,7 +91,7 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ slug: fallbackSlug });
 
   } catch (error) {
-    console.error('Error generating share slug:', error);
+    log.error('Error generating share slug', undefined, error);
     return NextResponse.json({ error: 'Internal server error' }, { status: 500 });
   }
 }

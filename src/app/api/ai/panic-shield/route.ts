@@ -5,6 +5,10 @@ import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
 import { validateOrigin, checkRateLimit } from '@/lib/rateLimit';
 import { detectQuestionLanguage } from '@/lib/techSpeechNormalizer';
 import { resolveEffectivePlan } from '@/lib/devGuard';
+import { can } from '@/lib/plans';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'panicShield' });
 
 const PanicPayloadSchema = z.object({
   question: z.string().trim().min(1, 'Question cannot be empty').max(3000),
@@ -31,11 +35,14 @@ export async function POST(req: NextRequest) {
 
     // Paywall for Anti-Panic Shield
     const effectivePlan = resolveEffectivePlan(user);
-    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
-    if (!isPro) {
-      return NextResponse.json({ 
-        error: 'Anti-Panic Shield is a PRO feature. Увійдіть у стан потоку самостійно або оновіть план.' 
-      }, { status: 403 });
+    if (!can(effectivePlan, 'panic_shield')) {
+      return NextResponse.json(
+        {
+          error: 'Anti-Panic Shield is a PRO feature. Upgrade to Pro or Lifetime to unlock.',
+          code: 'TIER_REQUIRED',
+        },
+        { status: 403 }
+      );
     }
 
     const rateLimit = await checkRateLimit(req, 15, 60000, 'panic_shield_ai');
@@ -81,9 +88,16 @@ ${languageDirective}
 
 Поверни тільки згенеровану фразу, без лапок, без форматування.`;
 
+    const userPrompt = isEn
+      ? `The candidate has been silent for 4 seconds after the question: "${question}". Generate ONE brief natural transition sentence (10-15 words) to buy thinking time.`
+      : isRu
+      ? `Кандидат молчит уже 4 секунды после вопроса: "${question}". Сгенерируй ОДНУ короткую естественную фразу-переход (10-15 слов), чтобы выиграть время.`
+      : `Кандидат мовчить уже 4 секунди після питання: "${question}". Згенеруй ОДНУ коротку природну фразу-перехід (10-15 слів), щоб виграти час.`;
+
     const result = await callGeminiWithFallback({
       models: FLASH_MODELS,
-      contents: [{ role: 'user', parts: [{ text: systemPrompt }] }],
+      systemInstruction: systemPrompt,
+      contents: [{ role: 'user', parts: [{ text: userPrompt }] }],
       signal: req.signal,
       generationConfig: {
         temperature: 0.8, // a bit higher for natural variance
@@ -100,7 +114,7 @@ ${languageDirective}
 
     throw new Error('Fallback failed');
   } catch (err: unknown) {
-    console.error('Panic Shield Error:', err);
+    log.error('Panic Shield Error', undefined, err);
     return NextResponse.json({ success: false, error: 'Внутрішня помилка сервера' }, { status: 500 });
   }
 }

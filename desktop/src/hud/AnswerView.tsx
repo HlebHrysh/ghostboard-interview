@@ -1,6 +1,7 @@
 import React, { memo, useCallback, useEffect, useMemo, useState } from 'react';
 import {
   AlertTriangle,
+  ArrowUpRight,
   Check,
   ChevronDown,
   Copy,
@@ -19,6 +20,8 @@ import {
 } from '@shared/answerParser';
 import { highlightCode, TOKEN_CLASS } from '@shared/highlight';
 import type { AnswerEntry, LineExplanationEntry } from '../lib/session';
+import { getResolvedBaseUrl } from '../lib/apiClient';
+import { openBrowser } from '../lib/tauriBridge';
 import { Button } from '../ui/primitives';
 
 // ---------------------------------------------------------------------------------- clipboard
@@ -441,14 +444,34 @@ export const AnswerView = memo(function AnswerView({
         >
           <AlertTriangle size={15} className="mt-0.5 shrink-0 text-rose-400" />
           <div className="min-w-0 flex-1">
-            <div className="font-semibold text-white">Не вдалося отримати відповідь</div>
+            <div className="font-semibold text-white">
+              {answer.upgradeRequired || answer.errorCode === 'TRIAL_LIMIT_REACHED' || answer.errorCode === 'TIER_REQUIRED'
+                ? 'Потрібно оновити план'
+                : 'Не вдалося отримати відповідь'}
+            </div>
             <div className="mt-0.5 break-words text-xs text-zinc-400">{answer.error}</div>
           </div>
-          {onRetry && (
-            <Button size="xs" variant="danger" onClick={() => onRetry(answer)}>
-              <RefreshCw size={11} /> Ще раз
-            </Button>
-          )}
+          <div className="flex shrink-0 items-center gap-1.5">
+            {(answer.upgradeRequired ||
+              answer.errorCode === 'TRIAL_LIMIT_REACHED' ||
+              answer.errorCode === 'TIER_REQUIRED') && (
+              <Button
+                size="xs"
+                variant="primary"
+                onClick={() => {
+                  const pricingUrl = `${getResolvedBaseUrl().replace(/\/+$/, '')}/pricing`;
+                  void openBrowser(pricingUrl);
+                }}
+              >
+                Оновити до Pro <ArrowUpRight size={11} />
+              </Button>
+            )}
+            {onRetry && (
+              <Button size="xs" variant="danger" onClick={() => onRetry(answer)}>
+                <RefreshCw size={11} /> Ще раз
+              </Button>
+            )}
+          </div>
         </div>
       )}
 
@@ -698,10 +721,29 @@ export const EyelineAnswer = memo(function EyelineAnswer({ answer }: { answer: A
   const streaming = answer.status === 'streaming';
 
   if (answer.status === 'error') {
+    const needsUpgrade = Boolean(
+      answer.upgradeRequired ||
+        answer.errorCode === 'TRIAL_LIMIT_REACHED' ||
+        answer.errorCode === 'TIER_REQUIRED'
+    );
     return (
-      <div role="alert" className="flex items-center gap-2 text-xs text-rose-300">
-        <AlertTriangle size={14} className="shrink-0" />{' '}
-        <span className="truncate">{answer.error}</span>
+      <div role="alert" className="flex items-center justify-between gap-2 text-xs text-rose-300">
+        <span className="flex min-w-0 items-center gap-2">
+          <AlertTriangle size={14} className="shrink-0" />
+          <span className="truncate">{answer.error}</span>
+        </span>
+        {needsUpgrade && (
+          <Button
+            size="xs"
+            variant="primary"
+            onClick={() => {
+              const pricingUrl = `${getResolvedBaseUrl().replace(/\/+$/, '')}/pricing`;
+              void openBrowser(pricingUrl);
+            }}
+          >
+            Оновити до Pro <ArrowUpRight size={11} />
+          </Button>
+        )}
       </div>
     );
   }

@@ -74,12 +74,14 @@ export function createTranscriptSyncDispatcher(
 }
 
 interface UseAudioCaptureOptions {
+  locale?: string;
   speechLanguageRef: React.MutableRefObject<string>;
   triggerModeRef: React.MutableRefObject<'auto' | 'enter'>;
   userPlanRef: React.MutableRefObject<'free' | 'pro' | 'lifetime'>;
   onLiveTranscript: (text: string, isFinal: boolean, speechFinal: boolean, speaker?: 'interviewer' | 'candidate') => void;
   onUtteranceEnd?: () => void;
   setShowTrialLimitModal: (val: boolean) => void;
+  onTrialLimitReached?: (reason?: 'time' | 'questions') => void;
   sessionDuration: number;
   setSessionDuration: (val: number) => void;
   candidateProfileRef?: React.MutableRefObject<CandidateProfile>;
@@ -87,18 +89,49 @@ interface UseAudioCaptureOptions {
   trackVolumeInState?: boolean;
 }
 
+function getAudioCaptureStrings(locale?: string) {
+  const isUa = locale === 'ua' || locale === 'uk';
+  return isUa
+    ? {
+        micEnableWarning: 'Не вдалося увімкнути мікрофон. Перевірте дозволи браузера.',
+        micDisconnected: 'Мікрофон відключено. Перевірте пристрій/дозволи браузера і натисніть Start для відновлення.',
+        tabDisconnected: 'Захоплення звуку вкладки зупинено. Натисніть Start, щоб знову обрати вкладку або мікрофон.',
+        pickTabHint: 'Оберіть вкладку зустрічі (Google Meet / Zoom / YouTube) у вікні браузера',
+        trialTenSecLeft: '⏳ Залишилося 10 секунд безкоштовного демо-тесту!',
+        connectErrorFallback: 'Не вдалося підключитися до звуку. Перевірте дозволи.',
+        startingCapture: 'Запуск захоплення аудіо...',
+        reconnectingStt: 'Перезапуск зʼєднання з Deepgram STT...',
+        repickTabAudio: 'Оберіть вкладку зустрічі з увімкненим аудіо...',
+      }
+    : {
+        micEnableWarning: 'Could not enable microphone. Check browser permissions.',
+        micDisconnected: 'Microphone disconnected. Check your device or browser permissions and press Start to resume.',
+        tabDisconnected: 'Tab audio capture stopped. Press Start to re-select a meeting tab or microphone.',
+        pickTabHint: 'Select your meeting tab (Google Meet / Zoom / Teams) in the browser picker',
+        trialTenSecLeft: '⏳ 10 seconds remaining in your free demo session!',
+        connectErrorFallback: 'Failed to connect audio capture. Check browser permissions.',
+        startingCapture: 'Starting audio capture...',
+        reconnectingStt: 'Reconnecting to Deepgram STT...',
+        repickTabAudio: 'Select a meeting tab with tab audio enabled...',
+      };
+}
+
 export function useAudioCapture({
+  locale = 'ua',
   speechLanguageRef,
   triggerModeRef,
   userPlanRef,
   onLiveTranscript,
   onUtteranceEnd,
   setShowTrialLimitModal,
+  onTrialLimitReached,
   sessionDuration,
   setSessionDuration,
   candidateProfileRef,
   trackVolumeInState = true,
 }: UseAudioCaptureOptions) {
+  const stringsRef = useRef(getAudioCaptureStrings(locale));
+  stringsRef.current = getAudioCaptureStrings(locale);
   const [isCapturing, setIsCapturing] = useState(false);
   const [liveVolume, setLiveVolume] = useState<number>(0);
   const [interviewerVolume, setInterviewerVolume] = useState<number>(0);
@@ -141,7 +174,7 @@ export function useAudioCapture({
       if (!ok) {
         setAudioModeState('interviewer_only');
         audioModeRef.current = 'interviewer_only';
-        toast.warning('Не вдалося увімкнути мікрофон. Перевірте дозволи браузера.');
+        toast.warning(stringsRef.current.micEnableWarning);
         return false;
       }
     }
@@ -301,8 +334,8 @@ export function useAudioCapture({
       }
       toast.error(
         reason === 'mic'
-          ? 'Микрофон отключен. Проверьте устройство/разрешения браузера и нажмите Start для возобновления.'
-          : 'Трансляция вкладки остановлена. Нажмите Start, чтобы снова выбрать вкладку или микрофон.',
+          ? stringsRef.current.micDisconnected
+          : stringsRef.current.tabDisconnected,
         { id: 'audio-disconnected-toast', duration: 6000 }
       );
     };
@@ -416,7 +449,7 @@ export function useAudioCapture({
     void requestWakeLock(myEpoch);
 
     if (source === 'tab') {
-      toast.info('Оберіть вкладку зустрічі (Google Meet / Zoom / YouTube) у вікні браузера', { duration: 4000 });
+      toast.info(stringsRef.current.pickTabHint, { duration: 4000 });
     }
 
     const localTabCapture = new TabAudioCapture();
@@ -527,10 +560,11 @@ export function useAudioCapture({
         if (userPlanRef.current === 'free') {
           if (elapsed >= 890 && !warnedAboutLimitRef.current) {
             warnedAboutLimitRef.current = true;
-            toast.warning('⏳ Залишилося 10 секунд безкоштовного демо-тесту!');
+            toast.warning(stringsRef.current.trialTenSecLeft);
           }
           if (elapsed >= 900) {
             stopCapture();
+            onTrialLimitReached?.('time');
             setShowTrialLimitModal(true);
           }
         }
@@ -542,18 +576,18 @@ export function useAudioCapture({
           tabCaptureRef.current = null;
         }
         stopCapture();
-        toast.error((err as { message?: string })?.message || 'Не вдалося підключитися до звуку. Перевірте дозволи.');
+        toast.error((err as { message?: string })?.message || stringsRef.current.connectErrorFallback);
       }
     }
-  }, [onLiveTranscript, onUtteranceEnd, setShowTrialLimitModal, setSessionDuration, stopCapture, userPlanRef, speechLanguageRef, candidateProfileRef, getDynamicDeepgramKey]);
+  }, [onLiveTranscript, onTrialLimitReached, onUtteranceEnd, setShowTrialLimitModal, setSessionDuration, stopCapture, userPlanRef, speechLanguageRef, candidateProfileRef, getDynamicDeepgramKey]);
 
   const handleManualReconnect = useCallback(() => {
     if (!isCapturingRef.current) {
-      toast.info('Запуск захоплення аудіо...');
+      toast.info(stringsRef.current.startingCapture);
       startCapture();
       return;
     }
-    toast.info('Перезапуск зʼєднання з Deepgram STT...');
+    toast.info(stringsRef.current.reconnectingStt);
     handleSttStatusChange('reconnecting');
     if (tabCaptureRef.current) {
       tabCaptureRef.current.reconnect();
@@ -562,7 +596,7 @@ export function useAudioCapture({
 
   const repickTabAudio = useCallback(async () => {
     if (tabCaptureRef.current) {
-      toast.info('Оберіть вкладку зустрічі з увімкненим аудіо...');
+      toast.info(stringsRef.current.repickTabAudio);
       const ok = await tabCaptureRef.current.repickTabAudio();
       if (ok) {
         setHasTabAudio(true);

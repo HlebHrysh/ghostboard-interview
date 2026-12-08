@@ -72,6 +72,7 @@ export const EyelineNotch = memo(function EyelineNotch({
 
   const sttProblem = stt?.status === 'reconnecting' || stt?.status === 'failed';
   const hasTtft = typeof activeAnswer?.ttftMs === 'number' && activeAnswer.ttftMs > 0;
+  const latencyLabel = hasTtft ? `${activeAnswer!.ttftMs}ms` : null;
 
   return (
     <div
@@ -114,7 +115,7 @@ export const EyelineNotch = memo(function EyelineNotch({
             ) : hasTtft ? (
               <span className="inline-flex items-center gap-1 rounded-full border border-white/[0.08] bg-[#141418] px-2 py-0.5 text-[10px] font-mono text-emerald-300 tabular-nums">
                 <Zap size={9} />
-                {`${activeAnswer!.ttftMs}ms`}
+                {latencyLabel}
               </span>
             ) : null}
 

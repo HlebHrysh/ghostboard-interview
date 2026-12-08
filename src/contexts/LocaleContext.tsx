@@ -1,7 +1,14 @@
 'use client';
 
 import React, { createContext, useContext, useState, useEffect, useCallback, type ReactNode } from 'react';
-import { detectInitialLang, detectGeoCountryLang, setStoredLang, type SupportedLocale } from '@/lib/geoLang';
+import {
+  detectInitialLang,
+  detectGeoCountryLang,
+  setStoredLang,
+  toHtmlLang,
+  writeLocaleCookieClient,
+  type SupportedLocale,
+} from '@/lib/geoLang';
 import { getTranslations, type Translations } from '@/lib/i18n';
 
 interface LocaleContextValue {
@@ -12,10 +19,18 @@ interface LocaleContextValue {
 
 const LocaleContext = createContext<LocaleContextValue | null>(null);
 
-export function LocaleProvider({ children }: { children: ReactNode }) {
-  // Initialize to 'en' so the first client render matches the server render.
-  // The useEffect below will immediately update it to the user's actual language.
-  const [locale, setLocaleState] = useState<SupportedLocale>('en');
+interface LocaleProviderProps {
+  children: ReactNode;
+  initialLocale?: SupportedLocale;
+  hasServerLocaleCookie?: boolean;
+}
+
+export function LocaleProvider({
+  children,
+  initialLocale = 'en',
+  hasServerLocaleCookie = false,
+}: LocaleProviderProps) {
+  const [locale, setLocaleState] = useState<SupportedLocale>(initialLocale);
 
   const setLocale = useCallback((lang: SupportedLocale) => {
     setLocaleState(lang);
@@ -23,16 +38,25 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
   }, []);
 
   useEffect(() => {
-    // 1. Fast sync check (cache / timezone / browser lang)
-    const initial = detectInitialLang();
-    setLocaleState(initial);
+    document.documentElement.lang = toHtmlLang(locale);
+  }, [locale]);
 
-    // 2. Background Geo-IP check to refine (only if no explicit user pref saved)
-    detectGeoCountryLang((detectedLang) => {
-      setLocaleState(detectedLang);
-    });
+  useEffect(() => {
+    // If server didn't have an explicit gb_locale cookie, refine once on client
+    // from localStorage / timezone / browser language / Geo-IP and persist cookie
+    if (!hasServerLocaleCookie) {
+      const detected = detectInitialLang();
+      if (detected !== initialLocale) {
+        setLocaleState(detected);
+      }
+      writeLocaleCookieClient(detected);
 
-    // 3. Listen for manual lang changes from any component
+      detectGeoCountryLang((geoLang) => {
+        setLocaleState(geoLang);
+        writeLocaleCookieClient(geoLang);
+      });
+    }
+
     const handleLangEvent = (e: Event) => {
       const customEvent = e as CustomEvent<SupportedLocale>;
       if (customEvent.detail) {
@@ -42,7 +66,7 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
 
     window.addEventListener('ghostboard:lang_change', handleLangEvent);
     return () => window.removeEventListener('ghostboard:lang_change', handleLangEvent);
-  }, []);
+  }, [hasServerLocaleCookie, initialLocale]);
 
   const t = getTranslations(locale);
 
@@ -56,7 +80,6 @@ export function LocaleProvider({ children }: { children: ReactNode }) {
 export function useLocale(): LocaleContextValue {
   const ctx = useContext(LocaleContext);
   if (!ctx) {
-    // Fallback for components that are outside the provider (e.g., server components)
     const locale: SupportedLocale = 'en';
     return {
       locale,

@@ -50,13 +50,17 @@ export interface EnrichedPaymentRecord {
   userId: string;
   email: string;
   plan: string;
+  planId?: string;
   amountCents: number;
   amountUsdCents: number;
   currency: BillingCurrency;
   provider: BillingProvider;
   providerEventId: string;
   invoiceId: string;
-  status: 'succeeded' | 'failed' | 'refunded' | string;
+  paymentIntentId?: string | null;
+  chargeId?: string | null;
+  subscriptionId?: string | null;
+  status: 'succeeded' | 'failed' | 'refunded' | 'disputed' | string;
   signatureStatus: WebhookSignatureStatus;
   billingCycle: BillingInterval;
   planExpiresAt: string | null;
@@ -84,6 +88,9 @@ export interface FulfillWebhookInput {
   walletId?: string | null;
   explicitExpiresAt?: string | null;
   stripeCustomerId?: string | null;
+  paymentIntentId?: string | null;
+  chargeId?: string | null;
+  subscriptionId?: string | null;
 }
 
 export interface FulfillWebhookResult {
@@ -165,6 +172,8 @@ interface BillingMetaStore {
       provider: BillingProvider;
       billingCycle: BillingInterval;
       lastPaymentId: string;
+      subscriptionId?: string | null;
+      cancelAtPeriodEnd?: boolean;
       cardToken?: string | null;
       walletId?: string | null;
       updatedAt: string;
@@ -253,18 +262,21 @@ function assertDbWritableIfRequired(): void {
 async function saveExtendedMeta(record: EnrichedPaymentRecord): Promise<void> {
   const store = getMetaStore();
   setBoundedMapEntry(store.paymentsById, record.id, record, MAX_STORE_ENTRIES);
-  setBoundedMapEntry(
-    store.eventKeys,
-    `${record.provider}:${record.providerEventId}`,
-    record.id,
-    MAX_STORE_ENTRIES * 2,
-  );
-  setBoundedMapEntry(
-    store.eventKeys,
-    `${record.provider}:${record.invoiceId}`,
-    record.id,
-    MAX_STORE_ENTRIES * 2,
-  );
+  const aliasKeys = [
+    record.providerEventId,
+    record.invoiceId,
+    record.paymentIntentId || '',
+    record.chargeId || '',
+  ].filter(Boolean);
+
+  for (const alias of aliasKeys) {
+    setBoundedMapEntry(
+      store.eventKeys,
+      `${record.provider}:${alias}`,
+      record.id,
+      MAX_STORE_ENTRIES * 2,
+    );
+  }
 
   const redis = getBillingRedis();
   if (redis) {
@@ -273,15 +285,12 @@ async function saveExtendedMeta(record: EnrichedPaymentRecord): Promise<void> {
         redis.set(`${REDIS_TX_META_PREFIX}${record.id}`, record, {
           ex: 365 * 86_400,
         }),
-        redis.set(
-          `${REDIS_EVENT_PREFIX}${record.provider}:${record.providerEventId}`,
-          record.id,
-          { ex: 90 * 86_400 },
-        ),
-        redis.set(
-          `${REDIS_EVENT_PREFIX}${record.provider}:${record.invoiceId}`,
-          record.id,
-          { ex: 90 * 86_400 },
+        ...aliasKeys.map((alias) =>
+          redis.set(
+            `${REDIS_EVENT_PREFIX}${record.provider}:${alias}`,
+            record.id,
+            { ex: 90 * 86_400 },
+          ),
         ),
       ]);
     } catch (err) {
@@ -333,11 +342,18 @@ async function checkAlreadyProcessedEvent(
   if (isPersistentBillingDbRequired()) {
     assertDbWritableIfRequired();
     try {
-      const row = await rawPrisma.payment.findUnique({
-        where: { id: paymentRowId },
+      const row = await rawPrisma.payment.findFirst({
+        where: {
+          OR: [
+            { id: paymentRowId },
+            { providerEventId },
+            ...(invoiceId ? [{ provider, invoiceId }] : []),
+          ],
+        },
       });
       if (row) {
         const meta = await getExtendedMeta(row.id);
+        const rowCurrency = normalizeCurrency(row.currency || meta?.currency || 'USD');
         return {
           id: row.id,
           userId: row.userId,
@@ -346,15 +362,22 @@ async function checkAlreadyProcessedEvent(
           amountCents: row.amountCents,
           amountUsdCents:
             meta?.amountUsdCents ??
-            convertMinorToUsdCents(row.amountCents, meta?.currency || 'USD'),
-          currency: meta?.currency || 'USD',
-          provider: meta?.provider || provider,
-          providerEventId: meta?.providerEventId || providerEventId,
-          invoiceId: meta?.invoiceId || invoiceId,
+            convertMinorToUsdCents(row.amountCents, rowCurrency),
+          currency: rowCurrency,
+          provider: (row.provider as BillingProvider) || meta?.provider || provider,
+          providerEventId: row.providerEventId || meta?.providerEventId || providerEventId,
+          invoiceId: row.invoiceId || meta?.invoiceId || invoiceId,
+          paymentIntentId: row.paymentIntentId || meta?.paymentIntentId || null,
+          chargeId: row.chargeId || meta?.chargeId || null,
           status: row.status,
           signatureStatus: meta?.signatureStatus || 'verified_hmac',
-          billingCycle: meta?.billingCycle || (row.plan === 'lifetime' ? 'one_time' : 'monthly'),
-          planExpiresAt: meta?.planExpiresAt ?? null,
+          billingCycle:
+            (row.billingCycle as BillingInterval) ||
+            meta?.billingCycle ||
+            (row.plan === 'lifetime' ? 'one_time' : 'monthly'),
+          planExpiresAt: row.planExpiresAt
+            ? row.planExpiresAt.toISOString()
+            : meta?.planExpiresAt ?? null,
           timestamp: Number(row.timestamp),
           createdAt: row.createdAt.toISOString(),
           refundedAt: meta?.refundedAt ?? null,
@@ -471,17 +494,22 @@ export async function fulfillPaymentWebhook(
       input.explicitExpiresAt !== undefined
         ? input.explicitExpiresAt
         : computePlanExpiration(
-            targetPlan === 'lifetime'
-              ? BILLING_PLANS.lifetime
-              : billingCycle === 'annual'
-                ? BILLING_PLANS.pro_annual
-                : BILLING_PLANS.pro_monthly,
+            resolvedPlanDef.targetPlan === targetPlan
+              ? resolvedPlanDef
+              : targetPlan === 'lifetime'
+                ? BILLING_PLANS.lifetime
+                : billingCycle === 'annual'
+                  ? BILLING_PLANS.pro_annual
+                  : billingCycle === 'one_time'
+                    ? BILLING_PLANS.sprint_7d
+                    : BILLING_PLANS.pro_monthly,
           );
 
     const amountMinor = Math.max(0, Math.round(input.amountMinor || 0));
     const amountUsdCents = convertMinorToUsdCents(amountMinor, currency);
     const now = Date.now();
     const cleanEmail = (input.email || '').trim().toLowerCase();
+    const cleanStripeCustomerId = input.stripeCustomerId?.trim() || null;
 
     let resolvedUserId: string;
     let resolvedEmail: string;
@@ -490,9 +518,11 @@ export async function fulfillPaymentWebhook(
       // Production Postgres authoritative write via rawPrisma (NEVER memPayments)
       try {
         const result = await rawPrisma.$transaction(async (tx) => {
-          // Re-check inside serial transaction by deterministic PK
-          const existingRow = await tx.payment.findUnique({
-            where: { id: paymentRowId },
+          // Re-check inside serial transaction by deterministic PK or providerEventId
+          const existingRow = await tx.payment.findFirst({
+            where: {
+              OR: [{ id: paymentRowId }, { providerEventId }],
+            },
           });
           if (existingRow) {
             return { duplicateRow: existingRow };
@@ -502,6 +532,12 @@ export async function fulfillPaymentWebhook(
             input.userId && !input.userId.startsWith('guest_')
               ? await tx.user.findUnique({ where: { id: input.userId } })
               : null;
+
+          if (!dbUser && cleanStripeCustomerId) {
+            dbUser = await tx.user.findFirst({
+              where: { stripeCustomerId: cleanStripeCustomerId },
+            });
+          }
 
           if (!dbUser && cleanEmail) {
             dbUser = await tx.user.findUnique({ where: { email: cleanEmail } });
@@ -530,15 +566,25 @@ export async function fulfillPaymentWebhook(
             !Array.isArray(dbUser.candidateProfile)
               ? (dbUser.candidateProfile as Record<string, unknown>)
               : {};
+          const prevBilling =
+            existingProfile._billing &&
+            typeof existingProfile._billing === 'object' &&
+            !Array.isArray(existingProfile._billing)
+              ? (existingProfile._billing as Record<string, unknown>)
+              : {};
 
           const mergedProfile = {
             ...existingProfile,
             _billing: {
+              ...prevBilling,
               provider: input.provider,
+              planId: resolvedPlanDef.id,
               billingCycle,
               planExpiresAt,
               lastPaymentId: paymentRowId,
               invoiceId,
+              subscriptionId: input.subscriptionId ?? (prevBilling.subscriptionId as string | null) ?? null,
+              cancelAtPeriodEnd: false,
               cardTokenAvailable: Boolean(input.cardToken),
               walletId: input.walletId || null,
               updatedAt: new Date(now).toISOString(),
@@ -549,8 +595,9 @@ export async function fulfillPaymentWebhook(
             where: { id: dbUser.id },
             data: {
               plan: targetPlan,
+              cancelAtPeriodEnd: false,
               candidateProfile: mergedProfile,
-              ...(input.stripeCustomerId ? { stripeCustomerId: input.stripeCustomerId } : {}),
+              ...(cleanStripeCustomerId ? { stripeCustomerId: cleanStripeCustomerId } : {}),
             },
           });
 
@@ -559,8 +606,16 @@ export async function fulfillPaymentWebhook(
               id: paymentRowId,
               userId: dbUser.id,
               email: dbUser.email,
-              plan: targetPlan,
+              plan: resolvedPlanDef.id,
               amountCents: amountMinor,
+              currency,
+              provider: input.provider,
+              providerEventId,
+              invoiceId,
+              paymentIntentId: input.paymentIntentId ?? null,
+              chargeId: input.chargeId ?? null,
+              billingCycle,
+              planExpiresAt: planExpiresAt ? new Date(planExpiresAt) : null,
               status: 'succeeded',
               timestamp: BigInt(now),
             },
@@ -663,6 +718,11 @@ export async function fulfillPaymentWebhook(
           ? await getServerDbUserById(input.userId)
           : null;
 
+      if (!user && cleanStripeCustomerId) {
+        const users = await getServerDbUsers();
+        user = users.find((u) => u.stripeCustomerId === cleanStripeCustomerId) || null;
+      }
+
       if (!user && cleanEmail) {
         user = await getServerDbUserByEmail(cleanEmail);
       }
@@ -675,10 +735,16 @@ export async function fulfillPaymentWebhook(
           targetPlan,
         );
       } else {
-        await updateServerDbUserPlan(user.id, targetPlan);
+        await updateServerDbUserPlan(user.id, targetPlan, {
+          planExpiresAt: planExpiresAt ? new Date(planExpiresAt) : null,
+          cancelAtPeriodEnd: false,
+          provider: input.provider,
+          billingCycle,
+          subscriptionId: input.subscriptionId ?? null,
+        });
       }
-      if (input.stripeCustomerId) {
-        user.stripeCustomerId = input.stripeCustomerId;
+      if (cleanStripeCustomerId) {
+        user.stripeCustomerId = cleanStripeCustomerId;
       }
 
       resolvedUserId = user.id;
@@ -687,8 +753,16 @@ export async function fulfillPaymentWebhook(
       const loggedRow = await logServerDbPayment({
         userId: resolvedUserId,
         email: resolvedEmail,
-        plan: targetPlan,
+        plan: resolvedPlanDef.id,
         amountCents: amountMinor,
+        currency,
+        provider: input.provider,
+        providerEventId,
+        invoiceId,
+        paymentIntentId: input.paymentIntentId ?? null,
+        chargeId: input.chargeId ?? null,
+        billingCycle,
+        planExpiresAt: planExpiresAt ? new Date(planExpiresAt) : null,
         status: 'succeeded',
       });
       if (loggedRow?.id && loggedRow.id !== paymentRowId) {
@@ -701,12 +775,16 @@ export async function fulfillPaymentWebhook(
       userId: resolvedUserId,
       email: resolvedEmail,
       plan: targetPlan,
+      planId: resolvedPlanDef.id,
       amountCents: amountMinor,
       amountUsdCents,
       currency,
       provider: input.provider,
       providerEventId,
       invoiceId,
+      paymentIntentId: input.paymentIntentId ?? null,
+      chargeId: input.chargeId ?? null,
+      subscriptionId: input.subscriptionId ?? null,
       status: 'succeeded',
       signatureStatus: input.signatureStatus,
       billingCycle,
@@ -722,6 +800,8 @@ export async function fulfillPaymentWebhook(
       provider: input.provider,
       billingCycle,
       lastPaymentId: paymentRowId,
+      subscriptionId: input.subscriptionId ?? null,
+      cancelAtPeriodEnd: false,
       cardToken: input.cardToken ?? null,
       walletId: input.walletId ?? null,
       updatedAt: new Date(now).toISOString(),
@@ -742,7 +822,7 @@ export async function fulfillPaymentWebhook(
 
     await saveExtendedMeta(record);
 
-    // 3. Instant <1ms L1 session & user cache invalidation/update
+    // 3. Instant <1ms L1 session & user cache invalidation/update across instances
     await invalidateAndRefreshUserL1Caches({
       userId: resolvedUserId,
       email: resolvedEmail,
@@ -751,6 +831,8 @@ export async function fulfillPaymentWebhook(
       provider: input.provider,
       billingCycle,
       lastPaymentId: paymentRowId,
+      subscriptionId: input.subscriptionId ?? null,
+      cancelAtPeriodEnd: false,
       cardTokenAvailable: Boolean(input.cardToken),
     });
 
@@ -771,12 +853,14 @@ export async function fulfillPaymentWebhook(
 export async function revokeOrRefundPaymentRecord(params: {
   paymentId: string;
   reason?: string;
+  status?: 'refunded' | 'disputed';
 }): Promise<{
   payment: EnrichedPaymentRecord;
   revokedUserId: string;
 }> {
   assertDbWritableIfRequired();
 
+  const targetStatus: 'refunded' | 'disputed' = params.status || 'refunded';
   const metaStore = getMetaStore();
   let targetMeta = metaStore.paymentsById.get(params.paymentId) || null;
   if (!targetMeta) {
@@ -807,7 +891,7 @@ export async function revokeOrRefundPaymentRecord(params: {
 
         const paid = await tx.payment.update({
           where: { id: dbPay.id },
-          data: { status: 'refunded' },
+          data: { status: targetStatus },
         });
 
         const activeLifetime = await tx.payment.findFirst({
@@ -833,6 +917,7 @@ export async function revokeOrRefundPaymentRecord(params: {
           where: { id: dbPay.userId },
           data: {
             plan: nextUserPlan,
+            cancelAtPeriodEnd: false,
             candidateProfile: {
               ...existingProfile,
               _billing: {
@@ -841,6 +926,7 @@ export async function revokeOrRefundPaymentRecord(params: {
                   ? (existingProfile._billing as Record<string, unknown>)
                   : {}),
                 planExpiresAt: null,
+                cancelAtPeriodEnd: false,
                 revokedAt: nowIso,
                 revokeReason: params.reason || 'admin_refund',
               },
@@ -870,7 +956,7 @@ export async function revokeOrRefundPaymentRecord(params: {
         userId = found.userId;
         email = found.email;
         amountCents = found.amountCents;
-        found.status = 'refunded';
+        found.status = targetStatus;
       }
     }
     if (!userId) {
@@ -880,7 +966,7 @@ export async function revokeOrRefundPaymentRecord(params: {
     for (const p of memList) {
       const canonical = metaStore.linkedServerDbIds.get(p.id);
       if (p.id === params.paymentId || canonical === params.paymentId) {
-        p.status = 'refunded';
+        p.status = targetStatus;
       }
     }
     const remainingPayments = await listEnrichedPayments();
@@ -892,7 +978,10 @@ export async function revokeOrRefundPaymentRecord(params: {
         p.status === 'succeeded',
     );
     resolvedPostRefundPlan = hasOtherLifetime ? 'lifetime' : 'free';
-    await updateServerDbUserPlan(userId, resolvedPostRefundPlan);
+    await updateServerDbUserPlan(userId, resolvedPostRefundPlan, {
+      planExpiresAt: null,
+      cancelAtPeriodEnd: false,
+    });
   }
 
   const refundedRecord: EnrichedPaymentRecord = {
@@ -908,7 +997,10 @@ export async function revokeOrRefundPaymentRecord(params: {
     provider: targetMeta?.provider || 'stripe',
     providerEventId: targetMeta?.providerEventId || params.paymentId,
     invoiceId: targetMeta?.invoiceId || params.paymentId,
-    status: 'refunded',
+    paymentIntentId: targetMeta?.paymentIntentId ?? null,
+    chargeId: targetMeta?.chargeId ?? null,
+    subscriptionId: targetMeta?.subscriptionId ?? null,
+    status: targetStatus,
     signatureStatus: targetMeta?.signatureStatus || 'verified_hmac',
     billingCycle: targetMeta?.billingCycle || 'monthly',
     planExpiresAt: null,
@@ -924,6 +1016,7 @@ export async function revokeOrRefundPaymentRecord(params: {
     provider: refundedRecord.provider,
     billingCycle: refundedRecord.billingCycle,
     lastPaymentId: params.paymentId,
+    cancelAtPeriodEnd: false,
     updatedAt: nowIso,
   });
 
@@ -936,6 +1029,7 @@ export async function revokeOrRefundPaymentRecord(params: {
     provider: refundedRecord.provider,
     billingCycle: refundedRecord.billingCycle,
     lastPaymentId: params.paymentId,
+    cancelAtPeriodEnd: false,
     cardTokenAvailable: false,
   });
 
@@ -987,6 +1081,141 @@ async function getExtendedMetaBatch(
   return result;
 }
 
+export async function updateUserSubscriptionCancelState(params: {
+  userId?: string | null;
+  stripeCustomerId?: string | null;
+  email?: string | null;
+  provider: BillingProvider;
+  subscriptionId?: string | null;
+  cancelAtPeriodEnd: boolean;
+  planExpiresAt?: string | null;
+}): Promise<{ updated: boolean; userId?: string }> {
+  const cleanUserId = (params.userId || '').trim();
+  const cleanCustomerId = (params.stripeCustomerId || '').trim();
+  const cleanEmail = (params.email || '').trim().toLowerCase();
+
+  let targetUserId: string | undefined;
+  let targetEmail = cleanEmail;
+  let targetPlan: Plan = 'pro';
+  let currentExpiresAt: string | null = params.planExpiresAt ?? null;
+  let billingCycle: BillingInterval = 'monthly';
+  let lastPaymentId: string | null = null;
+  let activeSubId: string | null = params.subscriptionId ?? null;
+
+  if (isPersistentBillingDbRequired()) {
+    assertDbWritableIfRequired();
+    let dbUser =
+      cleanUserId && !cleanUserId.startsWith('guest_')
+        ? await rawPrisma.user.findUnique({ where: { id: cleanUserId } })
+        : null;
+    if (!dbUser && cleanCustomerId) {
+      dbUser = await rawPrisma.user.findFirst({ where: { stripeCustomerId: cleanCustomerId } });
+    }
+    if (!dbUser && cleanEmail) {
+      dbUser = await rawPrisma.user.findUnique({ where: { email: cleanEmail } });
+    }
+    if (!dbUser) return { updated: false };
+
+    const profile =
+      dbUser.candidateProfile && typeof dbUser.candidateProfile === 'object' && !Array.isArray(dbUser.candidateProfile)
+        ? { ...(dbUser.candidateProfile as Record<string, unknown>) }
+        : {};
+    const prevBilling =
+      profile._billing && typeof profile._billing === 'object' && !Array.isArray(profile._billing)
+        ? { ...(profile._billing as Record<string, unknown>) }
+        : {};
+
+    if (
+      params.subscriptionId &&
+      typeof prevBilling.subscriptionId === 'string' &&
+      prevBilling.subscriptionId &&
+      prevBilling.subscriptionId !== params.subscriptionId
+    ) {
+      return { updated: false };
+    }
+
+    currentExpiresAt =
+      params.planExpiresAt !== undefined
+        ? params.planExpiresAt
+        : typeof prevBilling.planExpiresAt === 'string'
+          ? prevBilling.planExpiresAt
+          : null;
+    billingCycle = (prevBilling.billingCycle as BillingInterval) || 'monthly';
+    lastPaymentId = typeof prevBilling.lastPaymentId === 'string' ? prevBilling.lastPaymentId : null;
+    activeSubId =
+      params.subscriptionId ??
+      (typeof prevBilling.subscriptionId === 'string' ? prevBilling.subscriptionId : null);
+
+    profile._billing = {
+      ...prevBilling,
+      cancelAtPeriodEnd: params.cancelAtPeriodEnd,
+      ...(currentExpiresAt !== undefined ? { planExpiresAt: currentExpiresAt } : {}),
+      ...(activeSubId ? { subscriptionId: activeSubId } : {}),
+      updatedAt: new Date().toISOString(),
+    };
+
+    await rawPrisma.user.update({
+      where: { id: dbUser.id },
+      data: {
+        cancelAtPeriodEnd: params.cancelAtPeriodEnd,
+        candidateProfile: profile as Record<string, unknown> as never,
+      },
+    });
+    targetUserId = dbUser.id;
+    targetEmail = dbUser.email;
+    targetPlan = normalizePlan(dbUser.plan);
+  } else {
+    let memUser =
+      cleanUserId && !cleanUserId.startsWith('guest_')
+        ? await getServerDbUserById(cleanUserId)
+        : null;
+    if (!memUser && cleanCustomerId) {
+      const users = await getServerDbUsers();
+      memUser = users.find((u) => u.stripeCustomerId === cleanCustomerId) || null;
+    }
+    if (!memUser && cleanEmail) {
+      memUser = await getServerDbUserByEmail(cleanEmail);
+    }
+    if (!memUser) return { updated: false };
+
+    await updateServerDbUserPlan(memUser.id, normalizePlan(memUser.plan), {
+      cancelAtPeriodEnd: params.cancelAtPeriodEnd,
+      ...(params.planExpiresAt !== undefined
+        ? { planExpiresAt: params.planExpiresAt ? new Date(params.planExpiresAt) : null }
+        : {}),
+      ...(activeSubId ? { subscriptionId: activeSubId } : {}),
+    });
+    targetUserId = memUser.id;
+    targetEmail = memUser.email;
+    targetPlan = normalizePlan(memUser.plan);
+  }
+
+  const prevMeta = getMetaStore().userBillingMeta.get(targetUserId);
+  if (prevMeta) {
+    getMetaStore().userBillingMeta.set(targetUserId, {
+      ...prevMeta,
+      cancelAtPeriodEnd: params.cancelAtPeriodEnd,
+      ...(currentExpiresAt !== undefined ? { planExpiresAt: currentExpiresAt } : {}),
+      ...(activeSubId ? { subscriptionId: activeSubId } : {}),
+      updatedAt: new Date().toISOString(),
+    });
+  }
+
+  await invalidateAndRefreshUserL1Caches({
+    userId: targetUserId,
+    email: targetEmail,
+    plan: targetPlan,
+    planExpiresAt: currentExpiresAt,
+    provider: params.provider,
+    billingCycle,
+    lastPaymentId,
+    subscriptionId: activeSubId,
+    cancelAtPeriodEnd: params.cancelAtPeriodEnd,
+  });
+
+  return { updated: true, userId: targetUserId };
+}
+
 /**
  * Handles automated provider refund/reversal/cancellation webhooks by locating
  * the matching transaction/user and revoking paid entitlements in <1ms.
@@ -994,10 +1223,14 @@ async function getExtendedMetaBatch(
 export async function revokePaymentByInvoiceOrUser(params: {
   provider: BillingProvider;
   invoiceId?: string | null;
+  paymentIntentId?: string | null;
+  chargeId?: string | null;
+  subscriptionId?: string | null;
   email?: string | null;
   userId?: string | null;
   stripeCustomerId?: string | null;
   providerEventId?: string | null;
+  status?: 'refunded' | 'disputed';
   reason?: string;
 }): Promise<{
   revoked: boolean;
@@ -1052,37 +1285,70 @@ export async function revokePaymentByInvoiceOrUser(params: {
   };
 
   const cleanInvoice = (params.invoiceId || '').trim();
+  const cleanPi = (params.paymentIntentId || '').trim();
+  const cleanCharge = (params.chargeId || '').trim();
+  const cleanSubId = (params.subscriptionId || '').trim();
   const cleanEmail = (params.email || '').trim().toLowerCase();
   const cleanUserId = (params.userId || '').trim();
   const cleanStripeCustomerId = (params.stripeCustomerId || '').trim();
+  const targetStatus = params.status || 'refunded';
 
-  let targetPaymentId = cleanInvoice
-    ? store.eventKeys.get(`${params.provider}:${cleanInvoice}`) || null
-    : null;
+  const lookupKeys = [cleanInvoice, cleanPi, cleanCharge].filter(Boolean);
 
-  if (!targetPaymentId && cleanInvoice) {
+  let targetPaymentId: string | null = null;
+  for (const key of lookupKeys) {
+    const hit = store.eventKeys.get(`${params.provider}:${key}`);
+    if (hit) {
+      targetPaymentId = hit;
+      break;
+    }
+  }
+
+  if (!targetPaymentId && lookupKeys.length > 0) {
     const redis = getBillingRedis();
     if (redis) {
       try {
-        targetPaymentId = await redis.get<string>(
-          `${REDIS_EVENT_PREFIX}${params.provider}:${cleanInvoice}`,
-        );
+        const redisKeys = lookupKeys.map((k) => `${REDIS_EVENT_PREFIX}${params.provider}:${k}`);
+        const vals = await redis.mget<(string | null)[]>(...redisKeys);
+        targetPaymentId = vals.find((v): v is string => Boolean(v)) || null;
       } catch {
         // ignore
       }
     }
   }
 
-  if (!targetPaymentId && cleanInvoice) {
+  if (!targetPaymentId && lookupKeys.length > 0 && isPersistentBillingDbRequired()) {
+    try {
+      const orConds: Array<Record<string, string>> = [];
+      for (const k of lookupKeys) {
+        orConds.push({ id: k }, { invoiceId: k }, { paymentIntentId: k }, { chargeId: k });
+      }
+      const dbMatched = await rawPrisma.payment.findFirst({
+        where: { provider: params.provider, OR: orConds },
+        orderBy: { createdAt: 'desc' },
+        select: { id: true },
+      });
+      if (dbMatched) {
+        targetPaymentId = dbMatched.id;
+      }
+    } catch {
+      // Fall through to memory list scan
+    }
+  }
+
+  if (!targetPaymentId && lookupKeys.length > 0) {
     const all = await listEnrichedPayments();
-    // Strict exact payment/invoice/event/reference match ONLY — never match by email
+    // Strict exact payment/invoice/pi/charge/event/reference match ONLY — never match by email
     // so an unrelated lifetime payment on the same email can never be refunded/revoked.
     const matched = all.find(
       (p) =>
-        p.invoiceId === cleanInvoice ||
-        p.id === cleanInvoice ||
-        p.providerEventId === cleanInvoice ||
-        (Boolean(p.reference) && p.reference === cleanInvoice),
+        (cleanInvoice &&
+          (p.invoiceId === cleanInvoice ||
+            p.id === cleanInvoice ||
+            p.providerEventId === cleanInvoice ||
+            (Boolean(p.reference) && p.reference === cleanInvoice))) ||
+        (cleanPi && p.paymentIntentId === cleanPi) ||
+        (cleanCharge && p.chargeId === cleanCharge),
     );
     if (matched) {
       targetPaymentId = matched.id;
@@ -1092,6 +1358,7 @@ export async function revokePaymentByInvoiceOrUser(params: {
   if (targetPaymentId) {
     const res = await revokeOrRefundPaymentRecord({
       paymentId: targetPaymentId,
+      status: targetStatus,
       reason: params.reason || `${params.provider}_webhook_revoked`,
     });
     const outcome = {
@@ -1103,11 +1370,11 @@ export async function revokePaymentByInvoiceOrUser(params: {
     return outcome;
   }
 
-  // Single-payment refund/reversal webhooks MUST match an exact payment/invoice ID.
-  // Never fall back to downgrading a user by email when the refunded invoice was not matched.
-  const isSinglePaymentRefund =
-    Boolean(cleanInvoice) && /(refund|revers)/i.test(params.reason || '');
-  if (isSinglePaymentRefund) {
+  // Single-payment refund/reversal/dispute webhooks MUST match an exact payment/invoice/charge/pi ID.
+  // Never fall back to downgrading a user by email when the disputed/refunded charge was not matched.
+  const isSinglePaymentRevoke =
+    lookupKeys.length > 0 && /(refund|revers|dispute)/i.test(params.reason || '');
+  if (isSinglePaymentRevoke) {
     const outcome = { revoked: false };
     await recordRevokeOutcome(outcome);
     return outcome;
@@ -1115,44 +1382,79 @@ export async function revokePaymentByInvoiceOrUser(params: {
 
   // Subscription cancellation/expiration fallback: match strictly by userId or
   // stripeCustomerId (or email only for non-lifetime accounts), and NEVER downgrade
-  // an active lifetime plan/payment.
+  // an active lifetime plan/payment or a newer different subscriptionId.
   if (cleanUserId || cleanStripeCustomerId || cleanEmail) {
     assertDbWritableIfRequired();
     let userId: string | null = null;
     let resolvedEmail: string = cleanEmail;
 
     if (isPersistentBillingDbRequired()) {
-      let dbUser: { id: string; email: string; plan: string } | null = null;
+      let dbUser: { id: string; email: string; plan: string; candidateProfile: unknown } | null = null;
       if (cleanUserId && !cleanUserId.startsWith('guest_')) {
         dbUser = await rawPrisma.user.findUnique({
           where: { id: cleanUserId },
-          select: { id: true, email: true, plan: true },
+          select: { id: true, email: true, plan: true, candidateProfile: true },
         });
       }
       if (!dbUser && cleanStripeCustomerId) {
         dbUser = await rawPrisma.user.findFirst({
           where: { stripeCustomerId: cleanStripeCustomerId },
-          select: { id: true, email: true, plan: true },
+          select: { id: true, email: true, plan: true, candidateProfile: true },
         });
       }
       if (!dbUser && cleanEmail) {
         const candidateByEmail = await rawPrisma.user.findUnique({
           where: { email: cleanEmail },
-          select: { id: true, email: true, plan: true },
+          select: { id: true, email: true, plan: true, candidateProfile: true },
         });
         if (candidateByEmail && candidateByEmail.plan !== 'lifetime') {
           dbUser = candidateByEmail;
         }
       }
       if (dbUser && dbUser.plan !== 'lifetime') {
+        const billingMeta =
+          dbUser.candidateProfile &&
+          typeof dbUser.candidateProfile === 'object' &&
+          !Array.isArray(dbUser.candidateProfile)
+            ? ((dbUser.candidateProfile as Record<string, unknown>)._billing as Record<string, unknown> | undefined)
+            : undefined;
+        if (
+          cleanSubId &&
+          billingMeta &&
+          typeof billingMeta.subscriptionId === 'string' &&
+          billingMeta.subscriptionId &&
+          billingMeta.subscriptionId !== cleanSubId
+        ) {
+          const outcome = { revoked: false };
+          await recordRevokeOutcome(outcome);
+          return outcome;
+        }
+
         const activeLifetime = await rawPrisma.payment.findFirst({
           where: { userId: dbUser.id, plan: 'lifetime', status: 'succeeded' },
           select: { id: true },
         });
         if (!activeLifetime) {
+          const existingProfile =
+            dbUser.candidateProfile && typeof dbUser.candidateProfile === 'object' && !Array.isArray(dbUser.candidateProfile)
+              ? (dbUser.candidateProfile as Record<string, unknown>)
+              : {};
           await rawPrisma.user.update({
             where: { id: dbUser.id },
-            data: { plan: 'free' },
+            data: {
+              plan: 'free',
+              cancelAtPeriodEnd: false,
+              candidateProfile: {
+                ...existingProfile,
+                _billing: {
+                  ...(billingMeta || {}),
+                  planExpiresAt: null,
+                  cancelAtPeriodEnd: false,
+                  revokedAt: new Date().toISOString(),
+                  revokeReason: params.reason || `${params.provider}_subscription_ended`,
+                },
+              } as never,
+            },
           });
           userId = dbUser.id;
           resolvedEmail = dbUser.email;
@@ -1174,12 +1476,21 @@ export async function revokePaymentByInvoiceOrUser(params: {
         }
       }
       if (memUser && memUser.plan !== 'lifetime') {
+        const activeSubId = getMetaStore().userBillingMeta.get(memUser.id)?.subscriptionId;
+        if (cleanSubId && activeSubId && activeSubId !== cleanSubId) {
+          const outcome = { revoked: false };
+          await recordRevokeOutcome(outcome);
+          return outcome;
+        }
         const allPayments = await listEnrichedPayments();
         const hasActiveLifetime = allPayments.some(
           (p) => p.userId === memUser!.id && p.plan === 'lifetime' && p.status === 'succeeded',
         );
         if (!hasActiveLifetime) {
-          await updateServerDbUserPlan(memUser.id, 'free');
+          await updateServerDbUserPlan(memUser.id, 'free', {
+            planExpiresAt: null,
+            cancelAtPeriodEnd: false,
+          });
           userId = memUser.id;
           resolvedEmail = memUser.email;
         }
@@ -1193,6 +1504,7 @@ export async function revokePaymentByInvoiceOrUser(params: {
         plan: 'free',
         planExpiresAt: null,
         provider: params.provider,
+        cancelAtPeriodEnd: false,
       });
       const outcome = { revoked: true, userId };
       await recordRevokeOutcome(outcome);
@@ -1240,18 +1552,37 @@ export async function listEnrichedPayments(): Promise<EnrichedPaymentRecord[]> {
   for (const row of dbRows) {
     const linkedCanonicalId = store.linkedServerDbIds.get(row.id);
     if (linkedCanonicalId && byId.has(linkedCanonicalId)) {
-      if (row.status === 'refunded') {
+      if (row.status === 'refunded' || row.status === 'disputed') {
         const canonicalRecord = byId.get(linkedCanonicalId)!;
-        canonicalRecord.status = 'refunded';
+        canonicalRecord.status = row.status;
       }
       continue;
     }
     const existing = byId.get(row.id) || batchMeta.get(row.id) || null;
-    const currency: BillingCurrency = normalizeCurrency(existing?.currency || 'USD');
+    const rowRecord = row as unknown as {
+      currency?: string | null;
+      provider?: string | null;
+      providerEventId?: string | null;
+      invoiceId?: string | null;
+      paymentIntentId?: string | null;
+      chargeId?: string | null;
+      billingCycle?: string | null;
+      planExpiresAt?: Date | string | null;
+      createdAt?: Date;
+    };
+    const currency: BillingCurrency = normalizeCurrency(
+      rowRecord.currency || existing?.currency || 'USD',
+    );
     const createdAt =
       'createdAt' in row && row.createdAt instanceof Date
         ? row.createdAt.toISOString()
         : existing?.createdAt || new Date(Number(row.timestamp)).toISOString();
+    const rowPlanExpiresAt =
+      rowRecord.planExpiresAt instanceof Date
+        ? rowRecord.planExpiresAt.toISOString()
+        : typeof rowRecord.planExpiresAt === 'string'
+          ? rowRecord.planExpiresAt
+          : existing?.planExpiresAt ?? null;
 
     const merged: EnrichedPaymentRecord = {
       id: row.id,
@@ -1263,15 +1594,19 @@ export async function listEnrichedPayments(): Promise<EnrichedPaymentRecord[]> {
         existing?.amountUsdCents ??
         convertMinorToUsdCents(row.amountCents, currency),
       currency,
-      provider: existing?.provider || 'stripe',
-      providerEventId: existing?.providerEventId || row.id,
-      invoiceId: existing?.invoiceId || row.id,
+      provider: (rowRecord.provider as BillingProvider) || existing?.provider || 'stripe',
+      providerEventId: rowRecord.providerEventId || existing?.providerEventId || row.id,
+      invoiceId: rowRecord.invoiceId || existing?.invoiceId || row.id,
+      paymentIntentId: rowRecord.paymentIntentId || existing?.paymentIntentId || null,
+      chargeId: rowRecord.chargeId || existing?.chargeId || null,
+      subscriptionId: existing?.subscriptionId ?? null,
       status: row.status,
       signatureStatus: existing?.signatureStatus || 'verified_stripe',
       billingCycle:
+        (rowRecord.billingCycle as BillingInterval) ||
         existing?.billingCycle ||
-        (row.plan === 'lifetime' ? 'one_time' : 'monthly'),
-      planExpiresAt: existing?.planExpiresAt ?? null,
+        (row.plan === 'lifetime' || row.plan === 'sprint_7d' ? 'one_time' : 'monthly'),
+      planExpiresAt: rowPlanExpiresAt,
       timestamp: Number(row.timestamp),
       createdAt,
       refundedAt: existing?.refundedAt ?? null,
@@ -1279,8 +1614,8 @@ export async function listEnrichedPayments(): Promise<EnrichedPaymentRecord[]> {
       reference: existing?.reference ?? null,
     };
 
-    if (row.status === 'refunded') {
-      merged.status = 'refunded';
+    if (row.status === 'refunded' || row.status === 'disputed') {
+      merged.status = row.status;
     }
     byId.set(merged.id, merged);
   }
@@ -1298,6 +1633,8 @@ export async function getUserBillingSummary(params: {
   provider: BillingProvider | null;
   billingCycle: BillingInterval | null;
   lastPaymentId: string | null;
+  subscriptionId: string | null;
+  cancelAtPeriodEnd: boolean;
   cardTokenAvailable: boolean;
 }> {
   // 1. Sub-millisecond L1 cache lookup
@@ -1309,6 +1646,8 @@ export async function getUserBillingSummary(params: {
       provider: l1.provider,
       billingCycle: l1.billingCycle,
       lastPaymentId: l1.lastPaymentId,
+      subscriptionId: l1.subscriptionId ?? null,
+      cancelAtPeriodEnd: Boolean(l1.cancelAtPeriodEnd),
       cardTokenAvailable: Boolean(l1.cardTokenAvailable),
     };
   }
@@ -1322,6 +1661,8 @@ export async function getUserBillingSummary(params: {
       provider: fromRedis.provider,
       billingCycle: fromRedis.billingCycle,
       lastPaymentId: fromRedis.lastPaymentId,
+      subscriptionId: fromRedis.subscriptionId ?? null,
+      cancelAtPeriodEnd: Boolean(fromRedis.cancelAtPeriodEnd),
       cardTokenAvailable: Boolean(fromRedis.cardTokenAvailable),
     };
   }
@@ -1335,6 +1676,8 @@ export async function getUserBillingSummary(params: {
       provider: memMeta.provider,
       billingCycle: memMeta.billingCycle,
       lastPaymentId: memMeta.lastPaymentId,
+      subscriptionId: memMeta.subscriptionId ?? null,
+      cancelAtPeriodEnd: Boolean(memMeta.cancelAtPeriodEnd),
       cardTokenAvailable: Boolean(memMeta.cardToken),
     };
     setL1BillingEntitlement({
@@ -1351,16 +1694,19 @@ export async function getUserBillingSummary(params: {
   let provider: BillingProvider | null = null;
   let billingCycle: BillingInterval | null = null;
   let lastPaymentId: string | null = null;
+  let subscriptionId: string | null = null;
+  let cancelAtPeriodEnd = false;
   let cardTokenAvailable = false;
 
   if (process.env.DATABASE_URL?.trim() && !isDbCircuitBroken()) {
     try {
       const dbUser = await rawPrisma.user.findUnique({
         where: { id: params.userId },
-        select: { plan: true, candidateProfile: true },
+        select: { plan: true, cancelAtPeriodEnd: true, candidateProfile: true },
       });
       if (dbUser) {
         plan = normalizePlan(dbUser.plan || plan);
+        cancelAtPeriodEnd = Boolean(dbUser.cancelAtPeriodEnd);
       }
       if (dbUser?.candidateProfile && typeof dbUser.candidateProfile === 'object') {
         const billing = (dbUser.candidateProfile as Record<string, unknown>)
@@ -1376,6 +1722,13 @@ export async function getUserBillingSummary(params: {
             typeof billing.lastPaymentId === 'string'
               ? billing.lastPaymentId
               : null;
+          subscriptionId =
+            typeof billing.subscriptionId === 'string'
+              ? billing.subscriptionId
+              : null;
+          if (typeof billing.cancelAtPeriodEnd === 'boolean') {
+            cancelAtPeriodEnd = cancelAtPeriodEnd || billing.cancelAtPeriodEnd;
+          }
           cardTokenAvailable = Boolean(billing.cardTokenAvailable);
         }
       }
@@ -1386,6 +1739,7 @@ export async function getUserBillingSummary(params: {
     const user = await getServerDbUserById(params.userId);
     if (user) {
       plan = normalizePlan(user.plan);
+      cancelAtPeriodEnd = Boolean(user.cancelAtPeriodEnd);
     }
   }
 
@@ -1395,6 +1749,8 @@ export async function getUserBillingSummary(params: {
     provider,
     billingCycle,
     lastPaymentId,
+    subscriptionId,
+    cancelAtPeriodEnd,
     cardTokenAvailable,
   };
 

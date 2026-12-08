@@ -21,6 +21,7 @@ import {
 } from 'lucide-react';
 import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
+import { getArenaUiTranslations } from '@/lib/arenaI18n';
 import { UpgradedEvaluationResult } from '../api/ai/arena/evaluationHelper';
 
 interface SeniorRubricTrapViewProps {
@@ -53,6 +54,7 @@ export function SeniorRubricTrapView({
   isProceeding = false,
 }: SeniorRubricTrapViewProps) {
   const isUa = locale === 'ua' || locale === 'uk';
+  const ui = getArenaUiTranslations(locale);
 
   const [activeTab, setActiveTab] = useState<'review' | 'benchmark'>('review');
   const [isSideBySide, setIsSideBySide] = useState<boolean>(true);
@@ -69,7 +71,7 @@ export function SeniorRubricTrapView({
     if (typeof navigator !== 'undefined' && navigator.clipboard) {
       navigator.clipboard.writeText(text);
       setCopiedKey(keyName);
-      toast.success(isUa ? 'Скопійовано' : 'Copied');
+      toast.success(ui.copiedToast);
       setTimeout(() => setCopiedKey(null), 2000);
     }
   };
@@ -109,12 +111,12 @@ export function SeniorRubricTrapView({
       const data = await res.json();
       setDefenseResult(data);
       if (data.passed) {
-        toast.success(isUa ? '🎯 Пастку успішно відбито!' : '🎯 Trap defended!');
+        toast.success(ui.trapDefendedToast);
       } else {
-        toast.info(isUa ? 'Пастка спрацювала — перегляньте контр-відповідь' : 'Trap triggered — see ideal defense');
+        toast.info(ui.trapTriggeredToast);
       }
     } catch {
-      toast.error(isUa ? 'Помилка перевірки захисту' : 'Failed to evaluate defense');
+      toast.error(ui.trapEvalErrorToast);
     } finally {
       setIsEvaluatingDefense(false);
     }
@@ -124,11 +126,7 @@ export function SeniorRubricTrapView({
   const weakSpotsList = evaluation.weakSpots || evaluation.missingKeyConcepts || [];
   const benchmark = evaluation.seniorBenchmark || {
     hook: evaluation.staffEngineerAnswer,
-    pillars: [
-      'Архітектурний інваріант та надійність',
-      'Запобігання блокуванню потоку та оптимізація пам’яті',
-      'Обробка відмов та експоненційні ретраї з jitter',
-    ],
+    pillars: ui.defaultPillars,
     productionExample: '',
   };
 
@@ -143,9 +141,7 @@ export function SeniorRubricTrapView({
           <div>
             <div className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1 flex items-center gap-1.5">
               <Sparkles className="w-3.5 h-3.5 text-cyan-400" />
-              <span>
-                {isUa ? 'Вердикт за раунд' : 'Round Verdict'} {roundIndex + 1} {isUa ? 'з' : 'of'} {totalRounds}
-              </span>
+              <span>{ui.roundVerdict(roundIndex + 1, totalRounds)}</span>
             </div>
             <h3 className="text-xl sm:text-2xl font-black text-white flex items-center gap-2">
               <span className="text-zinc-200">{evaluation.verdict}</span>
@@ -165,31 +161,31 @@ export function SeniorRubricTrapView({
         {/* ── 5-Metrics Matrix ── */}
         <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 mb-6">
           <div className="p-2.5 rounded-xl bg-zinc-900/80 text-center border border-white/5">
-            <span className="text-[10px] font-mono text-zinc-400 block">{isUa ? 'Точність' : 'Accuracy'}</span>
+            <span className="text-[10px] font-mono text-zinc-400 block">{ui.metrics.accuracy}</span>
             <span className="text-sm font-bold font-mono text-white">
               {evaluation.scores.technicalAccuracy}%
             </span>
           </div>
           <div className="p-2.5 rounded-xl bg-zinc-900/80 text-center border border-white/5">
-            <span className="text-[10px] font-mono text-zinc-400 block">{isUa ? 'Архітектура' : 'Architecture'}</span>
+            <span className="text-[10px] font-mono text-zinc-400 block">{ui.metrics.architecture}</span>
             <span className="text-sm font-bold font-mono text-white">
               {evaluation.scores.architecturalVision}%
             </span>
           </div>
           <div className="p-2.5 rounded-xl bg-zinc-900/80 text-center border border-white/5">
-            <span className="text-[10px] font-mono text-zinc-400 block">{isUa ? 'Швидкість' : 'Speed'}</span>
+            <span className="text-[10px] font-mono text-zinc-400 block">{ui.metrics.speed}</span>
             <span className="text-sm font-bold font-mono text-white">
               {evaluation.scores.thinkingSpeed}%
             </span>
           </div>
           <div className="p-2.5 rounded-xl bg-zinc-900/80 text-center border border-white/5">
-            <span className="text-[10px] font-mono text-zinc-400 block">{isUa ? 'Комунікація' : 'Communication'}</span>
+            <span className="text-[10px] font-mono text-zinc-400 block">{ui.metrics.communication}</span>
             <span className="text-sm font-bold font-mono text-white">
               {evaluation.scores.communication}%
             </span>
           </div>
           <div className="p-2.5 rounded-xl bg-zinc-900/80 text-center border border-white/5">
-            <span className="text-[10px] font-mono text-zinc-400 block">{isUa ? 'Стійкість' : 'Resilience'}</span>
+            <span className="text-[10px] font-mono text-zinc-400 block">{ui.metrics.resilience}</span>
             <span className="text-sm font-bold font-mono text-white">
               {evaluation.scores.stressResilience}%
             </span>
@@ -199,7 +195,7 @@ export function SeniorRubricTrapView({
         {/* ── Question Recap Banner ── */}
         <div className="mb-6 p-4 rounded-2xl bg-white/[0.02] border border-white/5 text-xs text-zinc-300">
           <span className="font-mono text-[10px] uppercase text-zinc-500 font-bold block mb-1">
-            {isUa ? 'Запитання раунду:' : 'Question asked:'}
+            {ui.questionAskedLabel}
           </span>
           <p className="font-semibold text-white">«{question}»</p>
         </div>
@@ -219,7 +215,7 @@ export function SeniorRubricTrapView({
                   : 'text-zinc-400 hover:text-white'
               }`}
             >
-              {isUa ? '1. Аналіз відповіді' : '1. Your Answer'}
+              {ui.tabReview}
             </button>
             <button
               type="button"
@@ -233,7 +229,7 @@ export function SeniorRubricTrapView({
                   : 'text-zinc-400 hover:text-white'
               }`}
             >
-              {isUa ? '2. Senior-еталон (3 фази)' : '2. Senior Benchmark'}
+              {ui.tabBenchmark}
             </button>
           </div>
 
@@ -247,7 +243,7 @@ export function SeniorRubricTrapView({
             }`}
           >
             <Columns className="w-3.5 h-3.5" />
-            <span>{isSideBySide ? (isUa ? 'Порівняння пліч-о-пліч' : 'Side-by-Side ON') : (isUa ? 'Пліч-о-пліч' : 'Side-by-Side')}</span>
+            <span>{isSideBySide ? ui.sideBySideOn : ui.sideBySideOff}</span>
           </button>
         </div>
 
@@ -259,7 +255,7 @@ export function SeniorRubricTrapView({
               <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10">
                 <div className="flex items-center justify-between mb-2">
                   <span className="font-mono text-xs font-bold uppercase tracking-wider text-zinc-300">
-                    {isUa ? 'Ваша озвучена відповідь' : 'Your Answer'}
+                    {ui.yourSpokenAnswer}
                   </span>
                   <button
                     type="button"
@@ -267,11 +263,11 @@ export function SeniorRubricTrapView({
                     className="text-zinc-500 hover:text-white text-[11px] font-mono flex items-center gap-1 cursor-pointer"
                   >
                     {copiedKey === 'cand_ans' ? <Check className="w-3 h-3 text-red-400" /> : <Copy className="w-3 h-3" />}
-                    <span>{copiedKey === 'cand_ans' ? 'Скопійовано' : 'Копіювати'}</span>
+                    <span>{copiedKey === 'cand_ans' ? ui.copiedLabel : ui.copyLabel}</span>
                   </button>
                 </div>
                 <p className="text-xs text-zinc-300 leading-relaxed max-h-48 overflow-y-auto whitespace-pre-wrap">
-                  {candidateAnswer || (isUa ? '(Відповідь була порожньою або кандидат промовчав)' : '(Candidate was silent)')}
+                  {candidateAnswer || ui.silentCandidate}
                 </p>
               </div>
 
@@ -281,7 +277,7 @@ export function SeniorRubricTrapView({
                 <div className="p-4 rounded-2xl bg-red-500/[0.06] border border-red-500/25 text-zinc-300">
                   <span className="font-mono text-red-300 font-bold block mb-2 uppercase text-[11px] flex items-center gap-1.5">
                     <CheckCircle2 className="w-3.5 h-3.5 text-red-400" />
-                    <span>{isUa ? 'Що спрацювало' : 'What Worked'}</span>
+                    <span>{ui.whatWorked}</span>
                   </span>
                   <ul className="space-y-1.5 text-zinc-300">
                     {whatWorkedList.map((item, idx) => (
@@ -297,7 +293,7 @@ export function SeniorRubricTrapView({
                 <div className="p-4 rounded-2xl bg-amber-500/[0.04] border border-amber-500/20 text-zinc-300">
                   <span className="font-mono text-amber-400 font-bold block mb-2 uppercase text-[11px] flex items-center gap-1.5">
                     <AlertCircle className="w-3.5 h-3.5" />
-                    <span>{isUa ? 'Зони росту' : 'Weak Spots'}</span>
+                    <span>{ui.weakSpots}</span>
                   </span>
                   <ul className="space-y-1.5 text-zinc-300">
                     {weakSpotsList.map((item, idx) => (
@@ -318,7 +314,7 @@ export function SeniorRubricTrapView({
               <div className="flex items-center justify-between pb-3 border-b border-white/10">
                 <span className="font-mono text-xs font-black uppercase tracking-wider text-white flex items-center gap-1.5">
                   <Sparkles className="w-3.5 h-3.5 text-amber-400" />
-                  <span>{isUa ? 'Еталонна 3-фазна Senior відповідь' : 'Ideal 3-Phase Senior Answer'}</span>
+                  <span>{ui.idealBenchmarkTitle}</span>
                 </span>
                 <button
                   type="button"
@@ -326,19 +322,19 @@ export function SeniorRubricTrapView({
                   className="text-zinc-400 hover:text-white text-[11px] font-mono flex items-center gap-1 cursor-pointer"
                 >
                   {copiedKey === 'benchmark_all' ? <Check className="w-3 h-3 text-red-400" /> : <Copy className="w-3 h-3" />}
-                  <span>{copiedKey === 'benchmark_all' ? 'Скопійовано' : 'Копіювати все'}</span>
+                  <span>{copiedKey === 'benchmark_all' ? ui.copiedLabel : ui.copyAllLabel}</span>
                 </button>
               </div>
 
               {/* Phase 1: The Hook */}
               <div className="p-3.5 rounded-xl bg-amber-500/10 border border-amber-500/20 space-y-1.5">
                 <div className="flex items-center justify-between text-[11px] font-mono font-bold text-amber-300 uppercase">
-                  <span>🗣️ {isUa ? 'Фаза 1: Перша фраза вголос (Hook)' : 'Phase 1: Spoken Opener (Hook)'}</span>
+                  <span>🗣️ {ui.phase1HookTitle}</span>
                   <button
                     type="button"
                     onClick={() => handleSpeakHook(benchmark.hook)}
                     className="p-1 rounded-md bg-white/5 hover:bg-white/10 text-amber-300 hover:text-white transition-colors cursor-pointer"
-                    title="Послухати як звучить вголос"
+                    title={ui.listenHookTooltip}
                   >
                     <Volume2 className="w-3 h-3" />
                   </button>
@@ -351,7 +347,7 @@ export function SeniorRubricTrapView({
               {/* Phase 2: 3 Bold Anchor Pillars */}
               <div className="space-y-1.5">
                 <span className="text-[11px] font-mono font-bold text-zinc-400 uppercase block">
-                  📌 {isUa ? 'Фаза 2: 3 Ключові архітектурні якорі' : 'Phase 2: 3 Core Pillars'}
+                  📌 {ui.phase2PillarsTitle}
                 </span>
                 <div className="space-y-1.5">
                   {benchmark.pillars.map((pillar, idx) => (
@@ -372,7 +368,7 @@ export function SeniorRubricTrapView({
               {benchmark.productionExample && (
                 <div className="space-y-1.5">
                   <span className="text-[11px] font-mono font-bold text-zinc-400 uppercase block">
-                    💻 {isUa ? 'Фаза 3: Продакшен-приклад / Код' : 'Phase 3: Production Example'}
+                    💻 {ui.phase3ProductionTitle}
                   </span>
                   <div className="p-3 rounded-xl bg-[#050507]/85 border border-red-500/20 font-mono text-[11px] text-red-200 overflow-x-auto leading-relaxed">
                     <pre>{benchmark.productionExample}</pre>
@@ -383,7 +379,7 @@ export function SeniorRubricTrapView({
           )}
         </div>
 
-        {/* ── Follow-Up Trap Drill Section (`🎯 Перевірка на пастку`) ── */}
+        {/* ── Follow-Up Trap Drill Section ── */}
         <div className="mb-6 rounded-2xl border border-rose-500/30 bg-gradient-to-br from-rose-950/20 via-zinc-950 to-black p-5 relative overflow-hidden">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-3 border-b border-rose-500/20">
             <div className="flex items-center gap-2">
@@ -392,15 +388,13 @@ export function SeniorRubricTrapView({
               </span>
               <div>
                 <h4 className="text-sm font-bold text-white flex items-center gap-2">
-                  <span>{isUa ? 'Стрес-тренажер: Перевірка на пастку' : 'Stress Drill: Follow-Up Trap'}</span>
+                  <span>{ui.trapTitle}</span>
                   <span className="px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300 text-[10px] font-mono font-bold">
                     Pressure Check
                   </span>
                 </h4>
                 <p className="text-[11px] text-zinc-400">
-                  {isUa
-                    ? 'Перевірте вашу стійкість під тиском проти найскладнішого follow-up запитання інтервʼюера.'
-                    : 'Defend your architecture under pressure against the toughest interviewer follow-up.'}
+                  {ui.trapDesc}
                 </p>
               </div>
             </div>
@@ -410,7 +404,7 @@ export function SeniorRubricTrapView({
               onClick={() => setShowTrapDrill((p) => !p)}
               className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 text-rose-200 border border-rose-500/40 text-xs font-mono font-bold transition-all cursor-pointer active:scale-95 shrink-0"
             >
-              <span>{showTrapDrill ? (isUa ? 'Згорнути пастку' : 'Hide Trap') : (isUa ? '🎯 Перевірка на пастку' : '🎯 Fire Trap Drill')}</span>
+              <span>{showTrapDrill ? ui.hideTrapBtn : ui.fireTrapBtn}</span>
               <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showTrapDrill ? 'rotate-180' : ''}`} />
             </button>
           </div>
@@ -428,20 +422,20 @@ export function SeniorRubricTrapView({
                 <div className="p-3.5 rounded-xl bg-rose-950/40 border border-rose-500/30 space-y-2">
                   <div className="text-[11px] font-mono font-bold text-rose-300 uppercase flex items-center gap-1.5">
                     <ShieldAlert className="w-3.5 h-3.5" />
-                    <span>{isUa ? 'Каверзне Follow-Up питання інтервʼюера:' : 'Interviewer Follow-Up Trap:'}</span>
+                    <span>{ui.trapQuestionLabel}</span>
                   </div>
                   <p className="text-xs text-white font-semibold leading-relaxed">
                     «{evaluation.trapDrill.trapQuestion}»
                   </p>
                   <p className="text-[11px] text-zinc-400 italic">
-                    💡 {isUa ? 'Фокус перевірки:' : 'Probing target:'} {evaluation.trapDrill.interviewerAngle}
+                    💡 {ui.probingTargetLabel} {evaluation.trapDrill.interviewerAngle}
                   </p>
                 </div>
 
                 {/* Candidate Defense Input */}
                 <div className="space-y-2">
                   <label className="block text-[11px] font-mono text-zinc-400">
-                    {isUa ? 'Сформулюйте вашу лінію захисту:' : 'State your architectural defense:'}
+                    {ui.defenseInputLabel}
                   </label>
                   <textarea
                     rows={3}
@@ -453,15 +447,11 @@ export function SeniorRubricTrapView({
                         handleSubmitDefense();
                       }
                     }}
-                    placeholder={
-                      isUa
-                        ? 'Поясніть, як система збереже узгодженість при збої (напр. ідемпотентність, Transactional Outbox, тайм-аути)...'
-                        : 'Explain how the invariant holds under failure (idempotency, outbox, timeouts)...'
-                    }
+                    placeholder={ui.defensePlaceholder}
                     className="w-full p-3 rounded-xl bg-zinc-950 border border-white/15 focus:border-rose-400/50 text-white font-sans text-xs focus:outline-none transition-colors leading-relaxed resize-none shadow-inner"
                   />
                   <div className="flex items-center justify-between text-[11px] font-mono text-zinc-500">
-                    <span>Ctrl + Enter для швидкої відправки</span>
+                    <span>{ui.defenseShortcutHint}</span>
                     <button
                       type="button"
                       onClick={handleSubmitDefense}
@@ -474,9 +464,7 @@ export function SeniorRubricTrapView({
                         <Send className="w-3.5 h-3.5 fill-black" />
                       )}
                       <span>
-                        {isEvaluatingDefense
-                          ? (isUa ? 'Перевірка захисту...' : 'Testing...')
-                          : (isUa ? 'Відбити пастку' : 'Defend Trap')}
+                        {isEvaluatingDefense ? ui.testingDefense : ui.defendTrapBtn}
                       </span>
                     </button>
                   </div>
@@ -503,7 +491,7 @@ export function SeniorRubricTrapView({
                     <p className="text-zinc-300 leading-relaxed">{defenseResult.feedback}</p>
                     <div className="pt-2 border-t border-white/10 text-zinc-300">
                       <strong className="text-white block mb-0.5">
-                        {isUa ? 'Рекомендований контр-аргумент Staff-інженера:' : 'Staff Engineer Counter-Defense:'}
+                        {ui.recommendedCounterLabel}
                       </strong>
                       <span className="text-zinc-200 italic">{defenseResult.recommendedCounter}</span>
                     </div>
@@ -524,8 +512,8 @@ export function SeniorRubricTrapView({
           >
             <span>
               {roundIndex + 1 < totalRounds
-                ? (isUa ? 'Наступний раунд →' : 'Next Round →')
-                : (isUa ? 'Згенерувати 3D Скоркард →' : 'Generate 3D Scorecard →')}
+                ? ui.nextRoundProceed
+                : ui.generateScorecardProceed}
             </span>
             <ArrowRight className="w-3.5 h-3.5" />
           </button>

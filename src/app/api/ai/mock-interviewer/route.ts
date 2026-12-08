@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
-import { getSessionUser, incrementUserTrialQuestions } from '@/lib/serverDb';
+import { consumeUserTrialQuestion, getSessionUser } from '@/lib/serverDb';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
 import { resolveEffectivePlan } from '@/lib/devGuard';
-import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
+import { can, FREE_TRIAL_QUESTIONS } from '@/lib/plans';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'mockInterviewer' });
 
 export async function POST(req: NextRequest) {
   try {
@@ -28,12 +31,18 @@ export async function POST(req: NextRequest) {
     }
 
     const effectivePlan = resolveEffectivePlan(user);
-    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
+    const hasMockAccess = can(effectivePlan, 'mock_interview');
+    if (!hasMockAccess && effectivePlan !== 'free') {
+      return NextResponse.json(
+        { error: 'Pro or Lifetime plan required for Mock Interviewer.', code: 'TIER_REQUIRED' },
+        { status: 403 }
+      );
+    }
     const trialQuestionsUsed = Number(user.trialQuestionsUsed || 0);
-    if (!isPro && trialQuestionsUsed >= FREE_TRIAL_QUESTIONS) {
+    if (!hasMockAccess && trialQuestionsUsed >= FREE_TRIAL_QUESTIONS) {
       return NextResponse.json(
         {
-          error: 'Trial limit reached (5 questions). Please upgrade to an Emergency Pass or Pro Plan.',
+          error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Please upgrade to Pro or Lifetime Plan.`,
           code: 'TRIAL_LIMIT_REACHED',
         },
         { status: 403 }
@@ -73,8 +82,14 @@ export async function POST(req: NextRequest) {
     const targetDirective = LANG_DIRECTIVES[language] || LANG_DIRECTIVES['en'];
     
     if (action === 'GENERATE_QUESTION') {
-      if (!isPro) {
-        await incrementUserTrialQuestions(user.id).catch(() => {});
+      if (!hasMockAccess) {
+        const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+        if (!trial.allowed) {
+          return NextResponse.json(
+            { error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions).`, code: 'TRIAL_LIMIT_REACHED' },
+            { status: 403 }
+          );
+        }
       }
       const systemPrompt = `You are an elite Senior/Staff Software Engineer at a top FAANG company conducting a live technical interview.
 Candidate Target Role: ${role} (${level}).
@@ -116,8 +131,14 @@ Return ONLY a valid JSON object matching this schema:
     }
 
     if (action === 'EVALUATE_ANSWER') {
-      if (!isPro) {
-        await incrementUserTrialQuestions(user.id).catch(() => {});
+      if (!hasMockAccess) {
+        const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+        if (!trial.allowed) {
+          return NextResponse.json(
+            { error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions).`, code: 'TRIAL_LIMIT_REACHED' },
+            { status: 403 }
+          );
+        }
       }
       const systemPrompt = `You are a Senior/Staff Software Engineer evaluating a candidate for the role: ${role} (${level}).
 You just asked this question:
@@ -157,7 +178,7 @@ Return ONLY a valid JSON object matching this schema:
         try {
           return NextResponse.json(JSON.parse(jsonStr));
         } catch (parseErr) {
-          console.error("Failed to parse Gemini JSON:", jsonStr);
+          log.warn('Failed to parse Gemini JSON in mock-interviewer', undefined, parseErr);
           throw new Error('Некоректний формат відповіді від AI');
         }
       }

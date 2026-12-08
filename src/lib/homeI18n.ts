@@ -254,7 +254,7 @@ export interface HomeTranslations {
 export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
   ua: {
     hero: {
-      badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+      badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
       title: "Невидимий телесуфлер для",
       titleAccent: "технічних співбесід.",
       subtitle: "Розпізнавання мови 16kHz у реальному часі та структуровані Senior-відповіді просто перед вашими очима. Апаратно виключений із демонстрації екрана Zoom, Google Meet та Microsoft Teams.",
@@ -263,7 +263,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       ctaSoundcheck: "Перевірка звуку →",
       proofSafety: "100% невидимий у Zoom, Teams та Meet",
       proofCounters: {
-        metric1Value: "~180ms",
+        metric1Value: "~300ms–1.2s",
         metric1Label: "Edge TTFT",
         metric1Sub: "Nova-3 + Gemini",
         metric2Value: "16kHz",
@@ -288,7 +288,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         recruiterBadge: "100% невидимість на екрані",
       },
       recruiterNotice: "Ви транслюєте весь екран. Вікно Ghostboard виключено композитором ОС (WDA_EXCLUDEFROMCAPTURE / NSWindowSharingNone).",
-      candidateNotice: "HUD кандидата активний: аудіозахоплення 16kHz у реальному часі, ~180ms Edge TTFT та структуровані тези.",
+      candidateNotice: "HUD кандидата активний: аудіозахоплення 16kHz у реальному часі, ~300ms–1.2s Edge TTFT та структуровані тези.",
       scenarios: {
         behavioral: {
           id: "behavioral",
@@ -340,8 +340,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       controls: {
         playAudio: "Слухати аудіо",
-        streamingLabel: "Стримінг AI-відповіді (~180ms Edge TTFT)...",
-        hotkeyTip: "Клавіші: Пробіл = Freeze Mode · Cmd/Ctrl+Shift+H = Panic Hide",
+        streamingLabel: "Стримінг AI-відповіді (~300ms–1.2s Edge TTFT)...",
+        hotkeyTip: "Клавіші: Пробіл = Freeze Mode · Esc = Panic Hide",
         freezeActive: "Режим Freeze активний (текст зафіксовано)",
         panicActive: "Panic Shield активний (вікно приховано)",
       },
@@ -355,7 +355,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         badge: "WDA_EXCLUDEFROMCAPTURE",
         title: "Виключення на рівні ядра ОС",
         desc: "Пряма інтеграція у композитор вікон ОС (SetWindowDisplayAffinity у Windows, NSWindowSharingNone у macOS). Телесуфлер фізично відсутній у відеопотоці Zoom, Meet, Teams та Discord.",
-        metric: "0.00% витоку захоплення за 14,000+ сесій",
+        metric: "Апаратне виключення вікна ОС (WDA / NSWindow)",
       },
       cardEyeline: {
         tag: "ЕРГОНОМІКА",
@@ -373,7 +373,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       cardClickthrough: {
         tag: "КОМПОЗИТОР",
-        badge: "CMD/CTRL+SHIFT+X",
+        badge: "ALT+SHIFT+G / CMD+SHIFT+G",
         title: "Режим кліку наскрізь",
         desc: "Прозорий режим передає події миші безпосередньо у вікно IDE або браузера під суфлером. Пишіть код, дебажте та друкуйте у VS Code просто крізь вікно суфлера.",
         metric: "Нуль мілісекунд затримки миші",
@@ -401,8 +401,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         number: "03",
         tag: "СТЕЛС-СУФЛЕР",
         title: "Говоріть з абсолютною впевненістю",
-        desc: "Ghostboard автоматично відокремлює голос інтерв'юера та транслює Senior-тези з латентністю ~180ms просто перед очима.",
-        pill: "~180ms Edge TTFT",
+        desc: "Ghostboard автоматично відокремлює голос інтерв'юера та транслює Senior-тези з латентністю ~300ms–1.2s просто перед очима.",
+        pill: "~300ms–1.2s Edge TTFT",
       },
     },
     faq: {
@@ -421,7 +421,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
     pricing: {
       badge: "ПРОЗОРІ ТАРИФИ",
       title: "Інвестуйте у свій наступний кар'єрний стрибок",
-      subtitle: "Оберіть щомісячну підписку Pro, річну зі знижкою 20% або разовий Lifetime-доступ назавжди. Скасування в 1 клік.",
+      subtitle: `Оберіть щомісячну підписку Pro, річну зі знижкою ${PRO_ANNUAL_DISCOUNT}% або разовий Lifetime-доступ назавжди. Скасування в 1 клік.`,
       billingMonthly: "Щомісячна оплата",
       billingAnnual: `Щорічна (-${PRO_ANNUAL_DISCOUNT}%)`,
       discountBadge: `Економія ${PRO_ANNUAL_DISCOUNT}%`,
@@ -487,7 +487,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         linux: "Linux (Universal AppImage)",
       },
       secondaryDownloadsLabel: "Або оберіть платформу вручну:",
-      versionInfo: "v1.2.0 · Цифровий підпис · Локальне аудіо",
+      versionInfo: "v1.2.0 · Контрольні суми SHA-256 · Локальне аудіо",
       systemReqs: "Потрібна macOS 11+, Windows 10/11 або Linux (glibc 2.31+)",
     },
     footerCta: {
@@ -498,7 +498,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       secondaryButton: "Завантажити Desktop HUD",
       guaranteeNote: "Кредитна картка не потрібна · Безкоштовна 15-хвилинна тестова сесія",
     },
-    badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+    badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
     title: "Невидимий телесуфлер для",
     titleAccent: "технічних співбесід.",
     subtitle: "Розпізнавання мови 16kHz у реальному часі та структуровані Senior-відповіді просто перед вашими очима. Апаратно виключений із демонстрації екрана Zoom, Google Meet та Microsoft Teams.",
@@ -577,7 +577,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
 
   en: {
     hero: {
-      badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+      badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
       title: "The stealth teleprompter for",
       titleAccent: "technical interviews.",
       subtitle: "Real-time 16kHz speech transcription and structured Senior engineering answers right in your eyeline. Hardware-excluded from Zoom, Google Meet, and Microsoft Teams screen share.",
@@ -586,7 +586,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       ctaSoundcheck: "Audio Soundcheck →",
       proofSafety: "100% Invisible to Zoom, Teams & Meet",
       proofCounters: {
-        metric1Value: "~180ms",
+        metric1Value: "~300ms–1.2s",
         metric1Label: "Edge TTFT",
         metric1Sub: "Nova-3 + Gemini",
         metric2Value: "16kHz",
@@ -611,7 +611,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         recruiterBadge: "100% Screen Share Invisibility",
       },
       recruiterNotice: "You are sharing your entire screen. Ghostboard window is excluded by OS compositor (WDA_EXCLUDEFROMCAPTURE / NSWindowSharingNone).",
-      candidateNotice: "Candidate HUD Active: Real-time 16kHz audio capture with ~180ms Edge TTFT streaming and glance bullets.",
+      candidateNotice: "Candidate HUD Active: Real-time 16kHz audio capture with ~300ms–1.2s Edge TTFT streaming and glance bullets.",
       scenarios: {
         behavioral: {
           id: "behavioral",
@@ -663,8 +663,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       controls: {
         playAudio: "Replay Audio",
-        streamingLabel: "Streaming AI Answer (~180ms Edge TTFT)...",
-        hotkeyTip: "Hotkeys: Space = Freeze Mode · Cmd/Ctrl+Shift+H = Panic Hide",
+        streamingLabel: "Streaming AI Answer (~300ms–1.2s Edge TTFT)...",
+        hotkeyTip: "Hotkeys: Space = Freeze Mode · Esc = Panic Hide",
         freezeActive: "Freeze Mode Active (Output Locked)",
         panicActive: "Panic Shield Active (Window Hidden)",
       },
@@ -678,7 +678,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         badge: "WDA_EXCLUDEFROMCAPTURE",
         title: "OS Kernel-Level Stream Exclusion",
         desc: "Hooks directly into the OS display compositor (SetWindowDisplayAffinity on Windows, NSWindowSharingNone on macOS). The teleprompter is physically absent from Zoom, Google Meet, Microsoft Teams, and Discord screen shares.",
-        metric: "0.00% capture leak across 14,000+ sessions",
+        metric: "OS compositor exclusion (WDA / NSWindow)",
       },
       cardEyeline: {
         tag: "ERGONOMICS",
@@ -696,7 +696,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       cardClickthrough: {
         tag: "COMPOSITOR",
-        badge: "CMD/CTRL+SHIFT+X",
+        badge: "ALT+SHIFT+G / CMD+SHIFT+G",
         title: "Cursor Click-Through Mode",
         desc: "Transparent pass-through mode routes mouse events directly to the underlying IDE or browser. Code, debug, and type in VS Code through the floating teleprompter window.",
         metric: "Zero mouse interception lag",
@@ -724,8 +724,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         number: "03",
         tag: "STEALTH EXECUTION",
         title: "Speak With Total Confidence",
-        desc: "Ghostboard auto-separates the interviewer's voice and streams structured Senior-level bullet points in ~180ms Edge TTFT right in your eyeline.",
-        pill: "~180ms Edge TTFT",
+        desc: "Ghostboard auto-separates the interviewer's voice and streams structured Senior-level bullet points in ~300ms–1.2s Edge TTFT right in your eyeline.",
+        pill: "~300ms–1.2s Edge TTFT",
       },
     },
     faq: {
@@ -744,7 +744,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
     pricing: {
       badge: "TRANSPARENT PRICING",
       title: "Invest in Your Next Career Leap",
-      subtitle: "Choose flexible monthly Pro billing, save 20% annually, or unlock permanent access with a one-time Lifetime pass.",
+      subtitle: `Choose flexible monthly Pro billing, save ${PRO_ANNUAL_DISCOUNT}% annually, or unlock permanent access with a one-time Lifetime pass.`,
       billingMonthly: "Monthly Billing",
       billingAnnual: `Annual (-${PRO_ANNUAL_DISCOUNT}%)`,
       discountBadge: `Save ${PRO_ANNUAL_DISCOUNT}%`,
@@ -810,7 +810,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         linux: "Linux (Universal AppImage)",
       },
       secondaryDownloadsLabel: "Or choose your platform manually:",
-      versionInfo: "v1.2.0 · Code Signed · Offline Audio",
+      versionInfo: "v1.2.0 · SHA-256 Checksums · Local Audio",
       systemReqs: "Requires macOS 11+, Windows 10/11, or Linux (glibc 2.31+)",
     },
     footerCta: {
@@ -821,7 +821,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       secondaryButton: "Download Native HUD",
       guaranteeNote: "No credit card required · Free 15-min live desktop call test",
     },
-    badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+    badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
     title: "The stealth teleprompter for",
     titleAccent: "technical interviews.",
     subtitle: "Real-time 16kHz speech transcription and structured Senior engineering answers right in your eyeline. Hardware-excluded from Zoom, Google Meet, and Microsoft Teams screen share.",
@@ -900,7 +900,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
 
   pl: {
     hero: {
-      badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+      badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
       title: "Niewidoczny teleprompter na",
       titleAccent: "rozmowy techniczne.",
       subtitle: "Transkrypcja mowy 16kHz w czasie rzeczywistym i ustrukturyzowane odpowiedzi na poziomie Seniora na linii wzroku. Sprzętowo wyłączony z udostępniania ekranu w Zoom, Google Meet i Microsoft Teams.",
@@ -909,7 +909,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       ctaSoundcheck: "Test dźwięku →",
       proofSafety: "100% niewidoczny w Zoom, Teams i Meet",
       proofCounters: {
-        metric1Value: "~180ms",
+        metric1Value: "~300ms–1.2s",
         metric1Label: "Edge TTFT",
         metric1Sub: "Nova-3 + Gemini",
         metric2Value: "16kHz",
@@ -934,7 +934,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         recruiterBadge: "100% niewidoczny przy udostępnianiu",
       },
       recruiterNotice: "Udostępniasz cały pulpit. Okno Ghostboard zostało wykluczone przez kompozytor systemu (WDA_EXCLUDEFROMCAPTURE / NSWindowSharingNone).",
-      candidateNotice: "HUD kandydata aktywny: przechwytywanie audio 16kHz w czasie rzeczywistym, ~180ms Edge TTFT i punkty kluczowe.",
+      candidateNotice: "HUD kandydata aktywny: przechwytywanie audio 16kHz w czasie rzeczywistym, ~300ms–1.2s Edge TTFT i punkty kluczowe.",
       scenarios: {
         behavioral: {
           id: "behavioral",
@@ -986,8 +986,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       controls: {
         playAudio: "Odtwórz audio",
-        streamingLabel: "Strumieniowanie odpowiedzi AI (~180ms Edge TTFT)...",
-        hotkeyTip: "Skróty: Spacja = Freeze Mode · Cmd/Ctrl+Shift+H = Panic Hide",
+        streamingLabel: "Strumieniowanie odpowiedzi AI (~300ms–1.2s Edge TTFT)...",
+        hotkeyTip: "Skróty: Spacja = Freeze Mode · Esc = Panic Hide",
         freezeActive: "Tryb zamrożenia aktywny (tekst zablokowany)",
         panicActive: "Panic Shield aktywny (okno ukryte)",
       },
@@ -1001,7 +1001,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         badge: "WDA_EXCLUDEFROMCAPTURE",
         title: "Wykluczenie na poziomie jądra systemu",
         desc: "Bezpośrednia integracja z kompozytorem ekranu OS (SetWindowDisplayAffinity w Windows, NSWindowSharingNone w macOS). Teleprompter jest fizycznie nieobecny w strumieniu Zoom, Teams, Meet i Discord.",
-        metric: "0.00% wycieku przechwytywania w 14 000+ sesjach",
+        metric: "Wykluczenie w kompozytorze OS (WDA / NSWindow)",
       },
       cardEyeline: {
         tag: "ERGONOMIA",
@@ -1019,7 +1019,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       cardClickthrough: {
         tag: "KOMPOZYTOR",
-        badge: "CMD/CTRL+SHIFT+X",
+        badge: "ALT+SHIFT+G / CMD+SHIFT+G",
         title: "Tryb przenikania kursora",
         desc: "Przezroczysty tryb przekazuje zdarzenia myszy bezpośrednio do IDE lub przeglądarki pod oknem suflera. Koduj, debuguj i pisz w VS Code bezpośrednio przez okno telepromptera.",
         metric: "Zero milisekund opóźnienia myszy",
@@ -1047,8 +1047,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         number: "03",
         tag: "STEALTH TELEPROMPTER",
         title: "Rozmawiaj z pełną pewnością siebie",
-        desc: "Ghostboard automatycznie oddziela głos rekrutera i wyświetla ustrukturyzowane tezy Seniora w ~180ms Edge TTFT tuż przed oczami.",
-        pill: "~180ms Edge TTFT",
+        desc: "Ghostboard automatycznie oddziela głos rekrutera i wyświetla ustrukturyzowane tezy Seniora w ~300ms–1.2s Edge TTFT tuż przed oczami.",
+        pill: "~300ms–1.2s Edge TTFT",
       },
     },
     faq: {
@@ -1067,7 +1067,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
     pricing: {
       badge: "PRZEJRZYSTY CENNIK",
       title: "Zainwestuj w kolejny krok w karierze",
-      subtitle: "Wybierz elastyczną subskrypcję Pro miesięczną, roczną (-20%) lub jednorazowy dostęp Lifetime na zawsze.",
+      subtitle: `Wybierz elastyczną subskrypcję Pro miesięczną, roczną (-${PRO_ANNUAL_DISCOUNT}%) lub jednorazowy dostęp Lifetime na zawsze.`,
       billingMonthly: "Rozliczenie miesięczne",
       billingAnnual: `Roczne (-${PRO_ANNUAL_DISCOUNT}%)`,
       discountBadge: `Zniżka ${PRO_ANNUAL_DISCOUNT}%`,
@@ -1133,7 +1133,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         linux: "Linux (Universal AppImage)",
       },
       secondaryDownloadsLabel: "Lub wybierz platformę ręcznie:",
-      versionInfo: "v1.2.0 · Podpis cyfrowy · Lokalne audio",
+      versionInfo: "v1.2.0 · Sumy SHA-256 · Lokalne audio",
       systemReqs: "Wymaga macOS 11+, Windows 10/11 lub Linux (glibc 2.31+)",
     },
     footerCta: {
@@ -1144,7 +1144,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       secondaryButton: "Pobierz Desktop HUD",
       guaranteeNote: "Brak konieczności podawania karty · 15-minutowa bezpłatna sesja testowa",
     },
-    badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+    badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
     title: "Niewidoczny teleprompter na",
     titleAccent: "rozmowy techniczne.",
     subtitle: "Rozpoznawanie mowy 16kHz w czasie rzeczywistym i strukturyzowane odpowiedzi Seniora tuż przed Twoimi oczami. Sprzętowo wykluczony z udostępniania ekranu Zoom, Meet i Teams.",
@@ -1223,7 +1223,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
 
   de: {
     hero: {
-      badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+      badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
       title: "Der unsichtbare Teleprompter für",
       titleAccent: "technische Interviews.",
       subtitle: "Echtzeit-16kHz-Sprachtranskription und strukturierte Senior-Antworten direkt in Ihrer Blickachse. Hardwareseitig von der Bildschirmfreigabe in Zoom, Google Meet und Teams ausgeschlossen.",
@@ -1232,7 +1232,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       ctaSoundcheck: "Audio-Soundcheck →",
       proofSafety: "100% unsichtbar in Zoom, Teams & Meet",
       proofCounters: {
-        metric1Value: "~180ms",
+        metric1Value: "~300ms–1.2s",
         metric1Label: "Edge TTFT",
         metric1Sub: "Nova-3 + Gemini",
         metric2Value: "16kHz",
@@ -1257,7 +1257,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         recruiterBadge: "100% Unsichtbarkeit bei Freigabe",
       },
       recruiterNotice: "Sie teilen Ihren gesamten Bildschirm. Das Ghostboard-Fenster wird vom OS-Compositor ausgeschlossen (WDA_EXCLUDEFROMCAPTURE / NSWindowSharingNone).",
-      candidateNotice: "Kandidaten-HUD aktiv: 16kHz-Echtzeit-Audioerfassung, ~180ms Edge TTFT und strukturierte Ankerpunkte.",
+      candidateNotice: "Kandidaten-HUD aktiv: 16kHz-Echtzeit-Audioerfassung, ~300ms–1.2s Edge TTFT und strukturierte Ankerpunkte.",
       scenarios: {
         behavioral: {
           id: "behavioral",
@@ -1309,8 +1309,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       controls: {
         playAudio: "Audio abspielen",
-        streamingLabel: "KI-Antwort wird gestreamt (~180ms Edge TTFT)...",
-        hotkeyTip: "Hotkeys: Leertaste = Einfrieren · Cmd/Strg+Umschalt+H = Panik-Versteck",
+        streamingLabel: "KI-Antwort wird gestreamt (~300ms–1.2s Edge TTFT)...",
+        hotkeyTip: "Hotkeys: Leertaste = Einfrieren · Esc = Panik-Versteck",
         freezeActive: "Freeze-Modus aktiv (Ausgabe fixiert)",
         panicActive: "Panik-Schild aktiv (Fenster ausgeblendet)",
       },
@@ -1324,7 +1324,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         badge: "WDA_EXCLUDEFROMCAPTURE",
         title: "Ausschluss auf OS-Kernel-Ebene",
         desc: "Koppelt sich direkt in den Display-Compositor des Betriebssystems ein (SetWindowDisplayAffinity unter Windows, NSWindowSharingNone unter macOS). Der Teleprompter ist in Zoom, Teams, Meet und Discord physisch nicht existent.",
-        metric: "0,00% Capture-Lecks bei 14.000+ Sitzungen",
+        metric: "OS-Compositor-Ausschluss (WDA / NSWindow)",
       },
       cardEyeline: {
         tag: "ERGONOMIE",
@@ -1342,7 +1342,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       cardClickthrough: {
         tag: "COMPOSITOR",
-        badge: "CMD/CTRL+SHIFT+X",
+        badge: "ALT+SHIFT+G / CMD+SHIFT+G",
         title: "Cursor-Klick-Durchlässigkeit",
         desc: "Der transparente Durchklickmodus leitet Mausereignisse direkt an die darunterliegende IDE oder den Browser weiter. Programmieren und debuggen Sie in VS Code direkt durch das Teleprompter-Fenster.",
         metric: "Null Millisekunden Maus-Verzögerung",
@@ -1370,8 +1370,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         number: "03",
         tag: "STEALTH-SUCHFER",
         title: "Souverän und strukturiert antworten",
-        desc: "Ghostboard trennt die Stimme des Interviewers automatisch und liefert Senior-Stichpunkte in ~180ms Edge TTFT direkt in Ihr Blickfeld.",
-        pill: "~180ms Edge TTFT",
+        desc: "Ghostboard trennt die Stimme des Interviewers automatisch und liefert Senior-Stichpunkte in ~300ms–1.2s Edge TTFT direkt in Ihr Blickfeld.",
+        pill: "~300ms–1.2s Edge TTFT",
       },
     },
     faq: {
@@ -1390,7 +1390,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
     pricing: {
       badge: "TRANSPARENTE PREISE",
       title: "Investieren Sie in Ihren nächsten Karriereschritt",
-      subtitle: "Wählen Sie das monatliche Pro-Abo, jährliche Zahlung mit 20 % Rabatt oder den einmaligen Lifetime-Zugang.",
+      subtitle: `Wählen Sie das monatliche Pro-Abo, jährliche Zahlung mit ${PRO_ANNUAL_DISCOUNT}% Rabatt oder den einmaligen Lifetime-Zugang.`,
       billingMonthly: "Monatliche Abrechnung",
       billingAnnual: `Jährlich (-${PRO_ANNUAL_DISCOUNT}%)`,
       discountBadge: `${PRO_ANNUAL_DISCOUNT}% Ersparnis`,
@@ -1456,7 +1456,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         linux: "Linux (Universal AppImage)",
       },
       secondaryDownloadsLabel: "Oder wählen Sie Ihr System manuell:",
-      versionInfo: "v1.2.0 · Code-signiert · Lokales Audio",
+      versionInfo: "v1.2.0 · SHA-256 Prüfsummen · Lokales Audio",
       systemReqs: "Erfordert macOS 11+, Windows 10/11 oder Linux (glibc 2.31+)",
     },
     footerCta: {
@@ -1467,7 +1467,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       secondaryButton: "Desktop HUD herunterladen",
       guaranteeNote: "Keine Kreditkarte erforderlich · 15 Min. kostenlose Live-Testsitzung",
     },
-    badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+    badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
     title: "Der unsichtbare Teleprompter für",
     titleAccent: "technische Interviews.",
     subtitle: "Echtzeit-16kHz-Sprachtranskription und strukturierte Senior-Antworten direkt in Ihrer Blickachse. Hardwareseitig von der Bildschirmfreigabe in Zoom, Google Meet und Teams ausgeschlossen.",
@@ -1546,7 +1546,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
 
   fr: {
     hero: {
-      badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+      badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
       title: "Le télésouffleur furtif pour",
       titleAccent: "entretiens techniques.",
       subtitle: "Transcription vocale 16kHz en temps réel et réponses Senior structurées directement dans votre ligne de mire. Matériellement exclu du partage d'écran Zoom, Google Meet et Microsoft Teams.",
@@ -1555,7 +1555,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       ctaSoundcheck: "Test audio →",
       proofSafety: "100% invisible sur Zoom, Teams & Meet",
       proofCounters: {
-        metric1Value: "~180ms",
+        metric1Value: "~300ms–1.2s",
         metric1Label: "Edge TTFT",
         metric1Sub: "Nova-3 + Gemini",
         metric2Value: "16kHz",
@@ -1580,7 +1580,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         recruiterBadge: "100% invisible en partage d'écran",
       },
       recruiterNotice: "Vous partagez l'intégralité de votre écran. La fenêtre Ghostboard est exclue par le compositeur d'OS (WDA_EXCLUDEFROMCAPTURE / NSWindowSharingNone).",
-      candidateNotice: "HUD Candidat actif : capture audio 16kHz en direct, ~180ms Edge TTFT et puces synthétiques.",
+      candidateNotice: "HUD Candidat actif : capture audio 16kHz en direct, ~300ms–1.2s Edge TTFT et puces synthétiques.",
       scenarios: {
         behavioral: {
           id: "behavioral",
@@ -1632,8 +1632,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       controls: {
         playAudio: "Rejouer l'audio",
-        streamingLabel: "Diffusion réponse IA (~180ms Edge TTFT)...",
-        hotkeyTip: "Raccourcis : Espace = Figer · Cmd/Ctrl+Shift+H = Masquage d'urgence",
+        streamingLabel: "Diffusion réponse IA (~300ms–1.2s Edge TTFT)...",
+        hotkeyTip: "Raccourcis : Espace = Figer · Esc = Masquage d'urgence",
         freezeActive: "Mode Figer actif (texte verrouillé)",
         panicActive: "Bouclier d'urgence actif (fenêtre masquée)",
       },
@@ -1647,7 +1647,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         badge: "WDA_EXCLUDEFROMCAPTURE",
         title: "Exclusion au niveau du noyau de l'OS",
         desc: "S'intègre directement au compositeur de fenêtres de l'OS (SetWindowDisplayAffinity sur Windows, NSWindowSharingNone sur macOS). Le souffleur est physiquement absent des flux Zoom, Teams, Meet et Discord.",
-        metric: "0.00% de fuite de capture sur 14 000+ sessions",
+        metric: "Exclusion compositeur OS (WDA / NSWindow)",
       },
       cardEyeline: {
         tag: "ERGONOMIE",
@@ -1665,7 +1665,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       cardClickthrough: {
         tag: "COMPOSITEUR",
-        badge: "CMD/CTRL+SHIFT+X",
+        badge: "ALT+SHIFT+G / CMD+SHIFT+G",
         title: "Mode clic traversant",
         desc: "Le mode transparent transfère les clics de souris directement à votre IDE ou navigateur sous le souffleur. Développez et tapez dans VS Code au travers de la fenêtre.",
         metric: "Zéro milliseconde de latence curseur",
@@ -1693,8 +1693,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         number: "03",
         tag: "SOUFFLEUR FURTIF",
         title: "Exprimez-vous avec pleine confiance",
-        desc: "Ghostboard isole la voix de l'interlocuteur et diffuse des puces de niveau Senior en ~180ms Edge TTFT dans votre champ visuel.",
-        pill: "~180ms Edge TTFT",
+        desc: "Ghostboard isole la voix de l'interlocuteur et diffuse des puces de niveau Senior en ~300ms–1.2s Edge TTFT dans votre champ visuel.",
+        pill: "~300ms–1.2s Edge TTFT",
       },
     },
     faq: {
@@ -1713,7 +1713,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
     pricing: {
       badge: "TARIFS TRANSPARENTS",
       title: "Investissez dans votre prochaine étape de carrière",
-      subtitle: "Choisissez l'abonnement mensuel Pro, le forfait annuel à -20 % ou le passe à vie Lifetime sans engagement.",
+      subtitle: `Choisissez l'abonnement mensuel Pro, le forfait annuel à -${PRO_ANNUAL_DISCOUNT}% ou le passe à vie Lifetime sans engagement.`,
       billingMonthly: "Facturation mensuelle",
       billingAnnual: `Annuelle (-${PRO_ANNUAL_DISCOUNT}%)`,
       discountBadge: `${PRO_ANNUAL_DISCOUNT}% d'économie`,
@@ -1779,7 +1779,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         linux: "Linux (Universal AppImage)",
       },
       secondaryDownloadsLabel: "Ou choisissez votre système manuellement :",
-      versionInfo: "v1.2.0 · Code signé · Audio hors-ligne",
+      versionInfo: "v1.2.0 · Sommes SHA-256 · Audio local",
       systemReqs: "Nécessite macOS 11+, Windows 10/11 ou Linux (glibc 2.31+)",
     },
     footerCta: {
@@ -1790,7 +1790,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       secondaryButton: "Télécharger l'application",
       guaranteeNote: "Sans carte bancaire · Session test gratuite de 15 minutes",
     },
-    badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+    badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
     title: "Le télésouffleur furtif pour",
     titleAccent: "entretiens techniques.",
     subtitle: "Transcription vocale 16kHz en temps réel et réponses Senior structurées directement dans votre ligne de mire. Matériellement exclu du partage d'écran Zoom, Google Meet et Microsoft Teams.",
@@ -1869,7 +1869,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
 
   es: {
     hero: {
-      badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+      badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
       title: "El teleprómpter invisible para",
       titleAccent: "entrevistas técnicas.",
       subtitle: "Transcripción de voz a 16kHz en tiempo real y respuestas estructuradas de nivel Senior en tu línea de visión. Excluido por hardware de la pantalla compartida de Zoom, Google Meet y Microsoft Teams.",
@@ -1878,7 +1878,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       ctaSoundcheck: "Prueba de audio →",
       proofSafety: "100% invisible para Zoom, Teams y Meet",
       proofCounters: {
-        metric1Value: "~180ms",
+        metric1Value: "~300ms–1.2s",
         metric1Label: "Edge TTFT",
         metric1Sub: "Nova-3 + Gemini",
         metric2Value: "16kHz",
@@ -1903,7 +1903,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         recruiterBadge: "100% invisible al compartir pantalla",
       },
       recruiterNotice: "Estás compartiendo tu pantalla completa. La ventana de Ghostboard está excluida por el compositor del SO (WDA_EXCLUDEFROMCAPTURE / NSWindowSharingNone).",
-      candidateNotice: "HUD de candidato activo: captura de audio 16kHz en vivo, ~180ms Edge TTFT y puntos clave de apoyo.",
+      candidateNotice: "HUD de candidato activo: captura de audio 16kHz en vivo, ~300ms–1.2s Edge TTFT y puntos clave de apoyo.",
       scenarios: {
         behavioral: {
           id: "behavioral",
@@ -1955,8 +1955,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       controls: {
         playAudio: "Reproducir audio",
-        streamingLabel: "Transmitiendo respuesta IA (~180ms Edge TTFT)...",
-        hotkeyTip: "Atajos: Espacio = Congelar · Cmd/Ctrl+Mayús+H = Ocultar pánico",
+        streamingLabel: "Transmitiendo respuesta IA (~300ms–1.2s Edge TTFT)...",
+        hotkeyTip: "Atajos: Espacio = Congelar · Esc = Ocultar pánico",
         freezeActive: "Modo Congelar activo (texto fijado)",
         panicActive: "Escudo de pánico activo (ventana oculta)",
       },
@@ -1970,7 +1970,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         badge: "WDA_EXCLUDEFROMCAPTURE",
         title: "Exclusión a nivel de kernel del SO",
         desc: "Se integra directamente con el compositor de pantalla del SO (SetWindowDisplayAffinity en Windows, NSWindowSharingNone en macOS). El teleprómpter está físicamente ausente al compartir pantalla en Zoom, Teams, Meet o Discord.",
-        metric: "0.00% de filtración en 14,000+ sesiones",
+        metric: "Exclusión en compositor OS (WDA / NSWindow)",
       },
       cardEyeline: {
         tag: "ERGONOMÍA",
@@ -1988,7 +1988,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       cardClickthrough: {
         tag: "COMPOSITOR",
-        badge: "CMD/CTRL+SHIFT+X",
+        badge: "ALT+SHIFT+G / CMD+SHIFT+G",
         title: "Modo de paso de cursor",
         desc: "El modo transparente transmite los eventos del ratón directamente al IDE o navegador bajo la ventana. Escribe código, depura y tipea en VS Code a través del teleprómpter.",
         metric: "Cero milisegundos de retardo de cursor",
@@ -2016,8 +2016,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         number: "03",
         tag: "APUNTADOR INVISIBLE",
         title: "Comunícate con seguridad absoluta",
-        desc: "Ghostboard separa la voz del reclutador y proyecta viñetas de nivel Senior en ~180ms Edge TTFT justo frente a tus ojos.",
-        pill: "~180ms Edge TTFT",
+        desc: "Ghostboard separa la voz del reclutador y proyecta viñetas de nivel Senior en ~300ms–1.2s Edge TTFT justo frente a tus ojos.",
+        pill: "~300ms–1.2s Edge TTFT",
       },
     },
     faq: {
@@ -2036,7 +2036,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
     pricing: {
       badge: "TARIFAS TRANSPARENTES",
       title: "Invierte en tu próximo salto profesional",
-      subtitle: "Elige facturación mensual Pro, ahorra 20 % anual o desbloquea acceso permanente con el pase Lifetime.",
+      subtitle: `Elige facturación mensual Pro, ahorra ${PRO_ANNUAL_DISCOUNT}% anual o desbloquea acceso permanente con el pase Lifetime.`,
       billingMonthly: "Facturación mensual",
       billingAnnual: `Anual (-${PRO_ANNUAL_DISCOUNT}%)`,
       discountBadge: `Ahorra ${PRO_ANNUAL_DISCOUNT}%`,
@@ -2102,7 +2102,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         linux: "Linux (Universal AppImage)",
       },
       secondaryDownloadsLabel: "O selecciona tu plataforma manualmente:",
-      versionInfo: "v1.2.0 · Código firmado · Audio local",
+      versionInfo: "v1.2.0 · Sumas SHA-256 · Audio local",
       systemReqs: "Requiere macOS 11+, Windows 10/11 o Linux (glibc 2.31+)",
     },
     footerCta: {
@@ -2113,7 +2113,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       secondaryButton: "Descargar aplicación",
       guaranteeNote: "Sin tarjeta de crédito · Prueba de llamada de 15 min incluida",
     },
-    badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+    badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
     title: "El teleprómpter invisible para",
     titleAccent: "entrevistas técnicas.",
     subtitle: "Transcripción de voz a 16kHz en tiempo real y respuestas estructuradas de nivel Senior en tu línea de visión. Excluido por hardware de la pantalla compartida de Zoom, Google Meet y Microsoft Teams.",
@@ -2192,7 +2192,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
 
   pt: {
     hero: {
-      badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+      badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
       title: "O teleprompter invisível para",
       titleAccent: "entrevistas técnicas.",
       subtitle: "Transcrição de voz 16kHz em tempo real e respostas estruturadas de nível Senior na sua linha de visão. Excluído por hardware do compartilhamento de tela do Zoom, Google Meet e Microsoft Teams.",
@@ -2201,7 +2201,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       ctaSoundcheck: "Teste de áudio →",
       proofSafety: "100% invisível no Zoom, Teams e Meet",
       proofCounters: {
-        metric1Value: "~180ms",
+        metric1Value: "~300ms–1.2s",
         metric1Label: "Edge TTFT",
         metric1Sub: "Nova-3 + Gemini",
         metric2Value: "16kHz",
@@ -2226,7 +2226,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         recruiterBadge: "100% invisível na tela compartilhada",
       },
       recruiterNotice: "Você está compartilhando sua tela inteira. A janela do Ghostboard é excluída pelo compositor do SO (WDA_EXCLUDEFROMCAPTURE / NSWindowSharingNone).",
-      candidateNotice: "HUD do candidato ativo: captura de áudio 16kHz em tempo real, ~180ms Edge TTFT e tópicos diretos.",
+      candidateNotice: "HUD do candidato ativo: captura de áudio 16kHz em tempo real, ~300ms–1.2s Edge TTFT e tópicos diretos.",
       scenarios: {
         behavioral: {
           id: "behavioral",
@@ -2278,8 +2278,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       controls: {
         playAudio: "Reproduzir áudio",
-        streamingLabel: "Transmitindo resposta IA (~180ms Edge TTFT)...",
-        hotkeyTip: "Atalhos: Espaço = Congelar · Cmd/Ctrl+Shift+H = Ocultar pânico",
+        streamingLabel: "Transmitindo resposta IA (~300ms–1.2s Edge TTFT)...",
+        hotkeyTip: "Atalhos: Espaço = Congelar · Esc = Ocultar pânico",
         freezeActive: "Modo Congelar ativo (texto fixado)",
         panicActive: "Escudo de pânico ativo (janela oculta)",
       },
@@ -2293,7 +2293,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         badge: "WDA_EXCLUDEFROMCAPTURE",
         title: "Exclusão no nível de kernel do SO",
         desc: "Integra-se diretamente ao compositor de janelas do SO (SetWindowDisplayAffinity no Windows, NSWindowSharingNone no macOS). O teleprompter fica fisicamente invisível no Zoom, Teams, Meet e Discord.",
-        metric: "0.00% de vazamento de captura em 14.000+ sessões",
+        metric: "Exclusão no compositor do SO (WDA / NSWindow)",
       },
       cardEyeline: {
         tag: "ERGONOMIA",
@@ -2311,7 +2311,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       cardClickthrough: {
         tag: "COMPOSITOR",
-        badge: "CMD/CTRL+SHIFT+X",
+        badge: "ALT+SHIFT+G / CMD+SHIFT+G",
         title: "Modo de clique transparente",
         desc: "O modo transparente repassa os eventos de mouse diretamente para a IDE ou navegador sob a janela. Programe e depure no VS Code através da janela do teleprompter.",
         metric: "Zero milissegundos de latência de cursor",
@@ -2339,8 +2339,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         number: "03",
         tag: "PROMPTER INVISÍVEL",
         title: "Responda com confiança irrestrita",
-        desc: "O Ghostboard separa a voz do interlocutor e entrega tópicos estruturados de nível Senior em ~180ms Edge TTFT diante dos seus olhos.",
-        pill: "~180ms Edge TTFT",
+        desc: "O Ghostboard separa a voz do interlocutor e entrega tópicos estruturados de nível Senior em ~300ms–1.2s Edge TTFT diante dos seus olhos.",
+        pill: "~300ms–1.2s Edge TTFT",
       },
     },
     faq: {
@@ -2359,7 +2359,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
     pricing: {
       badge: "PREÇOS TRANSPARENTES",
       title: "Invista no próximo degrau da sua carreira",
-      subtitle: "Escolha o plano mensal Pro, economize 20% no anual ou garanta acesso permanente com o passe Lifetime.",
+      subtitle: `Escolha o plano mensal Pro, economize ${PRO_ANNUAL_DISCOUNT}% no anual ou garanta acesso permanente com o passe Lifetime.`,
       billingMonthly: "Cobrança mensal",
       billingAnnual: `Anual (-${PRO_ANNUAL_DISCOUNT}%)`,
       discountBadge: `${PRO_ANNUAL_DISCOUNT}% de desconto`,
@@ -2425,7 +2425,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         linux: "Linux (Universal AppImage)",
       },
       secondaryDownloadsLabel: "Ou selecione a plataforma manualmente:",
-      versionInfo: "v1.2.0 · Código assinado · Áudio local",
+      versionInfo: "v1.2.0 · Somas SHA-256 · Áudio local",
       systemReqs: "Requer macOS 11+, Windows 10/11 ou Linux (glibc 2.31+)",
     },
     footerCta: {
@@ -2436,7 +2436,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       secondaryButton: "Baixar aplicativo nativo",
       guaranteeNote: "Sem necessidade de cartão · Sessão teste gratuita de 15 minutos",
     },
-    badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+    badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
     title: "O teleprompter invisível para",
     titleAccent: "entrevistas técnicas.",
     subtitle: "Transcrição de voz 16kHz em tempo real e respostas estruturadas de nível Senior na sua linha de visão. Excluído por hardware do compartilhamento de tela do Zoom, Google Meet e Microsoft Teams.",
@@ -2515,7 +2515,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
 
   it: {
     hero: {
-      badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+      badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
       title: "Il teleprompter invisibile per",
       titleAccent: "colloqui tecnici.",
       subtitle: "Trascrizione vocale 16kHz in tempo reale e risposte strutturate di livello Senior sulla linea dello sguardo. Escluso a livello hardware dalla condivisione schermo su Zoom, Google Meet e Microsoft Teams.",
@@ -2524,7 +2524,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       ctaSoundcheck: "Test audio →",
       proofSafety: "100% invisibile su Zoom, Teams e Meet",
       proofCounters: {
-        metric1Value: "~180ms",
+        metric1Value: "~300ms–1.2s",
         metric1Label: "Edge TTFT",
         metric1Sub: "Nova-3 + Gemini",
         metric2Value: "16kHz",
@@ -2549,7 +2549,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         recruiterBadge: "100% invisibile su schermo condiviso",
       },
       recruiterNotice: "Stai condividendo l'intero schermo. La finestra di Ghostboard è esclusa dal compositore dell'OS (WDA_EXCLUDEFROMCAPTURE / NSWindowSharingNone).",
-      candidateNotice: "HUD candidato attivo: acquisizione audio 16kHz in tempo reale, ~180ms Edge TTFT e punti chiave riassuntivi.",
+      candidateNotice: "HUD candidato attivo: acquisizione audio 16kHz in tempo reale, ~300ms–1.2s Edge TTFT e punti chiave riassuntivi.",
       scenarios: {
         behavioral: {
           id: "behavioral",
@@ -2601,8 +2601,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       controls: {
         playAudio: "Riproduci audio",
-        streamingLabel: "Streaming risposta IA (~180ms Edge TTFT)...",
-        hotkeyTip: "Scorciatoie: Spazio = Blocca · Cmd/Ctrl+Shift+H = Nascondi emergenza",
+        streamingLabel: "Streaming risposta IA (~300ms–1.2s Edge TTFT)...",
+        hotkeyTip: "Scorciatoie: Spazio = Blocca · Esc = Nascondi emergenza",
         freezeActive: "Modalità Blocco attiva (testo bloccato)",
         panicActive: "Scudo di emergenza attivo (finestra nascosta)",
       },
@@ -2616,7 +2616,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         badge: "WDA_EXCLUDEFROMCAPTURE",
         title: "Esclusione al livello del kernel del SO",
         desc: "Si collega direttamente al compositore grafico del sistema operativo (SetWindowDisplayAffinity su Windows, NSWindowSharingNone su macOS). Il teleprompter è fisicamente inesistente nei flussi Zoom, Teams, Meet e Discord.",
-        metric: "0.00% perdite di cattura su 14.000+ sessioni",
+        metric: "Esclusione compositor OS (WDA / NSWindow)",
       },
       cardEyeline: {
         tag: "ERGONOMIA",
@@ -2634,7 +2634,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       cardClickthrough: {
         tag: "COMPOSITORE",
-        badge: "CMD/CTRL+SHIFT+X",
+        badge: "ALT+SHIFT+G / CMD+SHIFT+G",
         title: "Modalità click-through del cursore",
         desc: "La modalità trasparente indirizza i clic del mouse direttamente sull'IDE o sul browser sottostante. Scrivi codice, correggi bug e digita in VS Code direttamente attraverso il teleprompter.",
         metric: "Zero millisecondi di ritardo del mouse",
@@ -2662,8 +2662,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         number: "03",
         tag: "SUGGERITORE STEALTH",
         title: "Rispondi con sicurezza impeccabile",
-        desc: "Ghostboard isola la voce dell'interlocutore e proietta punti chiave di livello Senior in ~180ms Edge TTFT dritto davanti ai tuoi occhi.",
-        pill: "~180ms Edge TTFT",
+        desc: "Ghostboard isola la voce dell'interlocutore e proietta punti chiave di livello Senior in ~300ms–1.2s Edge TTFT dritto davanti ai tuoi occhi.",
+        pill: "~300ms–1.2s Edge TTFT",
       },
     },
     faq: {
@@ -2682,7 +2682,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
     pricing: {
       badge: "TARIFFE TRASPARENTI",
       title: "Investi nel tuo prossimo avanzamento di carriera",
-      subtitle: "Scegli il piano mensile Pro, risparmia il 20% con il piano annuale o sblocca l'accesso permanente Lifetime.",
+      subtitle: `Scegli il piano mensile Pro, risparmia il ${PRO_ANNUAL_DISCOUNT}% con il piano annuale o sblocca l'accesso permanente Lifetime.`,
       billingMonthly: "Fatturazione mensile",
       billingAnnual: `Annuale (-${PRO_ANNUAL_DISCOUNT}%)`,
       discountBadge: `Risparmia il ${PRO_ANNUAL_DISCOUNT}%`,
@@ -2748,7 +2748,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         linux: "Linux (Universal AppImage)",
       },
       secondaryDownloadsLabel: "Oppure scegli manualmente la tua piattaforma:",
-      versionInfo: "v1.2.0 · Codice firmato · Audio locale",
+      versionInfo: "v1.2.0 · Checksum SHA-256 · Audio locale",
       systemReqs: "Richiede macOS 11+, Windows 10/11 o Linux (glibc 2.31+)",
     },
     footerCta: {
@@ -2759,7 +2759,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       secondaryButton: "Scarica Desktop HUD",
       guaranteeNote: "Senza carta di credito · 15 minuti di test gratuito su chiamata reale",
     },
-    badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+    badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
     title: "Il teleprompter invisibile per",
     titleAccent: "colloqui tecnici.",
     subtitle: "Trascrizione vocale 16kHz in tempo reale e risposte strutturate di livello Senior sulla linea dello sguardo. Escluso a livello hardware dalla condivisione schermo su Zoom, Google Meet e Microsoft Teams.",
@@ -2838,7 +2838,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
 
   cs: {
     hero: {
-      badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+      badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
       title: "Neviditelný teleprompter pro",
       titleAccent: "technické pohovory.",
       subtitle: "Přepis řeči v reálném čase 16kHz a strukturované Senior odpovědi přímo ve vaší linii pohledu. Hardwarově vyloučeno ze sdílení obrazovky v Zoomu, Google Meet a Microsoft Teams.",
@@ -2847,7 +2847,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       ctaSoundcheck: "Test zvuku →",
       proofSafety: "100% neviditelné v Zoomu, Teams a Meet",
       proofCounters: {
-        metric1Value: "~180ms",
+        metric1Value: "~300ms–1.2s",
         metric1Label: "Edge TTFT",
         metric1Sub: "Nova-3 + Gemini",
         metric2Value: "16kHz",
@@ -2872,7 +2872,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         recruiterBadge: "100% neviditelné při sdílení obrazovky",
       },
       recruiterNotice: "Sdílíte celou obrazovku. Okno Ghostboard je hardwarově vyloučeno z kompozitoru OS (WDA_EXCLUDEFROMCAPTURE / NSWindowSharingNone).",
-      candidateNotice: "Aktivní HUD kandidáta: zachytávání zvuku 16kHz, ~180ms Edge TTFT a strukturované odrážky.",
+      candidateNotice: "Aktivní HUD kandidáta: zachytávání zvuku 16kHz, ~300ms–1.2s Edge TTFT a strukturované odrážky.",
       scenarios: {
         behavioral: {
           id: "behavioral",
@@ -2924,8 +2924,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       controls: {
         playAudio: "Přehrát zvuk",
-        streamingLabel: "Generuji odpověď AI (~180ms Edge TTFT)...",
-        hotkeyTip: "Klávesy: Mezerník = Zmrazit · Cmd/Ctrl+Shift+H = Skrýt v panice",
+        streamingLabel: "Generuji odpověď AI (~300ms–1.2s Edge TTFT)...",
+        hotkeyTip: "Klávesy: Mezerník = Zmrazit · Esc = Skrýt v panice",
         freezeActive: "Režim zmrazení aktivní (text uzamčen)",
         panicActive: "Panický štít aktivní (okno skryto)",
       },
@@ -2939,7 +2939,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         badge: "WDA_EXCLUDEFROMCAPTURE",
         title: "Vyloučení na úrovni jádra OS",
         desc: "Napojeno přímo na grafický kompozitor operačního systému (SetWindowDisplayAffinity ve Windows, NSWindowSharingNone v macOS). Okno nápovědy fyzicky neexistuje v Zoomu, Teams, Meet ani Discordu.",
-        metric: "0.00% úniků obrazu napříč 14 000+ sezeními",
+        metric: "Vyloučení v kompozitoru OS (WDA / NSWindow)",
       },
       cardEyeline: {
         tag: "ERGONOMIE",
@@ -2957,7 +2957,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       cardClickthrough: {
         tag: "KOMPOZITOR",
-        badge: "CMD/CTRL+SHIFT+X",
+        badge: "ALT+SHIFT+G / CMD+SHIFT+G",
         title: "Režim průchozího kurzoru",
         desc: "Průhledný režim směruje kliknutí myší přímo do IDE nebo prohlížeče pod nápovědou. Můžete psát kód a ladit v VS Code přímo skrz okno teleprompteru.",
         metric: "Nulová latence zachycení myši",
@@ -2985,8 +2985,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         number: "03",
         tag: "NENÁPADNÉ POUŽITÍ",
         title: "Mluvte s naprostou jistotou",
-        desc: "Ghostboard automaticky oddělí hlas tazatele a zobrazí strukturované Senior body za ~180ms Edge TTFT přímo ve vašem zorném poli.",
-        pill: "~180ms Edge TTFT",
+        desc: "Ghostboard automaticky oddělí hlas tazatele a zobrazí strukturované Senior body za ~300ms–1.2s Edge TTFT přímo ve vašem zorném poli.",
+        pill: "~300ms–1.2s Edge TTFT",
       },
     },
     faq: {
@@ -3005,7 +3005,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
     pricing: {
       badge: "PŘEHLEDNÉ CENY",
       title: "Investujte do svého dalšího kariérního posunu",
-      subtitle: "Zvolte měsíční plán Pro, ušetřete 20 % s roční platbou nebo odemkněte trvalý přístup jednorázově s Lifetime.",
+      subtitle: `Zvolte měsíční plán Pro, ušetřete ${PRO_ANNUAL_DISCOUNT}% s roční platbou nebo odemkněte trvalý přístup jednorázově s Lifetime.`,
       billingMonthly: "Měsíční platba",
       billingAnnual: `Roční (-${PRO_ANNUAL_DISCOUNT} %)`,
       discountBadge: `Ušetříte ${PRO_ANNUAL_DISCOUNT} %`,
@@ -3071,7 +3071,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         linux: "Linux (Universal AppImage)",
       },
       secondaryDownloadsLabel: "Nebo vyberte platformu ručně:",
-      versionInfo: "v1.2.0 · Podepsaný kód · Lokální zvuk",
+      versionInfo: "v1.2.0 · SHA-256 součty · Lokální zvuk",
       systemReqs: "Vyžaduje macOS 11+, Windows 10/11 nebo Linux (glibc 2.31+)",
     },
     footerCta: {
@@ -3082,7 +3082,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       secondaryButton: "Stáhnout Desktop HUD",
       guaranteeNote: "Bez platební karty · 15 minut bezplatného testu v reálném hovoru",
     },
-    badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+    badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
     title: "Neviditelný teleprompter pro",
     titleAccent: "technické pohovory.",
     subtitle: "Rozpoznávání řeči 16kHz v reálném čase a strukturované Senior odpovědi přímo před vašima očima. Hardwarově vyloučeno ze sdílení obrazovky v Zoomu, Google Meet a Microsoft Teams.",
@@ -3161,7 +3161,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
 
   nl: {
     hero: {
-      badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+      badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
       title: "De onzichtbare teleprompter voor",
       titleAccent: "technische sollicitaties.",
       subtitle: "Realtime 16kHz spraaktranscriptie en gestructureerde antwoorden op Senior-niveau direct in uw gezichtsveld. Hardwarematig uitgesloten van schermdeling in Zoom, Google Meet en Microsoft Teams.",
@@ -3170,7 +3170,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       ctaSoundcheck: "Audio Soundcheck →",
       proofSafety: "100% onzichtbaar in Zoom, Teams & Meet",
       proofCounters: {
-        metric1Value: "~180ms",
+        metric1Value: "~300ms–1.2s",
         metric1Label: "Edge TTFT",
         metric1Sub: "Nova-3 + Gemini",
         metric2Value: "16kHz",
@@ -3195,7 +3195,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         recruiterBadge: "100% onzichtbaar bij schermdeling",
       },
       recruiterNotice: "U deelt uw volledige scherm. Het Ghostboard-venster is hardwarematig uitgesloten door de OS-compositor (WDA_EXCLUDEFROMCAPTURE / NSWindowSharingNone).",
-      candidateNotice: "Kandidaat HUD actief: realtime 16kHz audio-opname met ~180ms Edge TTFT en overzichtelijke kernpunten.",
+      candidateNotice: "Kandidaat HUD actief: realtime 16kHz audio-opname met ~300ms–1.2s Edge TTFT en overzichtelijke kernpunten.",
       scenarios: {
         behavioral: {
           id: "behavioral",
@@ -3247,8 +3247,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       controls: {
         playAudio: "Audio opnieuw afspelen",
-        streamingLabel: "AI-antwoord streamen (~180ms Edge TTFT)...",
-        hotkeyTip: "Sneltoetsen: Spatie = Pauzeren · Cmd/Ctrl+Shift+H = Paniekmasker",
+        streamingLabel: "AI-antwoord streamen (~300ms–1.2s Edge TTFT)...",
+        hotkeyTip: "Sneltoetsen: Spatie = Pauzeren · Esc = Paniekmasker",
         freezeActive: "Pauzemodus actief (tekst vastgezet)",
         panicActive: "Paniekschild actief (venster verborgen)",
       },
@@ -3262,7 +3262,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         badge: "WDA_EXCLUDEFROMCAPTURE",
         title: "Uitsluiting op OS Kernel-niveau",
         desc: "Koppelt rechtstreeks aan de OS-compositor (SetWindowDisplayAffinity op Windows, NSWindowSharingNone op macOS). De teleprompter is fysiek afwezig in streams van Zoom, Teams, Meet en Discord.",
-        metric: "0.00% opnamelekken over 14.000+ sessies",
+        metric: "OS-compositor-uitsluiting (WDA / NSWindow)",
       },
       cardEyeline: {
         tag: "ERGONOMIE",
@@ -3280,7 +3280,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       },
       cardClickthrough: {
         tag: "COMPOSITOR",
-        badge: "CMD/CTRL+SHIFT+X",
+        badge: "ALT+SHIFT+G / CMD+SHIFT+G",
         title: "Doorklikmodus voor de cursor",
         desc: "De transparante modus stuurt muisklikken direct door naar de onderliggende IDE of browser. Programmeer en typ in VS Code dwars door het zwevende venster heen.",
         metric: "Nul milliseconde muisvertraging",
@@ -3308,8 +3308,8 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         number: "03",
         tag: "STEALTH UITVOERING",
         title: "Spreek met vol vertrouwen",
-        desc: "Ghostboard scheidt automatisch de stem van de interviewer en toont gestructureerde Senior-punten in ~180ms Edge TTFT in uw gezichtsveld.",
-        pill: "~180ms Edge TTFT",
+        desc: "Ghostboard scheidt automatisch de stem van de interviewer en toont gestructureerde Senior-punten in ~300ms–1.2s Edge TTFT in uw gezichtsveld.",
+        pill: "~300ms–1.2s Edge TTFT",
       },
     },
     faq: {
@@ -3328,7 +3328,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
     pricing: {
       badge: "TRANSPARANTE PRIJZEN",
       title: "Investeer in uw volgende carrièrestap",
-      subtitle: "Kies maandelijks Pro, bespaar 20% per jaar of ontgrendel permanente toegang met een eenmalige Lifetime-pas.",
+      subtitle: `Kies maandelijks Pro, bespaar ${PRO_ANNUAL_DISCOUNT}% per jaar of ontgrendel permanente toegang met een eenmalige Lifetime-pas.`,
       billingMonthly: "Maandelijkse facturering",
       billingAnnual: `Jaarlijks (-${PRO_ANNUAL_DISCOUNT}%)`,
       discountBadge: `Bespaar ${PRO_ANNUAL_DISCOUNT}%`,
@@ -3394,7 +3394,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
         linux: "Linux (Universal AppImage)",
       },
       secondaryDownloadsLabel: "Of kies uw platform handmatig:",
-      versionInfo: "v1.2.0 · Ondertekende code · Lokale audio",
+      versionInfo: "v1.2.0 · SHA-256 checksums · Lokale audio",
       systemReqs: "Vereist macOS 11+, Windows 10/11 of Linux (glibc 2.31+)",
     },
     footerCta: {
@@ -3405,7 +3405,7 @@ export const HOME_I18N: Record<SupportedLocale, HomeTranslations> = {
       secondaryButton: "Download Desktop HUD",
       guaranteeNote: "Geen creditcard nodig · 15 minuten gratis testen in een echt gesprek",
     },
-    badge: "GHOSTBOARD · ~180MS EDGE TTFT",
+    badge: "GHOSTBOARD · ~300MS–1.2S EDGE TTFT",
     title: "De onzichtbare teleprompter voor",
     titleAccent: "technische sollicitaties.",
     subtitle: "Realtime 16kHz spraaktranscriptie en gestructureerde Senior antwoorden recht voor uw ogen. Hardwarematig uitgesloten van schermdeling in Zoom, Google Meet en Microsoft Teams.",

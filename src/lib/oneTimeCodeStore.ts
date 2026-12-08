@@ -15,8 +15,15 @@
 import crypto from 'crypto';
 import { Redis } from '@upstash/redis';
 import { isProduction } from './envGuard';
+import { logger } from './logger';
 
-export type OneTimeCodePurpose = 'desktop_auth' | 'companion_sse';
+const log = logger.child({ component: 'oneTimeCodeStore' });
+
+export type OneTimeCodePurpose =
+  | 'desktop_auth'
+  | 'companion_sse'
+  | 'companion_pair'
+  | 'password_reset';
 
 export interface OneTimeCodeRecord<T = unknown> {
   purpose: OneTimeCodePurpose;
@@ -82,7 +89,9 @@ export async function issueOneTimeCode<T>(
       return { code, expiresAt };
     } catch (err) {
       if (isProduction()) throw err;
-      console.warn('[oneTimeCodeStore] Redis issue failed, using memory:', err);
+      log.warn('[oneTimeCodeStore] Redis issue failed, using memory', {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 
@@ -110,7 +119,9 @@ export async function consumeOneTimeCode<T>(
       return record.payload;
     } catch (err) {
       if (isProduction()) throw err;
-      console.warn('[oneTimeCodeStore] Redis consume failed, using memory:', err);
+      log.warn('[oneTimeCodeStore] Redis consume failed, using memory', {
+        error: err instanceof Error ? err.message : String(err),
+      });
     }
   }
 

@@ -2,6 +2,10 @@ import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, validateStrictSameOrigin } from '@/lib/rateLimit';
 import { getOrCreateGlobalBoundedCache } from '@/lib/boundedCache';
 import { hydrateDesktopFleetFromRedis } from '@/lib/desktopFleetStore';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'adminGuard' });
+
 const ADMIN_TOKEN_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const encoder = new TextEncoder();
 
@@ -33,6 +37,7 @@ async function redisRestCommand(command: (string | number)[]): Promise<unknown> 
     },
     body: JSON.stringify(command),
     cache: 'no-store',
+    signal: AbortSignal.timeout(1500),
   });
   if (!res.ok) throw new Error(`Redis REST ${res.status}`);
   const data = (await res.json()) as { result?: unknown };
@@ -47,8 +52,10 @@ async function hashAdminToken(token: string): Promise<string> {
 }
 
 function adminTokenExpiry(token: string): number {
-  const ts = parseInt(token.split('.')[1] ?? '', 10);
-  return Number.isFinite(ts) ? ts + ADMIN_TOKEN_MAX_AGE_MS : Date.now() + ADMIN_TOKEN_MAX_AGE_MS;
+  const rawTs = token.split('.')[1] ?? '';
+  if (!/^\d+$/.test(rawTs)) return Date.now() + ADMIN_TOKEN_MAX_AGE_MS;
+  const ts = Number(rawTs);
+  return Number.isSafeInteger(ts) ? ts + ADMIN_TOKEN_MAX_AGE_MS : Date.now() + ADMIN_TOKEN_MAX_AGE_MS;
 }
 
 /**
@@ -67,7 +74,7 @@ export async function revokeAdminToken(token?: string | null): Promise<boolean> 
     try {
       await redisRestCommand(['SET', `${REVOKED_ADMIN_PREFIX}${hash}`, '1', 'EX', ttlSec]);
     } catch (err) {
-      console.error('[adminGuard] Failed to persist admin token revocation:', err);
+      log.warn('Failed to persist admin token revocation in Redis', undefined, err);
     }
   }
   return true;
@@ -89,16 +96,24 @@ export async function isAdminTokenRevoked(token: string): Promise<boolean> {
         return true;
       }
     } catch (err) {
-      console.error('[adminGuard] Revocation lookup failed:', err);
-      // Fail closed in production: if we cannot verify revocation state, deny.
-      if (process.env.NODE_ENV === 'production') return true;
+      // Do not bring down the entire admin console on transient Redis timeouts; fall back to L1 denylist.
+      log.warn('Admin token revocation lookup failed in Redis; falling back to L1 denylist', undefined, err);
+      return false;
     }
   }
   return false;
 }
 
+/**
+ * Single synchronized source of truth for the admin master password / secret
+ * shared by admin login (`POST /api/admin/auth`) and token verification (`adminGuard.ts`).
+ */
+export function getExpectedAdminPassword(): string {
+  return (process.env.ADMIN_PASSWORD || process.env.ADMIN_SECRET || '').trim();
+}
+
 export function getAdminSecret(): string {
-  const secret = (process.env.ADMIN_PASSWORD || process.env.ADMIN_SECRET || '').trim();
+  const secret = getExpectedAdminPassword();
   if (process.env.NODE_ENV === 'production') {
     if (secret.length >= 16) {
       return secret;
@@ -114,10 +129,18 @@ export function getAdminSecret(): string {
   throw new Error('[SECURITY FATAL] ADMIN_PASSWORD or ADMIN_SECRET environment variable is missing.');
 }
 
+/**
+ * Derives an independent 256-bit HMAC signing key via domain-separated SHA-256
+ * instead of directly reusing raw admin password bytes.
+ */
 async function getHmacKey(secret: string, usages: KeyUsage[]): Promise<CryptoKey> {
+  const derivedBytes = await crypto.subtle.digest(
+    'SHA-256',
+    encoder.encode(`ghostboard:admin-hmac-v1:${secret}`)
+  );
   return await crypto.subtle.importKey(
     'raw',
-    encoder.encode(secret),
+    derivedBytes,
     { name: 'HMAC', hash: 'SHA-256' },
     false,
     usages
@@ -148,8 +171,9 @@ export async function verifyAdminToken(token?: string | null): Promise<boolean> 
   if (parts.length !== 3 || parts[0] !== 'admin') return false;
 
   const [, timestampStr, signature] = parts;
-  const timestamp = parseInt(timestampStr, 10);
-  if (isNaN(timestamp)) return false;
+  if (!/^\d+$/.test(timestampStr)) return false;
+  const timestamp = Number(timestampStr);
+  if (!Number.isSafeInteger(timestamp)) return false;
 
   const now = Date.now();
   // Reject future tokens (> 1 min clock drift) or expired tokens (> 24 hours)
@@ -157,7 +181,7 @@ export async function verifyAdminToken(token?: string | null): Promise<boolean> 
     return false;
   }
 
-  if (typeof signature !== 'string' || signature.length !== 64) {
+  if (typeof signature !== 'string' || !/^[0-9a-f]{64}$/i.test(signature)) {
     return false;
   }
 

@@ -19,6 +19,42 @@ interface ResolvedDevSession {
   effectivePlan: string;
 }
 
+const DEV_SESSION_CACHE_KEY = 'gb_dev_dock_session_v1';
+const DEV_SESSION_CACHE_TTL_MS = 10 * 60 * 1000;
+
+function readCachedDevSession(): { role: string | null; fresh: boolean } | null {
+  if (typeof window === 'undefined') return null;
+  try {
+    const raw = sessionStorage.getItem(DEV_SESSION_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { role?: string | null; checkedAt?: number };
+    const checkedAt = typeof parsed.checkedAt === 'number' ? parsed.checkedAt : 0;
+    return {
+      role: typeof parsed.role === 'string' ? parsed.role : null,
+      fresh: Date.now() - checkedAt < DEV_SESSION_CACHE_TTL_MS,
+    };
+  } catch {
+    return null;
+  }
+}
+
+function writeCachedDevSession(role: string | null): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.setItem(
+      DEV_SESSION_CACHE_KEY,
+      JSON.stringify({ role, checkedAt: Date.now() })
+    );
+  } catch {}
+}
+
+function clearCachedDevSession(): void {
+  if (typeof window === 'undefined') return;
+  try {
+    sessionStorage.removeItem(DEV_SESSION_CACHE_KEY);
+  } catch {}
+}
+
 function isDevRole(role: unknown): role is 'developer' | 'admin' {
   return role === 'developer' || role === 'admin';
 }
@@ -33,6 +69,24 @@ function isAuthOrAdminPath(path: string | null): boolean {
   );
 }
 
+function hasClientSessionHint(path: string | null): boolean {
+  if (isAuthOrAdminPath(path)) return true;
+  if (typeof window === 'undefined') return false;
+  try {
+    if (localStorage.getItem('ghostboard_auth_user') || localStorage.getItem('ghostboard_session')) {
+      return true;
+    }
+    if (typeof document !== 'undefined' && /\bghostboard_session=/.test(document.cookie)) {
+      return true;
+    }
+    const cached = readCachedDevSession();
+    if (cached && isDevRole(cached.role)) {
+      return true;
+    }
+  } catch {}
+  return false;
+}
+
 function isCompanionPath(path: string | null): boolean {
   if (!path) return false;
   return path === '/companion' || path.startsWith('/companion/');
@@ -45,14 +99,22 @@ export function DeveloperDockLoader({
   const pathname = usePathname();
   const hasExplicitDevRole = isDevRole(initialRole);
 
-  const [devSession, setDevSession] = useState<ResolvedDevSession | null>(() =>
-    hasExplicitDevRole
-      ? {
-          role: initialRole,
-          effectivePlan: initialEffectivePlan ?? 'lifetime',
-        }
-      : null
-  );
+  const [devSession, setDevSession] = useState<ResolvedDevSession | null>(() => {
+    if (hasExplicitDevRole) {
+      return {
+        role: initialRole,
+        effectivePlan: initialEffectivePlan ?? 'lifetime',
+      };
+    }
+    const cached = readCachedDevSession();
+    if (cached && cached.fresh && isDevRole(cached.role)) {
+      return {
+        role: cached.role,
+        effectivePlan: initialEffectivePlan ?? 'lifetime',
+      };
+    }
+    return null;
+  });
 
   const hasProbedOnceRef = useRef<boolean>(hasExplicitDevRole);
   const prevPathnameRef = useRef<string | null>(pathname ?? null);
@@ -69,8 +131,24 @@ export function DeveloperDockLoader({
     const navigatedAwayFromAuthOrAdmin =
       isAuthOrAdminPath(prevPath) && !isAuthOrAdminPath(pathname);
 
+    if (navigatedAwayFromAuthOrAdmin) {
+      clearCachedDevSession();
+    }
+
     if (hasProbedOnceRef.current && !navigatedAwayFromAuthOrAdmin) {
       return;
+    }
+
+    const cached = readCachedDevSession();
+    if (!navigatedAwayFromAuthOrAdmin) {
+      if (cached?.fresh && !isDevRole(cached.role)) {
+        hasProbedOnceRef.current = true;
+        return;
+      }
+      if (!hasExplicitDevRole && !hasClientSessionHint(pathname)) {
+        hasProbedOnceRef.current = true;
+        return;
+      }
     }
 
     hasProbedOnceRef.current = true;
@@ -94,11 +172,13 @@ export function DeveloperDockLoader({
 
         if (data?.authenticated && isDevRole(data.user?.role)) {
           const resolvedRole = data.user.role;
+          writeCachedDevSession(resolvedRole);
           setDevSession((prev) => ({
             role: resolvedRole,
             effectivePlan: prev?.effectivePlan ?? initialEffectivePlan ?? 'lifetime',
           }));
         } else {
+          writeCachedDevSession(null);
           setDevSession(null);
         }
       } catch {
@@ -127,13 +207,14 @@ export function DeveloperDockLoader({
       }
       controller.abort();
     };
-  }, [pathname, initialEffectivePlan]);
+  }, [pathname, initialEffectivePlan, hasExplicitDevRole]);
 
   useEffect(() => {
     if (isCompanionPath(pathname)) return;
 
     let activeController: AbortController | null = null;
     const onPlanChanged = async () => {
+      clearCachedDevSession();
       activeController?.abort();
       const controller = new AbortController();
       activeController = controller;
@@ -151,11 +232,13 @@ export function DeveloperDockLoader({
         } | null;
         if (data?.authenticated && isDevRole(data.user?.role)) {
           const resolvedRole = data.user.role;
+          writeCachedDevSession(resolvedRole);
           setDevSession((prev) => ({
             role: resolvedRole,
             effectivePlan: prev?.effectivePlan ?? initialEffectivePlan ?? 'lifetime',
           }));
         } else {
+          writeCachedDevSession(null);
           setDevSession(null);
         }
       } catch {

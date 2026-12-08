@@ -1,5 +1,8 @@
 import type { SupportedLocale } from './geoLang';
+import { BILLING_PLANS } from './billing/plans';
 export type { SupportedLocale };
+
+const ANNUAL_DISCOUNT_LABEL = `−${BILLING_PLANS.pro_annual.discountPercent}%`;
 
 export const LOCALE_META: Record<SupportedLocale, { flag: string; name: string; nativeName: string }> = {
   ua: { flag: '🇺🇦', name: 'Ukrainian', nativeName: 'Українська' },
@@ -157,7 +160,7 @@ const ua: Translations = {
   pricing: {
     label: 'Прозорі тарифи', title: 'Інвестиція в один вдалий оффер',
     subtitle: 'Без прихованих оплат · Без потреби налаштовувати API-ключі',
-    monthly: 'Щомісячно', annual: 'Річний', discount: '−17%', perMonth: '/ місяць', oneTime: 'одноразово',
+    monthly: 'Щомісячно', annual: 'Річний', discount: ANNUAL_DISCOUNT_LABEL, perMonth: '/ місяць', oneTime: 'одноразово',
     freeTier: 'Стартовий', freeBadge: 'демо-тест 15 хвилин', freeCta: 'ПОЧАТИ БЕЗКОШТОВНО',
     proTier: 'Безліміт', proBadge: 'ХІТ ПРОДАЖІВ', proCta: 'ОТРИМАТИ PRO PASS →',
     lifeTier: 'Lifetime', lifeCta: 'ОТРИМАТИ НАЗАВЖДИ',
@@ -220,7 +223,7 @@ const en: Translations = {
   pricing: {
     label: 'Transparent Pricing', title: 'An Investment in One Great Offer',
     subtitle: 'Zero hidden charges · Zero API setup friction',
-    monthly: 'Monthly', annual: 'Annual', discount: '−17%', perMonth: '/ month', oneTime: 'one-time',
+    monthly: 'Monthly', annual: 'Annual', discount: ANNUAL_DISCOUNT_LABEL, perMonth: '/ month', oneTime: 'one-time',
     freeTier: 'Starter', freeBadge: '15-minute live demo', freeCta: 'START FOR FREE',
     proTier: 'Unlimited', proBadge: 'MOST POPULAR', proCta: 'GET PRO PASS →',
     lifeTier: 'Lifetime', lifeCta: 'GET LIFETIME PASS',
@@ -283,7 +286,7 @@ const pl: Translations = {
   pricing: {
     label: 'Przejrzyste ceny', title: 'Inwestycja w jedną dobrą ofertę',
     subtitle: 'Bez ukrytych opłat · Bez konfiguracji kluczy API',
-    monthly: 'Miesięcznie', annual: 'Rocznie', discount: '−17%', perMonth: '/ miesiąc', oneTime: 'jednorazowo',
+    monthly: 'Miesięcznie', annual: 'Rocznie', discount: ANNUAL_DISCOUNT_LABEL, perMonth: '/ miesiąc', oneTime: 'jednorazowo',
     freeTier: 'Starter', freeBadge: '15-minutowe demo', freeCta: 'ZACZNIJ ZA DARMO',
     proTier: 'Unlimited', proBadge: 'NAJPOPULARNIEJSZY', proCta: 'ZDOBĄDŹ PRO PASS →',
     lifeTier: 'Lifetime', lifeCta: 'ZDOBĄDŹ NA ZAWSZE',
@@ -346,7 +349,7 @@ const de: Translations = {
   pricing: {
     label: 'Transparente Preise', title: 'Investition in ein erfolgreiches Angebot',
     subtitle: 'Keine versteckten Gebühren · Keine API-Schlüssel-Konfiguration',
-    monthly: 'Monatlich', annual: 'Jährlich', discount: '−17%', perMonth: '/ Monat', oneTime: 'einmalig',
+    monthly: 'Monatlich', annual: 'Jährlich', discount: ANNUAL_DISCOUNT_LABEL, perMonth: '/ Monat', oneTime: 'einmalig',
     freeTier: 'Starter', freeBadge: '15-Minuten-Demo', freeCta: 'KOSTENLOS STARTEN',
     proTier: 'Unlimited', proBadge: 'BELIEBTESTE WAHL', proCta: 'PRO PASS HOLEN →',
     lifeTier: 'Lifetime', lifeCta: 'FÜR IMMER HOLEN',
@@ -409,7 +412,7 @@ const fr: Translations = {
   pricing: {
     label: 'Tarifs transparents', title: "Paramètres de la plateforme & téléprompteur",
     subtitle: 'Sans frais cachés · Sans configuration de clés API',
-    monthly: 'Mensuel', annual: 'Annuel', discount: '−17%', perMonth: '/ mois', oneTime: 'paiement unique',
+    monthly: 'Mensuel', annual: 'Annuel', discount: ANNUAL_DISCOUNT_LABEL, perMonth: '/ mois', oneTime: 'paiement unique',
     freeTier: 'Débutant', freeBadge: 'démo 15 minutes', freeCta: 'COMMENCER GRATUITEMENT',
     proTier: 'Illimité', proBadge: 'LE PLUS POPULAIRE', proCta: 'OBTENIR PRO PASS →',
     lifeTier: 'Lifetime', lifeCta: 'OBTENIR À VIE',
@@ -472,7 +475,7 @@ const es: Translations = {
   pricing: {
     label: 'Precios transparentes', title: 'Inversión en una gran oferta',
     subtitle: 'Sin cargos ocultos · Sin configuración de API',
-    monthly: 'Mensual', annual: 'Anual', discount: '−17%', perMonth: '/ mes', oneTime: 'pago único',
+    monthly: 'Mensual', annual: 'Anual', discount: ANNUAL_DISCOUNT_LABEL, perMonth: '/ mes', oneTime: 'pago único',
     freeTier: 'Básico', freeBadge: 'demo de 15 minutos', freeCta: 'COMENZAR GRATIS',
     proTier: 'Ilimitado', proBadge: 'MÁS POPULAR', proCta: 'OBTENER PRO PASS →',
     lifeTier: 'Lifetime', lifeCta: 'OBTENER DE POR VIDA',
@@ -535,7 +538,7 @@ const pt: Translations = {
   pricing: {
     label: 'Preços transparentes', title: 'Investimento em uma ótima oferta',
     subtitle: 'Sem cobranças ocultas · Sem configuração de API',
-    monthly: 'Mensal', annual: 'Anual', discount: '−17%', perMonth: '/ mês', oneTime: 'pagamento único',
+    monthly: 'Mensal', annual: 'Anual', discount: ANNUAL_DISCOUNT_LABEL, perMonth: '/ mês', oneTime: 'pagamento único',
     freeTier: 'Básico', freeBadge: 'demo de 15 minutos', freeCta: 'COMEÇAR GRÁTIS',
     proTier: 'Ilimitado', proBadge: 'MAIS POPULAR', proCta: 'OBTER PRO PASS →',
     lifeTier: 'Lifetime', lifeCta: 'OBTER PARA SEMPRE',
@@ -598,7 +601,7 @@ const it: Translations = {
   pricing: {
     label: 'Prezzi trasparenti', title: 'Un investimento per una grande offerta',
     subtitle: 'Nessun addebito nascosto · Nessuna configurazione di chiavi API',
-    monthly: 'Mensile', annual: 'Annuale', discount: '−17%', perMonth: '/ mese', oneTime: 'pagamento unico',
+    monthly: 'Mensile', annual: 'Annuale', discount: ANNUAL_DISCOUNT_LABEL, perMonth: '/ mese', oneTime: 'pagamento unico',
     freeTier: 'Base', freeBadge: 'demo da 15 minuti', freeCta: 'INIZIA GRATIS',
     proTier: 'Illimitato', proBadge: 'PIÙ POPOLARE', proCta: 'OTTIENI PRO PASS →',
     lifeTier: 'Lifetime', lifeCta: 'OTTIENI PER SEMPRE',
@@ -661,7 +664,7 @@ const cs: Translations = {
   pricing: {
     label: 'Transparentní ceny', title: 'Investice do jedné skvělé nabídky',
     subtitle: 'Bez skrytých poplatků · Bez konfigurace API klíčů',
-    monthly: 'Měsíčně', annual: 'Ročně', discount: '−17%', perMonth: '/ měsíc', oneTime: 'jednorázově',
+    monthly: 'Měsíčně', annual: 'Ročně', discount: ANNUAL_DISCOUNT_LABEL, perMonth: '/ měsíc', oneTime: 'jednorázově',
     freeTier: 'Starter', freeBadge: '15minutové demo', freeCta: 'ZAČÍT ZDARMA',
     proTier: 'Neomezený', proBadge: 'NEJOBLÍBENĚJŠÍ', proCta: 'ZÍSKAT PRO PASS →',
     lifeTier: 'Lifetime', lifeCta: 'ZÍSKAT NAVŽDY',
@@ -724,7 +727,7 @@ const nl: Translations = {
   pricing: {
     label: 'Transparante prijzen', title: 'Investering in een geweldig aanbod',
     subtitle: 'Geen verborgen kosten · Geen API-sleutelconfiguratie',
-    monthly: 'Maandelijks', annual: 'Jaarlijks', discount: '−17%', perMonth: '/ maand', oneTime: 'eenmalig',
+    monthly: 'Maandelijks', annual: 'Jaarlijks', discount: ANNUAL_DISCOUNT_LABEL, perMonth: '/ maand', oneTime: 'eenmalig',
     freeTier: 'Starter', freeBadge: '15 minuten demo', freeCta: 'GRATIS STARTEN',
     proTier: 'Onbeperkt', proBadge: 'MEEST POPULAIR', proCta: 'PRO PASS KRIJGEN →',
     lifeTier: 'Lifetime', lifeCta: 'VOOR ALTIJD KRIJGEN',

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { POST as billingCheckoutPost } from '@/app/api/billing/checkout/route';
+import { BILLING_PLANS } from '@/lib/billing/plans';
 
 interface PlanConfig {
   name: string;
@@ -16,35 +17,45 @@ export function getPlanConfig(
   billingCycle: 'monthly' | 'annual' = 'monthly',
 ): PlanConfig {
   const p = planId.toLowerCase();
+  if (p.includes('sprint') || p.includes('emergency') || p.includes('7d')) {
+    return {
+      name: BILLING_PLANS.sprint_7d.name,
+      description: BILLING_PLANS.sprint_7d.description,
+      amountCents: BILLING_PLANS.sprint_7d.amountsMinor.USD,
+      mode: 'payment',
+      targetPlan: 'pro',
+      displayPrice: `$${Math.round(BILLING_PLANS.sprint_7d.amountsMinor.USD / 100)}`,
+    };
+  }
   if (p.includes('lifetime')) {
     return {
-      name: 'Ghostboard Lifetime Pass',
-      description: 'Lifetime access: AI Teleprompter & Interview Coach',
-      amountCents: 7900,
+      name: BILLING_PLANS.lifetime.name,
+      description: BILLING_PLANS.lifetime.description,
+      amountCents: BILLING_PLANS.lifetime.amountsMinor.USD,
       mode: 'payment',
       targetPlan: 'lifetime',
-      displayPrice: '$79',
+      displayPrice: `$${Math.round(BILLING_PLANS.lifetime.amountsMinor.USD / 100)}`,
     };
   }
   if (billingCycle === 'annual' || p.includes('annual')) {
     return {
-      name: 'Ghostboard Pro Pass — Annual',
-      description: 'Unlimited AI teleprompter & Deepgram Nova-3 ($12/mo billed annually)',
-      amountCents: 14400,
+      name: BILLING_PLANS.pro_annual.name,
+      description: BILLING_PLANS.pro_annual.description,
+      amountCents: BILLING_PLANS.pro_annual.amountsMinor.USD,
       mode: 'subscription',
       targetPlan: 'pro',
       interval: 'year',
-      displayPrice: '$144/yr',
+      displayPrice: `$${Math.round(BILLING_PLANS.pro_annual.amountsMinor.USD / 100)}/yr`,
     };
   }
   return {
-    name: 'Ghostboard Pro Pass — Monthly',
-    description: 'Unlimited AI teleprompter & real-time interview copilot',
-    amountCents: 1500,
+    name: BILLING_PLANS.pro_monthly.name,
+    description: BILLING_PLANS.pro_monthly.description,
+    amountCents: BILLING_PLANS.pro_monthly.amountsMinor.USD,
     mode: 'subscription',
     targetPlan: 'pro',
     interval: 'month',
-    displayPrice: '$15/mo',
+    displayPrice: `$${Math.round(BILLING_PLANS.pro_monthly.amountsMinor.USD / 100)}/mo`,
   };
 }
 

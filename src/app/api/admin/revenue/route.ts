@@ -56,6 +56,8 @@ export async function GET(req: NextRequest) {
     let succeededCount = 0;
     let refundedCount = 0;
     const paidUsers = new Set<string>();
+    const nowMs = Date.now();
+    const latestRecurringProByUser = new Map<string, (typeof payments)[number] & { usdCents: number }>();
 
     for (const p of payments) {
       const cur: BillingCurrency =
@@ -67,19 +69,19 @@ export async function GET(req: NextRequest) {
           ? p.provider
           : 'stripe';
 
-      if (p.status === 'refunded') {
+      if (p.status === 'refunded' || p.status === 'disputed') {
         refundedCount += 1;
         currencyBreakdown[cur].refundedMinor += p.amountCents || 0;
         continue;
       }
 
-      if (p.status === 'failed') {
+      if (p.status !== 'succeeded' && p.status !== 'paid' && p.status !== 'completed') {
         continue;
       }
 
       succeededCount += 1;
       paidUsers.add(p.userId);
-      const usdCents = p.amountUsdCents || p.amountCents || 0;
+      const usdCents = p.amountUsdCents || 0;
       grossUsdCents += usdCents;
 
       currencyBreakdown[cur].count += 1;
@@ -88,12 +90,29 @@ export async function GET(req: NextRequest) {
       providerBreakdown[prov].count += 1;
       providerBreakdown[prov].grossUsdCents += usdCents;
 
-      if (p.plan.toLowerCase().includes('pro')) {
-        if (p.billingCycle === 'annual') {
-          mrrUsdCents += Math.round((usdCents || BILLING_PLANS.pro_annual.amountsMinor.USD) / 12);
-        } else {
-          mrrUsdCents += usdCents || BILLING_PLANS.pro_monthly.monthlyEquivalentMinor.USD;
+      const planLower = p.plan.toLowerCase();
+      const isOneTimePass =
+        planLower.includes('lifetime') ||
+        planLower.includes('sprint') ||
+        planLower.includes('emergency') ||
+        p.billingCycle === 'one_time';
+      const isExpired =
+        typeof p.planExpiresAt === 'string' && Date.parse(p.planExpiresAt) < nowMs;
+
+      if (!isOneTimePass && !isExpired && (planLower.includes('pro') || p.billingCycle === 'monthly' || p.billingCycle === 'annual')) {
+        const key = p.userId || p.email || p.id;
+        const prev = latestRecurringProByUser.get(key);
+        if (!prev || p.timestamp >= prev.timestamp) {
+          latestRecurringProByUser.set(key, { ...p, usdCents });
         }
+      }
+    }
+
+    for (const activeSub of latestRecurringProByUser.values()) {
+      if (activeSub.billingCycle === 'annual' || activeSub.plan.toLowerCase().includes('annual')) {
+        mrrUsdCents += Math.round((activeSub.usdCents || BILLING_PLANS.pro_annual.amountsMinor.USD) / 12);
+      } else {
+        mrrUsdCents += activeSub.usdCents || BILLING_PLANS.pro_monthly.monthlyEquivalentMinor.USD;
       }
     }
 
@@ -172,10 +191,14 @@ export async function POST(req: NextRequest) {
     };
 
     if (parsed.data.issueGatewayRefund && target.status !== 'refunded') {
+      const refundTargetId =
+        target.provider === 'stripe'
+          ? target.paymentIntentId || target.chargeId || target.invoiceId || target.id
+          : target.invoiceId || target.id;
       try {
         gatewayRefund = await issueProviderRefund({
           provider: target.provider,
-          invoiceId: target.invoiceId || target.id,
+          invoiceId: refundTargetId,
           amountMinor: target.amountCents,
         });
       } catch (gwErr) {

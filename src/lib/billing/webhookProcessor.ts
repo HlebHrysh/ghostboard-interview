@@ -11,9 +11,11 @@ import {
   BillingDatabaseUnavailableError,
   fulfillPaymentWebhook,
   revokePaymentByInvoiceOrUser,
+  updateUserSubscriptionCancelState,
   type FulfillWebhookResult,
 } from './paymentStore';
 import {
+  getIso4217CurrencyCode,
   normalizeCurrency,
   resolveBillingPlan,
   type BillingCurrency,
@@ -65,16 +67,13 @@ function parsePipeReference(reference?: string | null): {
   planId?: string;
   email?: string;
 } {
-  if (!reference) return {};
-  if (reference.includes('|')) {
-    const [, userId, planId, email] = reference.split('|');
-    return {
-      userId: userId || undefined,
-      planId: planId || undefined,
-      email: email || undefined,
-    };
-  }
-  return {};
+  if (!reference || !reference.includes('|')) return {};
+  const [, userId, planId, fourth] = reference.split('|');
+  return {
+    userId: userId || undefined,
+    planId: planId || undefined,
+    email: fourth && fourth.includes('@') ? fourth : undefined,
+  };
 }
 
 export async function processVerifiedWebhookRequest(params: {
@@ -224,6 +223,27 @@ export async function processVerifiedWebhookRequest(params: {
         pending?.interval,
       );
 
+      if (pending) {
+        const expectedCcy = getIso4217CurrencyCode(pending.currency);
+        const receivedAmount = mono.finalAmount ?? mono.amount ?? 0;
+        if (
+          receivedAmount < pending.amountMinor ||
+          (typeof mono.ccy === 'number' && mono.ccy !== expectedCcy)
+        ) {
+          logger.child({ component: 'monobankWebhook' }).warn('Monobank amount or currency mismatch', {
+            invoiceId: mono.invoiceId,
+            receivedAmount,
+            expectedAmount: pending.amountMinor,
+            receivedCcy: mono.ccy,
+            expectedCcy,
+          });
+          return NextResponse.json(
+            { error: 'Payment amount or currency mismatch' },
+            { status: 400 },
+          );
+        }
+      }
+
       result = await fulfillPaymentWebhook({
         provider: 'monobank',
         providerEventId: `mono:${mono.invoiceId}:success`,
@@ -248,9 +268,40 @@ export async function processVerifiedWebhookRequest(params: {
       const ls = parsed as LemonWebhookPayload;
       const eventName =
         ls.meta?.event_name || params.headers.get('x-event-name') || '';
-      const orderId = String(
-        ls.data?.id || ls.data?.attributes?.first_order_item?.order_id || '',
+      const attrs = ls.data?.attributes;
+      const canonicalOrderId = String(
+        attrs?.order_id ||
+          attrs?.first_order_item?.order_id ||
+          (ls.data?.type === 'orders' ? ls.data?.id : '') ||
+          ls.data?.id ||
+          '',
       );
+      const orderId = canonicalOrderId || String(ls.data?.id || '');
+      const subscriptionId =
+        ls.data?.type === 'subscriptions'
+          ? String(ls.data?.id || '')
+          : attrs?.subscription_id
+            ? String(attrs.subscription_id)
+            : null;
+      const custom = ls.meta?.custom_data || {};
+
+      if (eventName === 'subscription_cancelled') {
+        await updateUserSubscriptionCancelState({
+          userId: custom.user_id || null,
+          email: custom.email || attrs?.user_email || null,
+          provider: 'lemonsqueezy',
+          subscriptionId,
+          cancelAtPeriodEnd: true,
+          planExpiresAt: attrs?.ends_at ?? attrs?.renews_at ?? undefined,
+        });
+        return NextResponse.json({
+          received: true,
+          cancelAtPeriodEnd: true,
+          provider: 'lemonsqueezy',
+          eventName,
+          orderId,
+        });
+      }
 
       const paidEvents = new Set([
         'order_created',
@@ -260,15 +311,15 @@ export async function processVerifiedWebhookRequest(params: {
       const revokeEvents = new Set([
         'order_refunded',
         'subscription_expired',
-        'subscription_cancelled',
       ]);
 
       if (revokeEvents.has(eventName)) {
-        const custom = ls.meta?.custom_data || {};
         const rev = await revokePaymentByInvoiceOrUser({
           provider: 'lemonsqueezy',
           invoiceId: orderId || custom.reference || null,
-          email: custom.email || ls.data?.attributes?.user_email || null,
+          subscriptionId,
+          email: custom.email || attrs?.user_email || null,
+          userId: custom.user_id || null,
           reason: `lemonsqueezy_${eventName}`,
         });
         return NextResponse.json({
@@ -291,7 +342,6 @@ export async function processVerifiedWebhookRequest(params: {
         });
       }
 
-      const custom = ls.meta?.custom_data || {};
       const pending = await lookupPendingCheckout({
         invoiceId: orderId,
         reference: custom.reference,
@@ -301,15 +351,26 @@ export async function processVerifiedWebhookRequest(params: {
         (custom.interval as BillingInterval) || pending?.interval,
       );
 
-      const invoiceId = orderId || custom.reference || `ls_${Date.now()}`;
+      const isRenewal =
+        eventName === 'subscription_payment_success' &&
+        attrs?.billing_reason === 'renewal';
+      const invoiceId = isRenewal
+        ? String(ls.data?.id || orderId || `ls_ren_${Date.now()}`)
+        : orderId || custom.reference || `ls_${Date.now()}`;
+      // Share canonical idempotency key across order_created / subscription_created / initial subscription_payment_success
+      const canonicalEventId = isRenewal
+        ? `ls:inv:${invoiceId}`
+        : `ls:order:${invoiceId}`;
+
       result = await fulfillPaymentWebhook({
         provider: 'lemonsqueezy',
-        providerEventId: `ls:${eventName}:${invoiceId}`,
+        providerEventId: canonicalEventId,
         invoiceId,
+        subscriptionId,
         userId: custom.user_id || pending?.userId || null,
         email:
           custom.email ||
-          ls.data?.attributes?.user_email ||
+          attrs?.user_email ||
           pending?.email ||
           null,
         planId: custom.plan_id || planDef.id,
@@ -322,15 +383,15 @@ export async function processVerifiedWebhookRequest(params: {
           pending?.interval ||
           planDef.interval,
         amountMinor:
-          ls.data?.attributes?.total ??
+          attrs?.total ??
           pending?.amountMinor ??
           planDef.amountsMinor.USD,
         currency: normalizeCurrency(
-          ls.data?.attributes?.currency || custom.currency || pending?.currency || 'USD',
+          attrs?.currency || custom.currency || pending?.currency || 'USD',
         ),
         signatureStatus: 'verified_hmac',
         reference: custom.reference || pending?.reference || null,
-        explicitExpiresAt: ls.data?.attributes?.renews_at ?? undefined,
+        explicitExpiresAt: attrs?.renews_at ?? undefined,
       });
     } else if (provider === 'stripe') {
       const evt = parsed as {
@@ -346,6 +407,7 @@ export async function processVerifiedWebhookRequest(params: {
       ]);
       const revokeTypes = new Set([
         'charge.refunded',
+        'charge.dispute.created',
         'customer.subscription.deleted',
       ]);
 
@@ -367,16 +429,65 @@ export async function processVerifiedWebhookRequest(params: {
         });
       }
 
-      const subUpdateObj = (evt.data?.object || {}) as { status?: string };
-      const shouldRevokeSubUpdate =
-        eventType === 'customer.subscription.updated' &&
-        typeof subUpdateObj.status === 'string' &&
-        ['canceled', 'unpaid', 'incomplete_expired', 'past_due'].includes(subUpdateObj.status);
+      if (eventType === 'customer.subscription.updated') {
+        const subObj = (evt.data?.object || {}) as {
+          id?: string;
+          status?: string;
+          customer?: string | null;
+          cancel_at_period_end?: boolean;
+          current_period_end?: number;
+          metadata?: Record<string, string>;
+        };
+        const stripeCustomerId = typeof subObj.customer === 'string' ? subObj.customer : null;
+        const subStatus = typeof subObj.status === 'string' ? subObj.status : '';
+        // Never revoke immediately on transient 'past_due'; allow Stripe Smart Retries to recover
+        if (['canceled', 'unpaid', 'incomplete_expired'].includes(subStatus)) {
+          const rev = await revokePaymentByInvoiceOrUser({
+            provider: 'stripe',
+            providerEventId: evt.id || null,
+            subscriptionId: subObj.id || null,
+            userId: subObj.metadata?.userId || null,
+            stripeCustomerId,
+            email: subObj.metadata?.userEmail || null,
+            reason: `stripe_subscription_${subStatus}`,
+          });
+          return NextResponse.json({
+            received: true,
+            revoked: rev.revoked,
+            provider: 'stripe',
+            eventType,
+            userId: rev.userId,
+          });
+        }
 
-      if (revokeTypes.has(eventType) || shouldRevokeSubUpdate) {
+        const periodEndIso =
+          typeof subObj.current_period_end === 'number'
+            ? new Date(subObj.current_period_end * 1000).toISOString()
+            : undefined;
+        await updateUserSubscriptionCancelState({
+          userId: subObj.metadata?.userId || null,
+          stripeCustomerId,
+          email: subObj.metadata?.userEmail || null,
+          provider: 'stripe',
+          subscriptionId: subObj.id || null,
+          cancelAtPeriodEnd: Boolean(subObj.cancel_at_period_end),
+          ...(periodEndIso ? { planExpiresAt: periodEndIso } : {}),
+        });
+        return NextResponse.json({
+          received: true,
+          provider: 'stripe',
+          eventType,
+          cancelAtPeriodEnd: Boolean(subObj.cancel_at_period_end),
+          status: subStatus,
+        });
+      }
+
+      if (revokeTypes.has(eventType)) {
         const obj = (evt.data?.object || {}) as {
           id?: string;
           payment_intent?: string;
+          charge?: string;
+          invoice?: string;
           customer?: string | null;
           customer_email?: string;
           receipt_email?: string;
@@ -385,21 +496,46 @@ export async function processVerifiedWebhookRequest(params: {
           status?: string;
         };
         const stripeCustomerId = typeof obj.customer === 'string' ? obj.customer : null;
+        const isDispute = eventType === 'charge.dispute.created';
+        const isChargeEvent = eventType === 'charge.refunded' || isDispute;
+        const chargeId =
+          eventType === 'charge.refunded'
+            ? obj.id || null
+            : typeof obj.charge === 'string'
+              ? obj.charge
+              : null;
+        const paymentIntentId =
+          typeof obj.payment_intent === 'string' ? obj.payment_intent : null;
+        const invoiceIdForLookup =
+          (typeof obj.invoice === 'string' ? obj.invoice : null) ||
+          chargeId ||
+          paymentIntentId ||
+          (eventType === 'customer.subscription.deleted' ? null : obj.id) ||
+          obj.metadata?.reference ||
+          null;
+
         const rev = await revokePaymentByInvoiceOrUser({
           provider: 'stripe',
           providerEventId: evt.id || null,
           userId: obj.metadata?.userId || null,
           stripeCustomerId,
-          invoiceId: obj.id || obj.payment_intent || obj.metadata?.reference || null,
+          invoiceId: invoiceIdForLookup,
+          paymentIntentId,
+          chargeId,
+          subscriptionId:
+            eventType === 'customer.subscription.deleted' ? obj.id || null : null,
           email:
             obj.customer_email ||
             obj.receipt_email ||
             obj.billing_details?.email ||
             obj.metadata?.userEmail ||
             null,
-          reason: shouldRevokeSubUpdate
-            ? `stripe_subscription_${obj.status}`
-            : `stripe_${eventType}`,
+          status: isDispute ? 'disputed' : 'refunded',
+          reason: isDispute
+            ? 'stripe_charge_dispute_created'
+            : isChargeEvent
+              ? 'stripe_charge_refunded'
+              : `stripe_${eventType}`,
         });
         return NextResponse.json({
           received: true,
@@ -421,6 +557,11 @@ export async function processVerifiedWebhookRequest(params: {
 
       const obj = (evt.data?.object || {}) as {
         id?: string;
+        mode?: string;
+        invoice?: string | null;
+        subscription?: string | null;
+        payment_intent?: string | null;
+        charge?: string | null;
         client_reference_id?: string;
         customer?: string | null;
         customer_email?: string;
@@ -430,6 +571,8 @@ export async function processVerifiedWebhookRequest(params: {
         amount_paid?: number;
         currency?: string;
         metadata?: Record<string, string>;
+        subscription_details?: { metadata?: Record<string, string> };
+        parent?: { subscription_details?: { metadata?: Record<string, string> } };
       };
 
       if (
@@ -447,30 +590,61 @@ export async function processVerifiedWebhookRequest(params: {
         });
       }
 
-      const meta = obj.metadata || {};
-      const invoiceId = obj.id || evt.id || `stripe_${Date.now()}`;
+      const meta = {
+        ...(obj.parent?.subscription_details?.metadata || {}),
+        ...(obj.subscription_details?.metadata || {}),
+        ...(obj.metadata || {}),
+      };
+
+      const isInvoiceEvent =
+        eventType === 'invoice.paid' || eventType === 'invoice.payment_succeeded';
+      const linkedInvoiceId =
+        typeof obj.invoice === 'string' && obj.invoice ? obj.invoice : null;
+
+      // Unify checkout.session.completed (mode=subscription) + invoice.paid + invoice.payment_succeeded
+      // under ONE canonical invoice key (`stripe:inv:<in_...>`) so DB/cache never double-log.
+      const canonicalInvoiceId = isInvoiceEvent
+        ? obj.id || evt.id || `stripe_inv_${Date.now()}`
+        : linkedInvoiceId || obj.id || evt.id || `stripe_cs_${Date.now()}`;
+      const canonicalEventId =
+        isInvoiceEvent || linkedInvoiceId
+          ? `stripe:inv:${canonicalInvoiceId}`
+          : `stripe:cs:${canonicalInvoiceId}`;
+
       const pending = await lookupPendingCheckout({
-        invoiceId,
+        invoiceId: obj.id || canonicalInvoiceId,
         reference: meta.reference,
       });
+      const parsedRef = parsePipeReference(meta.reference);
       const planDef = resolveBillingPlan(
-        meta.planId || meta.targetPlan || pending?.planId,
+        meta.planId || parsedRef.planId || meta.targetPlan || pending?.planId,
         (meta.billingCycle as BillingInterval) || pending?.interval,
       );
 
       result = await fulfillPaymentWebhook({
         provider: 'stripe',
-        providerEventId: evt.id || `stripe:${invoiceId}`,
-        invoiceId,
+        providerEventId: canonicalEventId,
+        invoiceId: canonicalInvoiceId,
+        paymentIntentId:
+          typeof obj.payment_intent === 'string' ? obj.payment_intent : null,
+        chargeId: typeof obj.charge === 'string' ? obj.charge : null,
+        subscriptionId:
+          typeof obj.subscription === 'string' ? obj.subscription : null,
         stripeCustomerId: typeof obj.customer === 'string' ? obj.customer : null,
-        userId: obj.client_reference_id || meta.userId || pending?.userId || null,
+        userId:
+          obj.client_reference_id ||
+          meta.userId ||
+          parsedRef.userId ||
+          pending?.userId ||
+          null,
         email:
           obj.customer_email ||
           obj.customer_details?.email ||
           meta.userEmail ||
+          parsedRef.email ||
           pending?.email ||
           null,
-        planId: meta.planId || planDef.id,
+        planId: meta.planId || parsedRef.planId || planDef.id,
         targetPlan:
           (meta.targetPlan === 'lifetime' ? 'lifetime' : meta.targetPlan === 'pro' ? 'pro' : null) ||
           pending?.targetPlan ||
@@ -492,6 +666,24 @@ export async function processVerifiedWebhookRequest(params: {
       });
     } else if (provider === 'sandbox') {
       const sbx = parsed as SandboxWebhookPayload;
+      if (sbx.status === 'refunded') {
+        const rev = await revokePaymentByInvoiceOrUser({
+          provider: 'sandbox',
+          providerEventId: sbx.eventId || null,
+          invoiceId: sbx.invoiceId,
+          userId: sbx.userId,
+          email: sbx.email,
+          reason: 'sandbox_refunded',
+        });
+        return NextResponse.json({
+          received: true,
+          revoked: rev.revoked,
+          provider: 'sandbox',
+          status: sbx.status,
+          invoiceId: sbx.invoiceId,
+          userId: rev.userId,
+        });
+      }
       if (sbx.status !== 'paid' || sbx.threeDsStatus !== 'authenticated') {
         return NextResponse.json({
           received: true,

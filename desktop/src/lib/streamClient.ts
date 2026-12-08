@@ -92,6 +92,56 @@ export interface StreamOptions extends StreamCallbacks {
   authToken?: string | null;
 }
 
+export class DesktopApiAuthError extends Error {
+  public readonly status: 401 | 403;
+  public readonly code: string;
+  public readonly upgradeRequired: boolean;
+
+  constructor(message: string, status: 401 | 403, code?: string, upgradeRequired?: boolean) {
+    super(message);
+    this.name = 'DesktopApiAuthError';
+    this.status = status;
+    this.code = code || (status === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN');
+    this.upgradeRequired = upgradeRequired ?? (status === 403 && this.code !== 'ACCOUNT_SUSPENDED');
+  }
+}
+
+export function buildDesktopApiAuthError(status: 401 | 403, bodyText: string): DesktopApiAuthError {
+  let code = status === 401 ? 'UNAUTHORIZED' : 'FORBIDDEN';
+  let serverMsg = '';
+  try {
+    const parsed = JSON.parse(bodyText) as { code?: string; error?: string; message?: string };
+    if (typeof parsed.code === 'string' && parsed.code.trim()) {
+      code = parsed.code.trim();
+    }
+    serverMsg = parsed.error || parsed.message || '';
+  } catch {
+    serverMsg = bodyText.slice(0, 180).trim();
+  }
+
+  const upgradeRequired =
+    code === 'TRIAL_LIMIT_REACHED' ||
+    code === 'TIER_REQUIRED' ||
+    (status === 403 && code !== 'ACCOUNT_SUSPENDED');
+
+  let friendlyMessage = serverMsg;
+  if (!friendlyMessage) {
+    if (code === 'TRIAL_LIMIT_REACHED') {
+      friendlyMessage = 'Тріал-ліміт вичерпано. Перейдіть на Pro на ghostboard.ai/pricing.';
+    } else if (code === 'TIER_REQUIRED') {
+      friendlyMessage = 'Потрібен тариф Pro для цієї функції. Оновіть план на ghostboard.ai/pricing.';
+    } else if (code === 'ACCOUNT_SUSPENDED') {
+      friendlyMessage = 'Доступ до акаунта призупинено. Зверніться до підтримки Ghostboard.';
+    } else if (status === 401) {
+      friendlyMessage = 'Потрібен вхід: сесія Ghostboard недійсна. Увійдіть в Офісі.';
+    } else {
+      friendlyMessage = 'Доступ обмежено. Перевірте статус підписки Ghostboard Pro.';
+    }
+  }
+
+  return new DesktopApiAuthError(friendlyMessage, status, code, upgradeRequired);
+}
+
 /**
  * Strips partial delimiters (e.g. <, <<, <<<, <<<META: ..., <<<PHASE_1:H, <<<PHASE_2:PILL, <<<PHASE_3:DEEP, <<<END)
  * and sentinels ([DONE], <<<END>>>) that occur at the trailing end of a streaming buffer chunk before they fully arrive.
@@ -398,6 +448,14 @@ export class DualStreamClient {
         response = null;
       }
 
+      if (response && (response.status === 401 || response.status === 403)) {
+        const bodyText = await response.text().catch(() => '');
+        const authErr = buildDesktopApiAuthError(response.status as 401 | 403, bodyText);
+        this.isStreaming = false;
+        callbacks.onError?.(authErr);
+        throw authErr;
+      }
+
       if (!response || !response.ok || !response.body) {
         if (this.aborted || abortController.signal.aborted) {
           throw new Error('Stream aborted by user action');
@@ -453,11 +511,33 @@ export class DualStreamClient {
 
         if (eventName === 'error') {
           let errMsg = 'SSE Stream Error';
+          let errCode = '';
+          let errStatus: number | undefined;
           try {
-            const parsed = JSON.parse(dataStr);
-            errMsg = parsed.error || errMsg;
+            const parsed = JSON.parse(dataStr) as {
+              error?: string;
+              message?: string;
+              code?: string;
+              status?: number;
+            };
+            errMsg = parsed.error || parsed.message || errMsg;
+            errCode = parsed.code || '';
+            errStatus = typeof parsed.status === 'number' ? parsed.status : undefined;
           } catch {
             errMsg = dataStr || errMsg;
+          }
+          if (
+            errStatus === 401 ||
+            errStatus === 403 ||
+            errCode === 'TRIAL_LIMIT_REACHED' ||
+            errCode === 'TIER_REQUIRED' ||
+            errCode === 'ACCOUNT_SUSPENDED'
+          ) {
+            const resolvedStatus: 401 | 403 = errStatus === 401 ? 401 : 403;
+            const authErr = new DesktopApiAuthError(errMsg, resolvedStatus, errCode || undefined);
+            this.isStreaming = false;
+            callbacks.onError?.(authErr);
+            throw authErr;
           }
           throw new Error(errMsg);
         }
@@ -572,6 +652,10 @@ export class DualStreamClient {
       callbacks.onComplete?.(finalOutput);
       return finalOutput;
     } catch (err: unknown) {
+      if (err instanceof DesktopApiAuthError) {
+        this.isStreaming = false;
+        throw err;
+      }
       const errMsg = err instanceof Error ? err.message : String(err);
       if (this.aborted || abortController.signal.aborted || errMsg.includes('aborted')) {
         this.isStreaming = false;

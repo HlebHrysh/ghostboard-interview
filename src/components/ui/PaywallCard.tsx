@@ -14,6 +14,7 @@ import {
 
 interface PaywallCardProps {
   variant?: PaywallVariant;
+  featureKey?: 'copilot' | 'arena';
   title?: string;
   description?: string;
   badge?: string;
@@ -25,6 +26,7 @@ interface PaywallCardProps {
 
 export const PaywallCard: React.FC<PaywallCardProps> = ({
   variant,
+  featureKey,
   title,
   description,
   badge,
@@ -35,8 +37,10 @@ export const PaywallCard: React.FC<PaywallCardProps> = ({
 }) => {
   const { locale } = useLocale();
   const labels = getSystemPagesI18n(locale).paywallCard;
+  const effectiveVariant: PaywallVariant | undefined =
+    variant ?? (featureKey === 'arena' ? 'arena' : featureKey === 'copilot' ? 'trial' : undefined);
   const resolved = resolvePaywallCopy(locale, {
-    variant,
+    variant: effectiveVariant,
     title,
     description,
     badge,

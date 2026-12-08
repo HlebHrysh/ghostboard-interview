@@ -24,6 +24,7 @@ export interface DeepgramLiveOptions {
   customKeyterms?: string | string[];
   customStackOrCv?: string | string[];
   keyterms?: string[] | string;
+  maxReconnectAttempts?: number;
   onTranscript?: DeepgramTranscriptHandler;
   onUtteranceEnd?: () => void;
   onError?: (err: Error | unknown) => void;
@@ -355,6 +356,7 @@ export class DeepgramLiveClient {
   // 1. Bounded ring buffer holding up to 4 seconds (~60 chunks) of 16kHz PCM audio captured while WS is connecting/reconnecting
   private pendingAudioQueue: ArrayBuffer[] = [];
   public static readonly MAX_BUFFERED_CHUNKS = 60;
+  public static readonly MAX_RECONNECT_ATTEMPTS = 8;
 
   constructor(options?: DeepgramLiveOptions) {
     if (options) {
@@ -395,6 +397,10 @@ export class DeepgramLiveClient {
 
   private sendDiag(msg: string) {
     try {
+      const maxAttempts =
+        this.options?.maxReconnectAttempts ?? DeepgramLiveClient.MAX_RECONNECT_ATTEMPTS;
+      if (typeof document !== 'undefined' && document.hidden) return;
+      if (this.reconnectAttempts > maxAttempts) return;
       if (typeof window !== 'undefined') {
         fetch('/api/ai/interview-sync', {
           method: 'POST',
@@ -913,13 +919,40 @@ export class DeepgramLiveClient {
   private scheduleReconnect(): void {
     if (!this.isRunning || this.isReconnecting) return;
 
+    const maxAttempts =
+      this.options?.maxReconnectAttempts ?? DeepgramLiveClient.MAX_RECONNECT_ATTEMPTS;
+    if (this.reconnectAttempts >= maxAttempts) {
+      console.warn(
+        `[Deepgram] Max reconnect attempts (${maxAttempts}) reached. Stopping reconnect loop.`
+      );
+      this.isRunning = false;
+      this.isReconnecting = false;
+      if (this.reconnectTimer) {
+        clearTimeout(this.reconnectTimer);
+        this.reconnectTimer = null;
+      }
+      this.options?.onStatusChange?.('closed');
+      this.options?.onStateChange?.('disconnected');
+      this.options?.onError?.(new Error('Max Deepgram reconnect attempts reached'));
+      return;
+    }
+
+    if (typeof document !== 'undefined' && document.hidden && this.reconnectAttempts >= 3) {
+      console.warn('[Deepgram] Background tab reconnect cap reached; pausing reconnection.');
+      this.isRunning = false;
+      this.isReconnecting = false;
+      this.options?.onStatusChange?.('closed');
+      this.options?.onStateChange?.('disconnected');
+      return;
+    }
+
     this.isReconnecting = true;
     this.reconnectAttempts++;
 
-    // Infinite exponential backoff with jitter (max base: 30s)
+    // Bounded exponential backoff with jitter (max base: 30s)
     const base = Math.min(30_000, 500 * Math.pow(2, Math.min(this.reconnectAttempts, 6)));
     const delay = base / 2 + Math.random() * (base / 2);
-    console.log(`[Deepgram] Auto-reconnecting in ${Math.round(delay)}ms (attempt ${this.reconnectAttempts})...`);
+    console.log(`[Deepgram] Auto-reconnecting in ${Math.round(delay)}ms (attempt ${this.reconnectAttempts}/${maxAttempts})...`);
     this.options?.onStatusChange?.('reconnecting');
     this.options?.onStateChange?.('reconnecting');
 

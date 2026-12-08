@@ -1,4 +1,9 @@
 import type { SupportedLocale } from './geoLang';
+import { BILLING_PLANS, FREE_TIER_QUOTAS, formatMoney } from './billing/plans';
+
+const PRO_PRICE_USD = formatMoney(BILLING_PLANS.pro_monthly.amountsMinor.USD, 'USD');
+const PRO_PRICE_NUM = String(Math.round(BILLING_PLANS.pro_monthly.amountsMinor.USD / 100));
+const FREE_MIN = String(FREE_TIER_QUOTAS.sessionMinutes);
 
 export interface SoundcheckModalI18n {
   badge: string;
@@ -191,17 +196,17 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "transcriptionPlaceholder": "Тут зʼявиться розпізнаний текст у реальному часі..."
     },
     "trial": {
-      "badge": "Free Trial · Ліміт 15 хвилин",
+      "badge": `Free Trial · Ліміт ${FREE_MIN} хвилин`,
       "title": "Час безкоштовного тесту вичерпано",
-      "desc": "Безкоштовний тариф обмежено 15 хвилинами для запобігання перевантаження безкоштовних квот Gemini та Deepgram. У тарифі Pro час сесій не обмежений.",
+      "desc": `Безкоштовний тариф обмежено ${FREE_MIN} хвилинами для стабільної роботи квот Gemini та Deepgram. У тарифі Pro час сесій не обмежений.`,
       "freeLabel": "Безкоштовний тариф:",
-      "freeValue": "макс. 15 хвилин / сесія",
-      "proLabel": "Тариф Pro ($15/міс):",
+      "freeValue": `макс. ${FREE_MIN} хвилин / сесія`,
+      "proLabel": `Тариф Pro (${PRO_PRICE_USD}/міс):`,
       "proValue": "БЕЗЛІМІТНО",
       "benefit1": "Неперервна співбесіда будь-якої тривалості (1–2+ години)",
       "benefit2": "Пріоритетний виділений канал Gemini 3.8 Flash",
       "benefit3": "Screen & Code OCR [F9] + HUD телесуфлер на планшет",
-      "upgradeBtn": "Отримати Pro Pass ($15/міс) →",
+      "upgradeBtn": `Отримати Pro Pass (${PRO_PRICE_USD}/міс) →`,
       "demoBtn": "Протестувати Pro без ліміту (1-Click Demo)",
       "stayFree": "Залишитися на Free"
     },
@@ -268,9 +273,9 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "escBadge": "Esc для виходу"
     },
     "footer": {
-      "tagline": "AI-телесуфлер та коуч для технічних інтерв'ю",
-      "desc": "AI-телесуфлер у реальному часі та персональний коуч для технічних інтерв'ю і щоденних стендапів. Допомагає подолати мовний бар'єр, зняти хвилювання та структурувати відповіді.",
-      "ramBadge": "Звук обробляється виключно в оперативній памʼяті (RAM-only)",
+      "tagline": "AI-асистент і телесуфлер для технічних інтерв'ю та онлайн-зустрічей",
+      "desc": "AI-асистент і телесуфлер у реальному часі для технічних інтерв'ю та онлайн-зустрічей. Допомагає подолати мовний бар'єр і структурувати відповіді без зайвого стресу.",
+      "ramBadge": "Потокове аудіо в RAM · Зашифрована синхронізація акаунта",
       "ecoTitle": "Екосистема",
       "featLink": "Можливості платформи",
       "pricingLink": "Тарифи та Pro-допуск",
@@ -325,17 +330,17 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "transcriptionPlaceholder": "Live transcribed text will appear here in real time..."
     },
     "trial": {
-      "badge": "Free Trial · 15-Minute Limit",
+      "badge": `Free Trial · ${FREE_MIN}-Minute Limit`,
       "title": "Free Trial Time Expired",
-      "desc": "The free tier is capped at 15 minutes to prevent overloading Gemini & Deepgram free quotas. With Pro Pass, interview sessions are completely unlimited.",
+      "desc": `The free tier is capped at ${FREE_MIN} minutes to keep Gemini & Deepgram edge lanes responsive. With Pro Pass, interview sessions are completely unlimited.`,
       "freeLabel": "Free Trial:",
-      "freeValue": "max. 15 min / session",
-      "proLabel": "Pro Pass ($15/mo):",
+      "freeValue": `max. ${FREE_MIN} min / session`,
+      "proLabel": `Pro Pass (${PRO_PRICE_USD}/mo):`,
       "proValue": "UNLIMITED",
       "benefit1": "Uninterrupted interviews of any duration (1–2+ hours)",
       "benefit2": "Priority dedicated Gemini 3.8 Flash low-latency pipeline",
       "benefit3": "Screen & Code OCR [F9] + dual-screen tablet teleprompter",
-      "upgradeBtn": "Get Pro Pass ($15/mo) →",
+      "upgradeBtn": `Get Pro Pass (${PRO_PRICE_USD}/mo) →`,
       "demoBtn": "Test Pro without limits (1-Click Demo)",
       "stayFree": "Stay on Free"
     },
@@ -402,9 +407,9 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "escBadge": "Esc to exit"
     },
     "footer": {
-      "tagline": "AI Real-Time Teleprompter & Live Performance Coach",
-      "desc": "AI-powered real-time teleprompter and live performance coach for technical interviews and daily standups. Built to overcome language barriers, eliminate anxiety, and structure responses.",
-      "ramBadge": "Audio processed strictly in memory (RAM-only)",
+      "tagline": "AI Assistant & Teleprompter for Technical Interviews & Online Meetings",
+      "desc": "Real-time AI assistant and teleprompter for technical interviews and online meetings. Built to remove language barriers and structure crisp engineering answers.",
+      "ramBadge": "RAM-only live audio · Encrypted account & profile sync",
       "ecoTitle": "Ecosystem",
       "featLink": "Platform Capabilities",
       "pricingLink": "Pricing & Pro Pass",
@@ -459,17 +464,17 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "transcriptionPlaceholder": "Tutaj pojawi się transkrypcja w czasie rzeczywistym..."
     },
     "trial": {
-      "badge": "Free Trial · Limit 15 minut",
+      "badge": `Free Trial · Limit ${FREE_MIN} minut`,
       "title": "Czas darmowego testu wyczerpany",
-      "desc": "Darmowy plan jest ograniczony do 15 minut, aby zapobiec przeciążeniu limitów Gemini i Deepgram. W planie Pro czas sesji jest nieograniczony.",
+      "desc": `Darmowy plan jest ograniczony do ${FREE_MIN} minut na sesję. W planie Pro czas sesji jest nieograniczony.`,
       "freeLabel": "Darmowy plan:",
-      "freeValue": "maks. 15 minut / sesja",
-      "proLabel": "Plan Pro ($15/mies.):",
+      "freeValue": `maks. ${FREE_MIN} minut / sesja`,
+      "proLabel": `Plan Pro (${PRO_PRICE_USD}/mies.):`,
       "proValue": "BEZ LIMITU",
       "benefit1": "Nieprzerwana rozmowa o dowolnej długości (1–2+ godziny)",
       "benefit2": "Priorytetowy dedykowany kanał Gemini 3.8 Flash",
       "benefit3": "Screen & Code OCR [F9] + teleprompter na tablet",
-      "upgradeBtn": "Zdobądź Pro Pass ($15/mies.) →",
+      "upgradeBtn": `Zdobądź Pro Pass (${PRO_PRICE_USD}/mies.) →`,
       "demoBtn": "Przetestuj Pro bez limitu (1-Click Demo)",
       "stayFree": "Pozostań na Free"
     },
@@ -536,9 +541,9 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "escBadge": "Esc aby wyjść"
     },
     "footer": {
-      "tagline": "Teleprompter AI i trener rozmów technicznych",
-      "desc": "Teleprompter AI w czasie rzeczywistym i osobisty trener. Pomaga pokonać barierę językową, zredukować stres i ustrukturyzować odpowiedzi na rozmowach i standupach.",
-      "ramBadge": "Dźwięk przetwarzany wyłącznie w pamięci RAM",
+      "tagline": "Teleprompter AI i osobisty trener rozmów technicznych",
+      "desc": "Teleprompter AI w czasie rzeczywistym i osobisty trener do rozmów technicznych i codziennych standupów. Pomaga pokonać barierę językową i ustrukturyzować odpowiedzi.",
+      "ramBadge": "Audio przetwarzane wyłącznie w pamięci RAM · Szyfrowana synchronizacja",
       "ecoTitle": "Ekosystem",
       "featLink": "Możliwości platformy",
       "pricingLink": "Cennik i Pro Pass",
@@ -593,17 +598,17 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "transcriptionPlaceholder": "Live transkribierter Text erscheint hier in Echtzeit..."
     },
     "trial": {
-      "badge": "Kostenlose Testversion · 15-Minuten-Limit",
+      "badge": `Kostenlose Testversion · ${FREE_MIN}-Minuten-Limit`,
       "title": "Testzeit abgelaufen",
-      "desc": "Die Testphase ist auf 15 Minuten begrenzt, um die Kontingente zu schonen. Mit Pro Pass sind Interviewsitzungen zeitlich unbegrenzt.",
+      "desc": `Die Testphase ist auf ${FREE_MIN} Minuten begrenzt, um die Kontingente zu schonen. Mit Pro Pass sind Interviewsitzungen zeitlich unbegrenzt.`,
       "freeLabel": "Kostenloser Tarif:",
-      "freeValue": "max. 15 Min. / Sitzung",
-      "proLabel": "Pro Pass (15 $/Monat):",
+      "freeValue": `max. ${FREE_MIN} Min. / Sitzung`,
+      "proLabel": `Pro Pass (${PRO_PRICE_NUM} $/Monat):`,
       "proValue": "UNBEGRENZT",
       "benefit1": "Unterbrechungsfreie Interviews jeder Dauer (1–2+ Stunden)",
       "benefit2": "Priorisierte Gemini 3.8 Flash Pipeline mit niedriger Latenz",
       "benefit3": "Screen & Code OCR [F9] + Tablet-Teleprompter",
-      "upgradeBtn": "Pro Pass sichern (15 $/Monat) →",
+      "upgradeBtn": `Pro Pass sichern (${PRO_PRICE_NUM} $/Monat) →`,
       "demoBtn": "Pro unbegrenzt testen (1-Click Demo)",
       "stayFree": "Bei Free bleiben"
     },
@@ -672,7 +677,7 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
     "footer": {
       "tagline": "KI-Teleprompter & Live-Performance-Coach",
       "desc": "KI-gestützter Echtzeit-Teleprompter & Live-Coach für technische Interviews und Daily Standups. Entwickelt, um Sprachbarrieren abzubauen und Nervosität zu lindern.",
-      "ramBadge": "Audioverarbeitung ausschließlich im Arbeitsspeicher (RAM-only)",
+      "ramBadge": "Audio im RAM · Verschlüsselte Kontosynchronisation",
       "ecoTitle": "Ökosystem",
       "featLink": "Funktionen & Features",
       "pricingLink": "Preise & Pro Pass",
@@ -727,17 +732,17 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "transcriptionPlaceholder": "Le texte transcrit en direct apparaîtra ici en temps réel..."
     },
     "trial": {
-      "badge": "Essai gratuit · Limite 15 minutes",
+      "badge": `Essai gratuit · Limite ${FREE_MIN} minutes`,
       "title": "Temps d'essai gratuit écoulé",
-      "desc": "L'offre gratuite est limitée à 15 minutes pour préserver les quotas Gemini et Deepgram. Avec le Pro Pass, les sessions d'entretien sont illimitées.",
+      "desc": `L'offre gratuite est limitée à ${FREE_MIN} minutes par session. Avec le Pro Pass, les sessions d'entretien sont illimitées.`,
       "freeLabel": "Forfait Gratuit :",
-      "freeValue": "max. 15 min / session",
-      "proLabel": "Pass Pro (15 $/mois) :",
+      "freeValue": `max. ${FREE_MIN} min / session`,
+      "proLabel": `Pass Pro (${PRO_PRICE_USD}/mois) :`,
       "proValue": "ILLIMITÉ",
       "benefit1": "Entretiens ininterrompus de toute durée (1–2+ heures)",
       "benefit2": "Canal dédié prioritaire Gemini 3.8 Flash à faible latence",
       "benefit3": "Screen & Code OCR [F9] + prompteur tablette double écran",
-      "upgradeBtn": "Obtenir le Pro Pass (15 $/mois) →",
+      "upgradeBtn": `Obtenir le Pro Pass (${PRO_PRICE_USD}/mois) →`,
       "demoBtn": "Tester Pro sans limite (Démo 1-Click)",
       "stayFree": "Rester sur Free"
     },
@@ -806,7 +811,7 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
     "footer": {
       "tagline": "Téléprompteur IA et coach de performance en direct",
       "desc": "Téléprompteur IA en temps réel et coach de performance pour entretiens et standups. Conçu pour surmonter la barrière de la langue, éliminer le stress et structurer vos réponses.",
-      "ramBadge": "Traitement audio exclusivement en mémoire vive (RAM-only)",
+      "ramBadge": "Audio en RAM uniquement · Synchronisation chiffrée",
       "ecoTitle": "Écosystème",
       "featLink": "Fonctionnalités",
       "pricingLink": "Tarifs & Pro Pass",
@@ -861,17 +866,17 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "transcriptionPlaceholder": "El texto transcrito en vivo aparecerá aquí en tiempo real..."
     },
     "trial": {
-      "badge": "Prueba gratuita · Límite de 15 minutos",
+      "badge": `Prueba gratuita · Límite de ${FREE_MIN} minutos`,
       "title": "Tiempo de prueba agotado",
-      "desc": "El plan gratuito está limitado a 15 minutos para proteger las cuotas de Gemini y Deepgram. Con el Pro Pass, las sesiones son ilimitadas.",
+      "desc": `El plan gratuito está limitado a ${FREE_MIN} minutos por sesión. Con el Pro Pass, las sesiones son ilimitadas.`,
       "freeLabel": "Plan Gratuito:",
-      "freeValue": "máx. 15 min / sesión",
-      "proLabel": "Pase Pro ($15/mes):",
+      "freeValue": `máx. ${FREE_MIN} min / sesión`,
+      "proLabel": `Pase Pro (${PRO_PRICE_USD}/mes):`,
       "proValue": "ILIMITADO",
       "benefit1": "Entrevistas ininterrumpidas de cualquier duración (1–2+ horas)",
       "benefit2": "Canal dedicado de Gemini 3.8 Flash de mínima latencia",
       "benefit3": "Screen & Code OCR [F9] + teleprompter para tablet",
-      "upgradeBtn": "Obtener Pro Pass ($15/mes) →",
+      "upgradeBtn": `Obtener Pro Pass (${PRO_PRICE_USD}/mes) →`,
       "demoBtn": "Probar Pro sin límites (Demo 1-Click)",
       "stayFree": "Permanecer en Free"
     },
@@ -939,8 +944,8 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
     },
     "footer": {
       "tagline": "Teleprompter de IA y coach de rendimiento en vivo",
-      "desc": "Teleprompter de IA en tiempo real y coach de rendimiento para entrevistas técnicas y standups diarios. Creado para superar la barrera del idioma y reducir la ansiedad.",
-      "ramBadge": "Audio procesado exclusivamente en memoria RAM (RAM-only)",
+      "desc": "Teleprompter de IA en tiempo real y asistente de entrevista para reuniones técnicas y standups diarios. Diseñado para superar la barrera del idioma y estructurar respuestas.",
+      "ramBadge": "Audio en RAM exclusivamente · Sincronización cifrada",
       "ecoTitle": "Ecosistema",
       "featLink": "Capacidades de la plataforma",
       "pricingLink": "Precios y Pro Pass",
@@ -995,17 +1000,17 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "transcriptionPlaceholder": "O texto transcrito ao vivo aparecerá aqui em tempo real..."
     },
     "trial": {
-      "badge": "Teste Grátis · Limite de 15 minutos",
+      "badge": `Teste Grátis · Limite de ${FREE_MIN} minutos`,
       "title": "Tempo de teste gratuito esgotado",
-      "desc": "O plano gratuito é limitado a 15 minutos para preservar as cotas do Gemini e Deepgram. Com o Pro Pass, as sessões de entrevista são ilimitadas.",
+      "desc": `O plano gratuito é limitado a ${FREE_MIN} minutos por sessão. Com o Pro Pass, as sessões de entrevista são ilimitadas.`,
       "freeLabel": "Plano Gratuito:",
-      "freeValue": "máx. 15 min / sessão",
-      "proLabel": "Passe Pro ($15/mês):",
+      "freeValue": `máx. ${FREE_MIN} min / sessão`,
+      "proLabel": `Passe Pro (${PRO_PRICE_USD}/mês):`,
       "proValue": "ILIMITADO",
       "benefit1": "Entrevistas contínuas de qualquer duração (1–2+ horas)",
       "benefit2": "Canal dedicado e prioritário Gemini 3.8 Flash",
       "benefit3": "Screen & Code OCR [F9] + teleprompter para tablet",
-      "upgradeBtn": "Adquirir Pro Pass ($15/mês) →",
+      "upgradeBtn": `Adquirir Pro Pass (${PRO_PRICE_USD}/mês) →`,
       "demoBtn": "Testar Pro sem limites (Demo 1-Click)",
       "stayFree": "Continuar no Free"
     },
@@ -1073,8 +1078,8 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
     },
     "footer": {
       "tagline": "Teleprompter com IA e coach de desempenho ao vivo",
-      "desc": "Teleprompter com IA em tempo real e coach de desempenho para entrevistas e reuniões diárias. Criado para superar barreiras linguísticas e eliminar a ansiedade.",
-      "ramBadge": "Áudio processado exclusivamente em memória RAM (RAM-only)",
+      "desc": "Teleprompter com IA em tempo real e assistente de entrevistas para reuniões técnicas e reuniões diárias. Criado para superar barreiras linguísticas e estruturar respostas.",
+      "ramBadge": "Áudio apenas em RAM · Sincronização criptografada",
       "ecoTitle": "Ecossistema",
       "featLink": "Recursos da plataforma",
       "pricingLink": "Planos e Pro Pass",
@@ -1129,17 +1134,17 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "transcriptionPlaceholder": "Il testo trascritto in tempo reale apparirà qui..."
     },
     "trial": {
-      "badge": "Prova Gratuita · Limite di 15 minuti",
+      "badge": `Prova Gratuita · Limite di ${FREE_MIN} minuti`,
       "title": "Periodo di prova gratuito terminato",
-      "desc": "Il piano gratuito è limitato a 15 minuti per preservare le quote di Gemini e Deepgram. Con il Pro Pass, le sessioni non hanno limiti di durata.",
+      "desc": `Il piano gratuito è limitato a ${FREE_MIN} minuti per sessione. Con il Pro Pass, le sessioni non hanno limiti di durata.`,
       "freeLabel": "Piano Gratuito:",
-      "freeValue": "max. 15 min / sessione",
-      "proLabel": "Pass Pro ($15/mese):",
+      "freeValue": `max. ${FREE_MIN} min / sessione`,
+      "proLabel": `Pass Pro (${PRO_PRICE_USD}/mese):`,
       "proValue": "ILLIMITATO",
       "benefit1": "Interviste ininterrotte di qualsiasi durata (1–2+ ore)",
       "benefit2": "Canale prioritario Gemini 3.8 Flash a bassissima latenza",
       "benefit3": "Screen & Code OCR [F9] + teleprompter per tablet",
-      "upgradeBtn": "Ottieni il Pro Pass ($15/mese) →",
+      "upgradeBtn": `Ottieni il Pro Pass (${PRO_PRICE_USD}/mese) →`,
       "demoBtn": "Prova Pro senza limiti (Demo 1-Click)",
       "stayFree": "Resta su Free"
     },
@@ -1207,8 +1212,8 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
     },
     "footer": {
       "tagline": "Teleprompter AI e live performance coach",
-      "desc": "Teleprompter AI in tempo reale e live performance coach per colloqui tecnici e standup quotidiani. Aiuta a superare le barriere linguistiche e ridurre l'ansia.",
-      "ramBadge": "Elaborazione audio solo in memoria RAM (RAM-only)",
+      "desc": "Teleprompter AI in tempo reale e assistente per colloqui tecnici e standup quotidiani. Aiuta a superare le barriere linguistiche e strutturare le risposte.",
+      "ramBadge": "Audio solo in RAM · Sincronizzazione crittografata",
       "ecoTitle": "Ecosistema",
       "featLink": "Funzionalità della piattaforma",
       "pricingLink": "Prezzi e Pro Pass",
@@ -1263,17 +1268,17 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "transcriptionPlaceholder": "Zde se v reálném čase zobrazí přepsaný text..."
     },
     "trial": {
-      "badge": "Free Trial · Limit 15 minut",
+      "badge": `Free Trial · Limit ${FREE_MIN} minut`,
       "title": "Čas bezplatného testu vypršel",
-      "desc": "Bezplatný tarif je omezen na 15 minut z důvodu kvót Gemini a Deepgram. V tarifu Pro Pass je délka relací neomezená.",
+      "desc": `Bezplatný tarif je omezen na ${FREE_MIN} minut na relaci. V tarifu Pro Pass je délka relací neomezená.`,
       "freeLabel": "Bezplatný tarif:",
-      "freeValue": "max. 15 min / relace",
-      "proLabel": "Tarif Pro ($15/měsíc):",
+      "freeValue": `max. ${FREE_MIN} min / relace`,
+      "proLabel": `Tarif Pro (${PRO_PRICE_USD}/měsíc):`,
       "proValue": "NEOMEZENĚ",
       "benefit1": "Nepřetržitý pohovor libovolné délky (1–2+ hodiny)",
       "benefit2": "Prioritní dedikovaný kanál Gemini 3.8 Flash",
       "benefit3": "Screen & Code OCR [F9] + teleprompter na tablet",
-      "upgradeBtn": "Získat Pro Pass ($15/měsíc) →",
+      "upgradeBtn": `Získat Pro Pass (${PRO_PRICE_USD}/měsíc) →`,
       "demoBtn": "Vyzkoušet Pro bez limitu (Demo 1-Click)",
       "stayFree": "Zůstat na Free"
     },
@@ -1341,8 +1346,8 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
     },
     "footer": {
       "tagline": "AI teleprompter a osobní kouč technických pohovorů",
-      "desc": "AI teleprompter v reálném čase a osobní kouč pro technické pohovory a denní standupy. Pomáhá překonat jazykovou bariéru, zvládnout nervozitu a strukturovat odpovědi.",
-      "ramBadge": "Zpracování zvuku výhradně v operační paměti (RAM-only)",
+      "desc": "AI teleprompter v reálném čase a osobní asistent pro technické pohovory a denní standupy. Pomáhá překonat jazykovou bariéru a strukturovat odpovědi.",
+      "ramBadge": "Zvuk pouze v RAM · Šifrovaná synchronizace",
       "ecoTitle": "Ekosystém",
       "featLink": "Funkce platformy",
       "pricingLink": "Ceník a Pro Pass",
@@ -1397,17 +1402,17 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
       "transcriptionPlaceholder": "Live getranscribeerde tekst verschijnt hier in real-time..."
     },
     "trial": {
-      "badge": "Gratis proefperiode · Limiet van 15 minuten",
+      "badge": `Gratis proefperiode · Limiet van ${FREE_MIN} minuten`,
       "title": "Gratis proeftijd verstreken",
-      "desc": "Het gratis abonnement is beperkt tot 15 minuten om de quota te beschermen. Met Pro Pass zijn de interviewsessies onbeperkt.",
+      "desc": `Het gratis abonnement is beperkt tot ${FREE_MIN} minuten per sessie. Met Pro Pass zijn de interviewsessies onbeperkt.`,
       "freeLabel": "Gratis abonnement:",
-      "freeValue": "max. 15 min / sessie",
-      "proLabel": "Pro Pass ($15/maand):",
+      "freeValue": `max. ${FREE_MIN} min / sessie`,
+      "proLabel": `Pro Pass (${PRO_PRICE_USD}/maand):`,
       "proValue": "ONBEPERKT",
       "benefit1": "Ononderbroken interviews van elke duur (1–2+ uur)",
       "benefit2": "Prioritaire dedicated Gemini 3.8 Flash pipeline",
       "benefit3": "Screen & Code OCR [F9] + teleprompter voor tablet",
-      "upgradeBtn": "Pro Pass aanvragen ($15/maand) →",
+      "upgradeBtn": `Pro Pass aanvragen (${PRO_PRICE_USD}/maand) →`,
       "demoBtn": "Pro onbeperkt testen (1-Click Demo)",
       "stayFree": "Op Free blijven"
     },
@@ -1475,8 +1480,8 @@ export const MODALS_I18N: Record<SupportedLocale, ModalsTranslations> = {
     },
     "footer": {
       "tagline": "AI-teleprompter en live performance coach",
-      "desc": "Realtime AI-teleprompter en live performance coach voor technische interviews en daily standups. Ontworpen om taalbarrières weg te nemen en spreekangst te verminderen.",
-      "ramBadge": "Audioverwerking uitsluitend in RAM-geheugen (RAM-only)",
+      "desc": "Realtime AI-teleprompter en assistent voor technische interviews en daily standups. Ontworpen om taalbarrières weg te nemen en antwoorden te structureren.",
+      "ramBadge": "Audio uitsluitend in RAM · Versleutelde synchronisatie",
       "ecoTitle": "Ecosysteem",
       "featLink": "Platformmogelijkheden",
       "pricingLink": "Prijzen & Pro Pass",

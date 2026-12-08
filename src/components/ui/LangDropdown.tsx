@@ -4,7 +4,8 @@ import React, { useState, useRef, useEffect, useLayoutEffect, useCallback } from
 import { Globe, ChevronDown } from 'lucide-react';
 import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { useLocale } from '@/contexts/LocaleContext';
-import { LOCALE_META, SUPPORTED_LOCALES, type SupportedLocale } from '@/lib/i18n';
+import { LOCALE_META, type SupportedLocale } from '@/lib/i18n';
+import { trackFunnelEvent } from '@/lib/croTelemetry';
 
 interface LangDropdownProps {
   align?: 'right' | 'left';
@@ -18,17 +19,47 @@ interface PopoverLayout {
 
 const APPLE_SPRING = { type: 'spring' as const, stiffness: 350, damping: 28, mass: 0.6 };
 
-const OPTIONS_COUNT_LABELS: Record<SupportedLocale, (count: number) => string> = {
-  ua: (n) => `${n} варіантів`,
-  en: (n) => `${n} options`,
-  pl: (n) => `${n} opcji`,
-  de: (n) => `${n} Optionen`,
-  fr: (n) => `${n} options`,
-  es: (n) => `${n} opciones`,
-  pt: (n) => `${n} opções`,
-  it: (n) => `${n} opzioni`,
-  cs: (n) => `${n} možností`,
-  nl: (n) => `${n} opties`,
+/** Curated 100%-polished UI languages exposed in the switcher (zero partial translations). */
+const CURATED_UI_LOCALES: SupportedLocale[] = ['en', 'ua', 'pl'];
+
+const DROPDOWN_COPY: Record<
+  'en' | 'ua' | 'pl',
+  {
+    buttonTitle: string;
+    buttonAria: string;
+    selectLanguage: string;
+    optionsLabel: (n: number) => string;
+    livePill: string;
+    cardDesc: string;
+  }
+> = {
+  en: {
+    buttonTitle: 'Interface Language',
+    buttonAria: 'Select language',
+    selectLanguage: 'Select Language',
+    optionsLabel: (n) => `${n} verified`,
+    livePill: '3 UI LOCALES · 10+ STT',
+    cardDesc:
+      'Complete localization: interface, 16kHz speech recognition, and live Copilot teleprompter prompts adapt instantly.',
+  },
+  ua: {
+    buttonTitle: 'Мова інтерфейсу',
+    buttonAria: 'Оберіть мову інтерфейсу',
+    selectLanguage: 'Оберіть мову',
+    optionsLabel: (n) => `${n} мови`,
+    livePill: '3 МОВИ UI · 10+ STT',
+    cardDesc:
+      'Повна адаптація: інтерфейс, пряма транскрипція 16kHz аудіо та підказки Copilot переходять на обрану мову.',
+  },
+  pl: {
+    buttonTitle: 'Język interfejsu',
+    buttonAria: 'Wybierz język',
+    selectLanguage: 'Wybierz język',
+    optionsLabel: (n) => `${n} języki`,
+    livePill: '3 JĘZYKI UI · 10+ STT',
+    cardDesc:
+      'Pełna lokalizacja: interfejs, transkrypcja 16kHz na żywo oraz podpowiedzi telepromptera Copilot dostosowują się natychmiast.',
+  },
 };
 
 export function LangDropdown({ align = 'right' }: LangDropdownProps) {
@@ -39,8 +70,10 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
   const triggerRef = useRef<HTMLButtonElement>(null);
   const keyboardModeRef = useRef(false);
   const focusFrameRef = useRef<number | null>(null);
-  const isUa = locale === 'ua';
   const prefersReducedMotion = useReducedMotion();
+
+  const copyKey: 'en' | 'ua' | 'pl' = locale === 'ua' ? 'ua' : locale === 'pl' ? 'pl' : 'en';
+  const copy = DROPDOWN_COPY[copyKey];
 
   const computePopoverLayout = useCallback((): PopoverLayout | null => {
     const wrapper = ref.current;
@@ -70,7 +103,7 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
     }
 
     const availableWidth = Math.max(240, maxX - minX);
-    const desiredWidth = isDesktop && availableWidth >= 480 ? 560 : 340;
+    const desiredWidth = isDesktop && availableWidth >= 480 ? 500 : 320;
     const cardWidth = Math.min(desiredWidth, availableWidth);
 
     const rect = wrapper.getBoundingClientRect();
@@ -95,7 +128,7 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
     return () => window.removeEventListener('resize', sync);
   }, [open, computePopoverLayout]);
 
-  const showSideCard = layout ? layout.width >= 480 : true;
+  const showSideCard = layout ? layout.width >= 440 : true;
 
   useEffect(() => {
     return () => {
@@ -131,10 +164,7 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
     };
   }, [open]);
 
-  const currentMeta = LOCALE_META[locale as SupportedLocale] || LOCALE_META['en'];
-  const optionsCountLabel =
-    OPTIONS_COUNT_LABELS[locale as SupportedLocale]?.(SUPPORTED_LOCALES.length) ??
-    `${SUPPORTED_LOCALES.length} options`;
+  const currentMeta = LOCALE_META[locale as SupportedLocale] || LOCALE_META.en;
 
   return (
     <div
@@ -174,8 +204,8 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
         className={`gb-apple-pill inline-flex items-center gap-1 sm:gap-1.5 h-8 min-[375px]:h-9 sm:h-8 px-2 min-[375px]:px-2.5 sm:px-3 rounded-full text-xs font-medium cursor-pointer select-none ${
           open ? 'border-[var(--gb-border-highlight)] text-white' : 'text-zinc-200 hover:text-white'
         }`}
-        title={isUa ? 'Мова інтерфейсу' : 'Language'}
-        aria-label={isUa ? 'Мова інтерфейсу' : 'Select language'}
+        title={copy.buttonTitle}
+        aria-label={copy.buttonAria}
         aria-expanded={open}
         aria-controls="gb-lang-popover"
       >
@@ -205,7 +235,7 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
             {/* High-Contrast Frosted Glass Card */}
             <div
               style={layout ? { width: `${layout.width}px` } : undefined}
-              className="relative rounded-[24px] sm:rounded-[28px] bg-[#09090b]/96 backdrop-blur-lg border border-[var(--gb-border-subtle)] shadow-[0_30px_80px_rgba(0,0,0,0.92),inset_0_1px_0.5px_rgba(255,255,255,0.16)] p-4 sm:p-6 text-left overflow-hidden w-[min(340px,calc(100vw-1.5rem))] sm:w-[min(560px,calc(100vw-2rem))]"
+              className="relative rounded-[24px] sm:rounded-[28px] bg-[#09090b]/96 backdrop-blur-lg border border-[var(--gb-border-subtle)] shadow-[0_30px_80px_rgba(0,0,0,0.92),inset_0_1px_0.5px_rgba(255,255,255,0.16)] p-4 sm:p-6 text-left overflow-hidden w-[min(320px,calc(100vw-1.5rem))] sm:w-[min(500px,calc(100vw-2rem))]"
             >
               {/* Pointing caret arrow */}
               <div
@@ -219,19 +249,19 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
               {/* Top iridescent prism ambient hairline */}
               <div
                 aria-hidden="true"
-                className="absolute top-0 left-1/4 right-1/4 h-[1px] bg-gradient-to-r from-transparent via-[#3080ff]/55 via-[#00d294]/55 via-[#8d54ff]/55 to-transparent pointer-events-none"
+                className="absolute top-0 left-1/4 right-1/4 h-[1px] gb-prism-hairline pointer-events-none"
               />
 
               <div className={`grid grid-cols-1 ${showSideCard ? 'sm:grid-cols-12' : ''} gap-5 items-stretch`}>
-                {/* Left: 2-column Grid of 10 Languages */}
-                <div className={showSideCard ? 'sm:col-span-7' : ''}>
-                  <div className="text-[10px] font-mono text-zinc-400 uppercase tracking-wider mb-2 px-1 flex items-center justify-between">
-                    <span>{isUa ? 'Виберіть мову' : 'Select Language'}</span>
-                    <span className="text-zinc-400 font-sans">{optionsCountLabel}</span>
+                {/* Left: Curated Fully-Translated Locales */}
+                <div className={showSideCard ? 'sm:col-span-6' : ''}>
+                  <div className="text-[10px] font-mono text-zinc-400 uppercase tracking-wider mb-2.5 px-1 flex items-center justify-between">
+                    <span>{copy.selectLanguage}</span>
+                    <span className="text-zinc-400 font-sans">{copy.optionsLabel(CURATED_UI_LOCALES.length)}</span>
                   </div>
 
-                  <div className="grid grid-cols-2 gap-1.5">
-                    {SUPPORTED_LOCALES.map((loc) => {
+                  <div className="flex flex-col gap-1.5">
+                    {CURATED_UI_LOCALES.map((loc) => {
                       const meta = LOCALE_META[loc];
                       const isSelected = locale === loc;
                       return (
@@ -242,6 +272,7 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
                           onClick={(e) => {
                             const shouldRestoreFocus = e.detail === 0 || keyboardModeRef.current;
                             setLocale(loc);
+                            trackFunnelEvent('language_switched', { locale: loc });
                             setOpen(false);
                             if (shouldRestoreFocus) {
                               if (focusFrameRef.current !== null) {
@@ -252,13 +283,13 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
                               );
                             }
                           }}
-                          className={`group flex items-center gap-2 min-h-[44px] p-1.5 sm:p-2 rounded-xl text-left transition-all cursor-pointer active:scale-[0.97] ${
+                          className={`group flex items-center gap-2.5 min-h-[46px] p-2 rounded-xl text-left transition-all cursor-pointer active:scale-[0.97] ${
                             isSelected
                               ? 'bg-white/[0.11] border border-[var(--gb-border-highlight)] text-white shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.2)]'
                               : 'hover:bg-white/[0.07] border border-transparent hover:border-[var(--gb-border-subtle)] text-zinc-300 hover:text-white'
                           }`}
                         >
-                          <div className="w-7 h-7 sm:w-8 sm:h-8 rounded-lg bg-white/[0.06] border border-white/10 group-hover:border-[var(--gb-border-highlight)] flex items-center justify-center shrink-0 text-base shadow-sm transition-colors">
+                          <div className="w-8 h-8 rounded-lg bg-white/[0.06] border border-white/10 group-hover:border-[var(--gb-border-highlight)] flex items-center justify-center shrink-0 text-base shadow-sm transition-colors">
                             {meta.flag}
                           </div>
                           <div className="flex-1 min-w-0">
@@ -284,13 +315,13 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
                 {/* Right: Focused Language & AI Status Card */}
                 <div
                   className={`${
-                    showSideCard ? 'hidden sm:flex sm:col-span-5' : 'hidden'
+                    showSideCard ? 'hidden sm:flex sm:col-span-6' : 'hidden'
                   } flex-col justify-between p-4 rounded-2xl gb-iridescent-card bg-[#050507] border border-[var(--gb-border-subtle)] shadow-inner`}
                 >
                   <div className="space-y-3">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/30 text-[10px] font-mono font-bold text-emerald-200 uppercase tracking-wider">
                       <span className="w-2 h-2 rounded-full bg-[#00d294] animate-pulse motion-reduce:animate-none" aria-hidden="true" />
-                      <span>{isUa ? '10 МОВ НАЖИВО' : '10 LIVE LOCALES'}</span>
+                      <span>{copy.livePill}</span>
                     </div>
 
                     <div>
@@ -304,9 +335,7 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
                     </div>
 
                     <p className="text-xs text-zinc-300 leading-relaxed font-normal">
-                      {isUa
-                        ? 'Повна адаптація: інтерфейс, пряма транскрипція 16kHz аудіо та інтелектуальні підказки Copilot переходять на вибрану мову.'
-                        : 'Complete localization: UI, 16kHz speech recognition, and live Copilot teleprompter prompts adapt instantly.'}
+                      {copy.cardDesc}
                     </p>
                   </div>
 
@@ -317,7 +346,7 @@ export function LangDropdown({ align = 'right' }: LangDropdownProps) {
                     </div>
                     <div className="flex items-center justify-between text-[10px] font-mono">
                       <span className="text-zinc-400">LATENCY</span>
-                      <span className="text-emerald-300 font-semibold">~180ms TTFT</span>
+                      <span className="text-emerald-300 font-semibold">~300ms–1.2s TTFT</span>
                     </div>
                     <div className="flex items-center justify-between text-[10px] font-mono">
                       <span className="text-zinc-400">MODEL</span>

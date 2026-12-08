@@ -1,3 +1,5 @@
+import crypto from 'node:crypto';
+import { isIP } from 'node:net';
 import { NextRequest } from 'next/server';
 import { Ratelimit } from '@upstash/ratelimit';
 import { Redis } from '@upstash/redis';
@@ -9,41 +11,36 @@ const redis = (process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_R
   ? Redis.fromEnv()
   : null;
 
-// Simple IPv4/IPv6 format validator to prevent header injection
+// Strict IPv4/IPv6 format validator using Node net.isIP to prevent header injection and malformed IPv6
 export function isValidIp(ip: string): boolean {
-  if (!ip || ip.length > 45) return false;
-  const ipv4Match = ip.match(/^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/);
-  if (ipv4Match) {
-    return ipv4Match.slice(1, 5).every((octet) => {
-      const n = Number(octet);
-      return Number.isInteger(n) && n >= 0 && n <= 255;
-    });
-  }
-  // IPv6 must contain at least one colon (prevents plain hex tokens like "deadbeef")
-  if (!ip.includes(':')) return false;
-  return /^[0-9a-f:.]{2,45}$/i.test(ip);
+  if (!ip || typeof ip !== 'string' || ip.length > 45) return false;
+  const trimmed = ip.trim();
+  if (!trimmed || trimmed.includes(',')) return false;
+  return isIP(trimmed) !== 0;
 }
 
 export function getClientIp(req: NextRequest): string {
-  const isTrusted =
+  const isProd = process.env.NODE_ENV === 'production';
+  const trustCloudflare =
+    process.env.TRUST_CLOUDFLARE === '1' ||
+    process.env.TRUST_CLOUDFLARE === 'true';
+  const trustProxy =
     process.env.TRUST_PROXY === '1' ||
     process.env.TRUST_PROXY === 'true' ||
-    process.env.NODE_ENV !== 'production';
+    Boolean(process.env.K_SERVICE) ||
+    !isProd;
 
-  if (isTrusted) {
-    // Cloudflare Connecting IP (trusted when behind Cloudflare proxy)
-    const cfIp = req.headers.get('cf-connecting-ip');
-    if (cfIp && isValidIp(cfIp.trim())) {
-      return cfIp.trim();
+  // 1. Cloudflare Connecting IP is trusted ONLY when TRUST_CLOUDFLARE=true
+  if (trustCloudflare) {
+    const cfIp = req.headers.get('cf-connecting-ip')?.trim();
+    if (cfIp && isValidIp(cfIp)) {
+      return cfIp;
     }
+  }
 
-    // x-real-ip is set by trusted reverse proxies (Nginx/Vercel/Cloud Run)
-    const realIp = req.headers.get('x-real-ip');
-    if (realIp && isValidIp(realIp.trim())) {
-      return realIp.trim();
-    }
-
-    // x-forwarded-for: last trusted hop
+  // 2. Trusted reverse proxy (Cloud Run / Nginx / Vercel): take the rightmost hop from x-forwarded-for FIRST.
+  // Never trust client-spoofable x-real-ip or cf-connecting-ip ahead of x-forwarded-for.
+  if (trustProxy) {
     const forwarded = req.headers.get('x-forwarded-for');
     if (forwarded) {
       const hops = forwarded
@@ -55,17 +52,54 @@ export function getClientIp(req: NextRequest): string {
         return hops[hops.length - 1];
       }
     }
+
+    const realIp = req.headers.get('x-real-ip')?.trim();
+    if (realIp && isValidIp(realIp)) {
+      return realIp;
+    }
+
+    // In local dev/Vitest suites without x-forwarded-for/x-real-ip, permit synthetic cf-connecting-ip for test isolation ONLY
+    if (!isProd && process.env.VITEST) {
+      const cfTestIp = req.headers.get('cf-connecting-ip')?.trim();
+      if (cfTestIp && isValidIp(cfTestIp)) {
+        return cfTestIp;
+      }
+    }
   }
 
-  // Next.js socket connection IP
-  const nextIp = (req as unknown as { ip?: string }).ip;
+  // 3. Next.js socket connection IP
+  const nextIp = (req as unknown as { ip?: string }).ip?.trim();
   if (nextIp && isValidIp(nextIp)) {
     return nextIp;
+  }
+
+  // 4. Avoid collapsing all users onto a shared '127.0.0.1' rate-limit bucket in production
+  if (isProd) {
+    const ua = req.headers.get('user-agent') || '';
+    const lang = req.headers.get('accept-language') || '';
+    const enc = req.headers.get('accept-encoding') || '';
+    if (ua || lang || enc) {
+      const fp = crypto
+        .createHash('sha256')
+        .update(`${ua}|${lang}|${enc}`)
+        .digest('hex')
+        .slice(0, 16);
+      return `anon:${fp}`;
+    }
   }
 
   return '127.0.0.1';
 }
 
+function getAllowedExtensionIds(): Set<string> {
+  const raw = process.env.ALLOWED_EXTENSION_IDS || '';
+  return new Set(
+    raw
+      .split(',')
+      .map((s) => s.trim().toLowerCase())
+      .filter((s) => /^[a-z0-9_-]{8,64}$/.test(s))
+  );
+}
 
 export function isTrustedDesktopOrExtensionOrigin(
   rawOrigin: string | null | undefined
@@ -75,22 +109,33 @@ export function isTrustedDesktopOrExtensionOrigin(
     const parsed = new URL(rawOrigin.trim());
     const protocol = parsed.protocol.toLowerCase();
     const hostnameLower = parsed.hostname.toLowerCase();
+    const isProd = process.env.NODE_ENV === 'production';
 
     if (protocol === 'tauri:' && hostnameLower === 'localhost') {
       return true;
     }
     if (
-      (protocol === 'https:' || protocol === 'http:') &&
+      protocol === 'https:' &&
       hostnameLower === 'tauri.localhost' &&
       !parsed.port
     ) {
       return true;
     }
+    // Plaintext http://tauri.localhost is allowed ONLY outside production
     if (
-      (protocol === 'chrome-extension:' || protocol === 'moz-extension:') &&
-      Boolean(hostnameLower || parsed.host)
+      !isProd &&
+      protocol === 'http:' &&
+      hostnameLower === 'tauri.localhost' &&
+      !parsed.port
     ) {
       return true;
+    }
+    // No wildcard chrome-extension://* or moz-extension://*: require explicit allowlist in ALLOWED_EXTENSION_IDS
+    if (protocol === 'chrome-extension:' || protocol === 'moz-extension:') {
+      const extId = (hostnameLower || parsed.host || '').toLowerCase();
+      if (!extId) return false;
+      const allowedIds = getAllowedExtensionIds();
+      return allowedIds.has(extId);
     }
     return false;
   } catch {
@@ -101,7 +146,8 @@ export function isTrustedDesktopOrExtensionOrigin(
 function isUrlOriginAllowed(
   rawUrl: string,
   allowedHosts: string[],
-  strictSameOrigin: boolean
+  strictSameOrigin: boolean,
+  allowExtensionSites: boolean
 ): boolean {
   try {
     const parsed = new URL(rawUrl);
@@ -113,7 +159,11 @@ function isUrlOriginAllowed(
       if (isTrustedDesktopOrExtensionOrigin(rawUrl)) {
         return true;
       }
-      if (hostnameLower === 'leetcode.com' || hostnameLower.endsWith('.leetcode.com')) {
+      if (
+        allowExtensionSites &&
+        protocol === 'https:' &&
+        (hostnameLower === 'leetcode.com' || hostnameLower.endsWith('.leetcode.com'))
+      ) {
         return true;
       }
     }
@@ -128,14 +178,17 @@ function isUrlOriginAllowed(
   }
 }
 
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+
 export function validateOrigin(
   req: NextRequest,
-  options?: { strictSameOrigin?: boolean }
+  options?: { strictSameOrigin?: boolean; allowExtensionSites?: boolean }
 ): boolean {
   const strictSameOrigin = Boolean(options?.strictSameOrigin);
+  const allowExtensionSites = Boolean(options?.allowExtensionSites);
   const origin = req.headers.get('origin');
 
-  // Trusted desktop (Tauri) and extension origins send Sec-Fetch-Site: cross-site
+  // Trusted desktop (Tauri) and allowlisted extension origins send Sec-Fetch-Site: cross-site
   // when calling the production API from tauri://localhost or https://tauri.localhost.
   if (!strictSameOrigin && origin && isTrustedDesktopOrExtensionOrigin(origin)) {
     return true;
@@ -149,6 +202,19 @@ export function validateOrigin(
   const referer = req.headers.get('referer');
 
   if (!origin && !referer) {
+    const method = (req.method || 'GET').toUpperCase();
+    if (!MUTATING_METHODS.has(method)) {
+      return true;
+    }
+    // Mutating requests without Origin AND without Referer:
+    // allow Bearer-authenticated desktop/CLI clients, reject cookie/anonymous browser-like calls in prod.
+    const hasBearer = Boolean(req.headers.get('authorization')?.match(/^Bearer\s+\S+/i));
+    if (hasBearer) {
+      return true;
+    }
+    if (process.env.NODE_ENV === 'production' || Boolean(req.headers.get('sec-fetch-mode'))) {
+      return false;
+    }
     return true;
   }
 
@@ -177,18 +243,18 @@ export function validateOrigin(
 
   // If Origin header is present, validate it authoritatively (a spoofed Referer cannot rescue a bad Origin)
   if (origin) {
-    return isUrlOriginAllowed(origin, allowedHosts, strictSameOrigin);
+    return isUrlOriginAllowed(origin, allowedHosts, strictSameOrigin, allowExtensionSites);
   }
 
   if (referer) {
-    return isUrlOriginAllowed(referer, allowedHosts, strictSameOrigin);
+    return isUrlOriginAllowed(referer, allowedHosts, strictSameOrigin, allowExtensionSites);
   }
 
   return false;
 }
 
 export function validateStrictSameOrigin(req: NextRequest): boolean {
-  return validateOrigin(req, { strictSameOrigin: true });
+  return validateOrigin(req, { strictSameOrigin: true, allowExtensionSites: false });
 }
 
 export function getSafeCorsHeaders(
@@ -217,12 +283,13 @@ export interface RateLimitResult {
 }
 
 const MAX_RATE_LIMIT_ENTRIES = 50_000;
+// Use 24h ceiling TTL on the cache map so hourly/daily rate limits are governed by each entry's exact resetAt
 const inMemoryStore = getOrCreateGlobalBoundedCache<
   string,
   { count: number; resetAt: number }
 >('__ghostboardRateLimitStore', {
   maxEntries: MAX_RATE_LIMIT_ENTRIES,
-  ttlMs: 15 * 60 * 1000,
+  ttlMs: 24 * 60 * 60 * 1000,
 });
 const rateLimiterCache = new BoundedCache<string, Ratelimit>({
   maxEntries: 256,

@@ -10,7 +10,6 @@ export const FLASH_MODELS = [
   'gemini-3.8-flash',
   'gemini-3.6-flash',
   'gemini-3.5-flash-lite',
-  'gemini-3.1-flash-lite',
   'gemini-flash-lite-latest',
   'gemini-flash-latest',
 ];
@@ -42,7 +41,7 @@ export function extractGeminiTextFromCandidate(candidate: GeminiCandidateLike | 
     .join('');
 }
 
-export const HEDGE_STAGGER_MS = 550;
+export const HEDGE_STAGGER_MS = 900;
 
 /** In-process cache of models that rejected thinkingConfig to avoid repeated 400 retries */
 export const modelsRejectingThinking = new Set<string>();
@@ -176,12 +175,13 @@ export function getCleanGroqKey(): string | null {
 export interface GeminiCallOptions {
   apiKey?: string;
   models?: string[];
+  systemInstruction?: string;
   contents?: unknown[];
   prompt?: string;
   generationConfig?: Record<string, unknown>;
-  /** Per-model request timeout in ms (default 4000). Lower = faster failover. */
+  /** Per-model request timeout in ms (default 6000). Lower = faster failover. */
   timeoutMs?: number;
-  /** Disable thinking budget to ensure sub-250ms TTFT (default: true for flash models) */
+  /** Disable thinking budget / use lowest safe thinking level (default: true for flash models) */
   zeroThinkingBudget?: boolean;
   /** Optional external abort signal for fast request cancellation */
   signal?: AbortSignal;
@@ -193,6 +193,15 @@ export function doesModelSupportThinkingBudget(model: string): boolean {
   if (modelsRejectingThinking.has(model)) return false;
   if (lower.includes('lite') || lower.includes('-pro') || lower.includes('pro-')) return false;
   return true;
+}
+
+function getLowestSafeThinkingConfig(model: string): Record<string, unknown> {
+  // Gemini 3.x models reject thinkingLevel:'minimal' on some endpoints (e.g. 3.8 Flash)
+  // and deprecate thinkingBudget in favor of thinkingLevel: 'low'.
+  if (/gemini-3/i.test(model)) {
+    return { thinkingLevel: 'low' };
+  }
+  return { thinkingBudget: 0 };
 }
 
 function sanitizeGenerationConfigForModel(
@@ -217,8 +226,15 @@ function sanitizeGenerationConfigForModel(
 
   if (options?.simplified || !doesModelSupportThinkingBudget(model)) {
     delete cfg.thinkingConfig;
-  } else if (options?.zeroThinkingBudget !== false && !cfg.thinkingConfig) {
-    cfg.thinkingConfig = { thinkingBudget: 0 };
+  } else if (options?.zeroThinkingBudget !== false) {
+    if (!cfg.thinkingConfig) {
+      cfg.thinkingConfig = getLowestSafeThinkingConfig(model);
+    } else if (/gemini-3/i.test(model) && typeof cfg.thinkingConfig === 'object') {
+      const tc = cfg.thinkingConfig as Record<string, unknown>;
+      if (tc.thinkingBudget === 0 && !tc.thinkingLevel) {
+        cfg.thinkingConfig = { thinkingLevel: 'low' };
+      }
+    }
   }
 
   return cfg;
@@ -236,9 +252,7 @@ export function getFastStreamingGenerationConfig(
     maxOutputTokens: maxTokens,
   };
   if (typeof model === 'string' && doesModelSupportThinkingBudget(model)) {
-    cfg.thinkingConfig = {
-      thinkingBudget: 0,
-    };
+    cfg.thinkingConfig = getLowestSafeThinkingConfig(model);
   }
   return cfg;
 }
@@ -253,7 +267,7 @@ export interface GeminiCallResult {
   isDeniedError?: boolean;
 }
 
-export const GEMINI_OVERALL_DEADLINE_MS = 8000;
+export const GEMINI_OVERALL_DEADLINE_MS = 12_000;
 
 export async function callGeminiWithFallback(options: GeminiCallOptions): Promise<GeminiCallResult> {
   if (options.signal?.aborted) {
@@ -288,7 +302,8 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
   let isInvalidKey = false;
   let isPrepayDepleted = false;
 
-  const deadline = Date.now() + GEMINI_OVERALL_DEADLINE_MS;
+  const overallBudget = Math.max(GEMINI_OVERALL_DEADLINE_MS, (options.timeoutMs || 0) * 2);
+  const deadline = Date.now() + overallBudget;
 
   for (const model of modelsToTry) {
     if (options.signal?.aborted) {
@@ -298,16 +313,18 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
 
     const now = Date.now();
     if (now >= deadline) {
-      log.warn('Overall Gemini fallback deadline (8000ms) reached');
+      log.warn(`Overall Gemini fallback deadline (${overallBudget}ms) reached`);
       break;
     }
 
     const remainingTime = deadline - now;
     if (remainingTime <= 0) break;
     const baseTimeout =
-      modelsToTry.length > 1 && model === 'gemini-3.8-flash'
-        ? Math.min(options.timeoutMs || 1400, 1400)
-        : options.timeoutMs || 2800;
+      options.timeoutMs !== undefined
+        ? modelsToTry.length > 1 && model === 'gemini-3.8-flash' && options.timeoutMs <= 2500
+          ? Math.min(options.timeoutMs, 1400)
+          : options.timeoutMs
+        : 6000;
     const timeoutMs = Math.min(baseTimeout, remainingTime);
     if (remainingTime < 50) break;
 
@@ -330,6 +347,14 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
 
       const contentsPayload =
         options.contents || (options.prompt ? [{ role: 'user', parts: [{ text: options.prompt }] }] : []);
+      const buildRequestBody = (gCfg: Record<string, unknown>) =>
+        JSON.stringify({
+          ...(options.systemInstruction
+            ? { systemInstruction: { parts: [{ text: options.systemInstruction }] } }
+            : {}),
+          contents: contentsPayload,
+          generationConfig: gCfg,
+        });
 
       let res = await fetch(url, {
         method: 'POST',
@@ -337,10 +362,7 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
           'Content-Type': 'application/json',
           'x-goog-api-key': apiKey,
         },
-        body: JSON.stringify({
-          contents: contentsPayload,
-          generationConfig: genConfig,
-        }),
+        body: buildRequestBody(genConfig),
         signal: controller.signal,
       });
 
@@ -367,10 +389,7 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
               'Content-Type': 'application/json',
               'x-goog-api-key': apiKey,
             },
-            body: JSON.stringify({
-              contents: contentsPayload,
-              generationConfig: genConfig,
-            }),
+            body: buildRequestBody(genConfig),
             signal: controller.signal,
           });
         }
@@ -580,6 +599,7 @@ export type ConversationHistoryItem =
 
 export interface HedgedStreamRaceOptions {
   contents: unknown[];
+  systemInstruction?: string;
   systemPrompt: string;
   normalizedQuestion: string;
   userPrompt?: string;
@@ -824,10 +844,19 @@ export async function runHedgedStreamRace(
         Accept: 'text/event-stream',
       };
 
+      const buildStreamBody = (gCfg: Record<string, unknown>) =>
+        JSON.stringify({
+          ...(options.systemInstruction
+            ? { systemInstruction: { parts: [{ text: options.systemInstruction }] } }
+            : {}),
+          contents: options.contents,
+          generationConfig: gCfg,
+        });
+
       let res = await fetch(url, {
         method: 'POST',
         headers,
-        body: JSON.stringify({ contents: options.contents, generationConfig: genConfig }),
+        body: buildStreamBody(genConfig),
         cache: 'no-store',
         signal: ac.signal,
       });
@@ -867,7 +896,7 @@ export async function runHedgedStreamRace(
           res = await fetch(url, {
             method: 'POST',
             headers,
-            body: JSON.stringify({ contents: options.contents, generationConfig: genConfig }),
+            body: buildStreamBody(genConfig),
             cache: 'no-store',
             signal: ac.signal,
           });
@@ -963,19 +992,21 @@ export async function runHedgedStreamRace(
   prioritizedGemini = unbrokenGemini;
   const launchedGemini = new Set<string>();
   let geminiIndex = 0;
+  let groqLaunched = false;
 
-  if (groqKey) {
-    void startGroqContender();
-  }
-
+  // COGS optimization: launch ONLY 1 primary contender at t=0 (Gemini primary if key configured, else Groq).
+  // Never spawn 7 simultaneous LLM streams; escalate to at most 1 backup contender after 900ms or error.
   if (apiKey && geminiIndex < prioritizedGemini.length) {
     const primaryModel = prioritizedGemini[geminiIndex++];
     launchedGemini.add(primaryModel);
     void startGeminiContender(primaryModel);
+  } else if (groqKey) {
+    groqLaunched = true;
+    void startGroqContender();
   }
 
-  const pickNextStaggeredModel = (): string | null => {
-    for (const fastCandidate of ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-3.1-flash-lite', 'gemini-flash-lite-latest']) {
+  const pickNextBackupModel = (): string | null => {
+    for (const fastCandidate of ['gemini-3.5-flash-lite', 'gemini-3.6-flash', 'gemini-flash-lite-latest']) {
       if (prioritizedGemini.includes(fastCandidate) && !launchedGemini.has(fastCandidate)) {
         return fastCandidate;
       }
@@ -1000,8 +1031,10 @@ export async function runHedgedStreamRace(
     });
   };
 
+  const MAX_HEDGE_CONTENDERS = 2; // 1 primary + at most 1 backup
+
   const hedgeScheduler = async () => {
-    while (!winnerDeclared && !geminiAuthDead && launchedGemini.size < prioritizedGemini.length) {
+    if (!winnerDeclared && !geminiAuthDead) {
       await new Promise<void>((resolve) => {
         let timer: ReturnType<typeof setTimeout> | null = null;
         const finishListener = () => {
@@ -1025,32 +1058,48 @@ export async function runHedgedStreamRace(
           resolve();
           return;
         }
-        // 550ms First-Token Hedge Race: launch 1 staggered fast contender if primary hasn't yielded within 550ms
+        // 900ms First-Token Hedge: launch 1 backup contender only if primary hasn't yielded within 900ms
         timer = setTimeout(() => {
           cleanup();
           resolve();
         }, HEDGE_STAGGER_MS);
       });
+    }
 
-      if (winnerDeclared || geminiAuthDead) break;
-      const nextModel = pickNextStaggeredModel();
-      if (nextModel) {
-        launchedGemini.add(nextModel);
-        void startGeminiContender(nextModel);
-      } else {
-        break;
+    if (!winnerDeclared) {
+      if (activeContendersCount < MAX_HEDGE_CONTENDERS) {
+        if (groqKey && !groqLaunched && geminiAuthDead) {
+          groqLaunched = true;
+          void startGroqContender();
+        } else if (!geminiAuthDead && apiKey) {
+          const backupModel = pickNextBackupModel();
+          if (backupModel) {
+            launchedGemini.add(backupModel);
+            void startGeminiContender(backupModel);
+          } else if (groqKey && !groqLaunched) {
+            groqLaunched = true;
+            void startGroqContender();
+          }
+        } else if (groqKey && !groqLaunched) {
+          groqLaunched = true;
+          void startGroqContender();
+        }
       }
     }
 
     await waitForZeroContendersOrWinner();
 
     if (!winnerDeclared && activeContendersCount === 0) {
-      // Never-Dead Cooldown Breaker: if all models are on cooldown or fail on the first pass (and key isn't rejected),
-      // immediately clear all cooldowns and execute one direct retry on fast fallback model
       if (!geminiAuthDead && apiKey) {
         resetModelHealth();
-        const recoveryModel = launchedGemini.has('gemini-3.8-flash') ? 'gemini-3.5-flash-lite' : FLASH_MODELS[0];
-        await startGeminiContender(recoveryModel, true);
+        const recoveryModel = pickNextBackupModel() || (launchedGemini.has('gemini-3.8-flash') ? 'gemini-3.5-flash-lite' : FLASH_MODELS[0]);
+        if (recoveryModel && !launchedGemini.has(recoveryModel)) {
+          await startGeminiContender(recoveryModel, true);
+        }
+      }
+      if (!winnerDeclared && activeContendersCount === 0 && groqKey && !groqLaunched) {
+        groqLaunched = true;
+        await startGroqContender();
       }
       if (!winnerDeclared && activeContendersCount === 0) {
         finishRace(null);

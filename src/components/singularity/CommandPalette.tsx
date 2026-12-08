@@ -151,7 +151,7 @@ export function CommandPalette() {
             {/* Top 1px Iridescent Prism Beam */}
             <div
               aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#3080ff]/60 via-[#00d294]/60 via-[#8d54ff]/60 to-transparent"
+              className="pointer-events-none absolute inset-x-0 top-0 h-px gb-prism-hairline opacity-80"
             />
 
             <div className="flex items-center gap-3 border-b border-[rgba(176,199,217,0.14)] px-4 focus-within:border-[rgba(215,239,248,0.35)] transition-colors">

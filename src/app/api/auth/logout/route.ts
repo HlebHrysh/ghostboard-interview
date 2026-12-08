@@ -1,6 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { deleteSession } from '@/lib/serverDb';
 import { validateOrigin } from '@/lib/rateLimit';
+import { extractSessionToken } from '@/lib/devGuard';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'authLogout' });
 
 export async function POST(req: NextRequest) {
   try {
@@ -8,9 +12,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Origin mismatch', code: 'ORIGIN_MISMATCH' }, { status: 403 });
     }
 
-    const token =
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+    const token = extractSessionToken(req);
     if (token) {
       await deleteSession(token);
     }
@@ -26,6 +28,7 @@ export async function POST(req: NextRequest) {
 
     return response;
   } catch (err: unknown) {
-    return NextResponse.json({ error: (err as { message?: string })?.message || 'Logout failed' }, { status: 500 });
+    log.error('Logout failed', undefined, err);
+    return NextResponse.json({ error: 'Logout failed' }, { status: 500 });
   }
 }

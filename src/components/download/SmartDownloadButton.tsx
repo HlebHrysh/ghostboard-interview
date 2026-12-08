@@ -85,21 +85,6 @@ export function SmartDownloadButton() {
     }
 
     if (ua.includes('mac')) {
-      // GPU WebGL Renderer Probe for Apple M-series chips
-      try {
-        const canvas = document.createElement('canvas');
-        const gl = canvas.getContext('webgl');
-        if (gl) {
-          const debugInfo = gl.getExtension('WEBGL_debug_renderer_info');
-          const renderer = debugInfo ? gl.getParameter(debugInfo.UNMASKED_RENDERER_WEBGL) : '';
-          if (/apple m/i.test(renderer)) {
-            setActivePlatform('mac-arm64');
-            return;
-          }
-        }
-      } catch {
-        // Fallback
-      }
       setActivePlatform('mac-arm64');
     } else if (ua.includes('linux')) {
       setActivePlatform('linux');
@@ -175,7 +160,7 @@ export function SmartDownloadButton() {
       )}
 
       <span className="mt-2 text-[11px] font-mono text-zinc-400">
-        v1.2.0 • Gatekeeper &amp; SmartScreen Verified • Free Updates
+        {copy.releaseMeta}
       </span>
     </div>
   );

@@ -309,7 +309,7 @@ export const LaunchpadTab: React.FC<LaunchpadTabProps> = ({
               </div>
 
               <div className="flex items-center justify-between text-[9.5px] font-mono text-zinc-500">
-                <span className="truncate">slot: demo-split-copilot.mp4</span>
+                <span className="truncate">Split HUD · 26% Transcript / 74% Answer</span>
                 <span className="text-zinc-600">780×460</span>
               </div>
             </div>
@@ -432,7 +432,7 @@ export const LaunchpadTab: React.FC<LaunchpadTabProps> = ({
               </div>
 
               <div className="flex items-center justify-between text-[9.5px] font-mono text-zinc-500">
-                <span className="truncate">slot: demo-eyeline-notch.mp4</span>
+                <span className="truncate">Eyeline Capsule · Under Webcam</span>
                 <span className="text-zinc-600">720×160</span>
               </div>
             </div>

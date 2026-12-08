@@ -1,7 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { pollDesktopHandshake, consumeDesktopHandshake } from '@/lib/desktopHandshakeStore';
+import {
+  pollDesktopHandshake,
+  consumeDesktopHandshake,
+  verifyPkceVerifier,
+} from '@/lib/desktopHandshakeStore';
 import { checkRateLimit, getSafeCorsHeaders } from '@/lib/rateLimit';
+import { logger } from '@/lib/logger';
 
+const log = logger.child({ component: 'desktopPoll' });
 export const dynamic = 'force-dynamic';
 
 export async function OPTIONS(req: NextRequest) {
@@ -44,6 +50,11 @@ export async function GET(req: NextRequest) {
       );
     }
 
+    const codeVerifier =
+      req.nextUrl.searchParams.get('code_verifier') ??
+      req.nextUrl.searchParams.get('codeVerifier') ??
+      undefined;
+
     const record = await pollDesktopHandshake(handshakeId);
     if (!record) {
       return NextResponse.json(
@@ -53,9 +64,18 @@ export async function GET(req: NextRequest) {
     }
 
     if (record.status === 'ready' && record.token) {
+      if (record.codeChallenge) {
+        if (!codeVerifier || !verifyPkceVerifier(record.codeChallenge, codeVerifier)) {
+          return NextResponse.json(
+            { ready: false, error: 'PKCE verification failed', code: 'PKCE_VERIFICATION_FAILED' },
+            { status: 401, headers: corsHeaders }
+          );
+        }
+      }
+
       // One-time atomic release: the handshake is deleted in the same step the token
       // is read, so a second poll with this handshakeId can never obtain the token.
-      const consumed = await consumeDesktopHandshake(handshakeId);
+      const consumed = await consumeDesktopHandshake(handshakeId, codeVerifier);
       if (!consumed || !consumed.token) {
         return NextResponse.json(
           { ready: false, error: 'Handshake already consumed', code: 'HANDSHAKE_CONSUMED' },
@@ -82,7 +102,7 @@ export async function GET(req: NextRequest) {
       { headers: corsHeaders }
     );
   } catch (err: unknown) {
-    console.error('[/api/auth/desktop-poll] Error:', err);
+    log.error('Desktop handshake poll failed', undefined, err);
     return NextResponse.json(
       { error: 'Polling error', ready: false },
       { status: 500, headers: corsHeaders }

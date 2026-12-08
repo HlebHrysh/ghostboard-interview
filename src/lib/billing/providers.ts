@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import { isProduction } from '@/lib/envGuard';
 import { getBillingRedis, setBoundedMapEntry } from './cache';
 import {
+  cancelLemonSqueezySubscription,
   createLemonSqueezyCheckout,
   isLemonSqueezyConfigured,
   issueLemonSqueezyRefund,
@@ -25,10 +26,17 @@ import {
   isSandboxAllowed,
 } from './sandbox';
 import {
+  cancelStripeSubscription,
   createStripeCheckoutSession,
   isStripeConfigured,
   issueStripeRefund,
 } from './stripe';
+import { getUserById } from '@/lib/serverDb';
+
+export class BillingProviderConfigError extends Error {
+  readonly status = 503;
+  readonly code = 'ENV_CONFIG_ERROR';
+}
 
 export interface PendingCheckoutMetadata {
   provider: BillingProvider;
@@ -124,10 +132,14 @@ export function isProviderConfigured(provider: BillingProvider): boolean {
 
 /**
  * Selects active billing provider from `BILLING_PROVIDER` (or requested override when allowed),
- * falling back to configured live gateways or sandbox in non-production environments.
+ * using currency-aware live gateway priority:
+ *  - UAH: monobank -> stripe -> lemonsqueezy
+ *  - USD / EUR: stripe -> lemonsqueezy -> monobank
+ * Never falls back to 'sandbox' in production — throws BillingProviderConfigError (503).
  */
 export function selectBillingProvider(
   requestedProvider?: string | null,
+  currency?: BillingCurrency | string | null,
 ): BillingProvider {
   const valid: BillingProvider[] = ['monobank', 'lemonsqueezy', 'stripe', 'sandbox'];
   const envProvider = (process.env.BILLING_PROVIDER || '')
@@ -139,7 +151,7 @@ export function selectBillingProvider(
 
   if (reqProvider && valid.includes(reqProvider)) {
     if (reqProvider === 'sandbox') {
-      if (isSandboxAllowed()) return 'sandbox';
+      if (!isProduction() && isSandboxAllowed()) return 'sandbox';
     } else if (isProviderConfigured(reqProvider)) {
       return reqProvider;
     }
@@ -147,49 +159,73 @@ export function selectBillingProvider(
 
   if (envProvider && valid.includes(envProvider)) {
     if (envProvider === 'sandbox') {
-      if (isSandboxAllowed()) return 'sandbox';
+      if (!isProduction() && isSandboxAllowed()) return 'sandbox';
     } else {
       return envProvider;
     }
   }
 
-  // Automatic fallback order when BILLING_PROVIDER is unset
+  const cur = currency ? normalizeCurrency(currency) : 'USD';
+  const priority: BillingProvider[] =
+    cur === 'UAH'
+      ? ['monobank', 'stripe', 'lemonsqueezy']
+      : ['stripe', 'lemonsqueezy', 'monobank'];
+
+  for (const candidate of priority) {
+    if (isProviderConfigured(candidate)) {
+      return candidate;
+    }
+  }
+
   if (!isProduction() && isSandboxAllowed()) {
-    // Allow explicit live gateways if user configured them in dev; otherwise Sandbox
-    if (isMonobankConfigured()) return 'monobank';
-    if (isLemonSqueezyConfigured()) return 'lemonsqueezy';
-    if (isStripeConfigured()) return 'stripe';
     return 'sandbox';
   }
 
-  if (isMonobankConfigured()) return 'monobank';
-  if (isLemonSqueezyConfigured()) return 'lemonsqueezy';
-  if (isStripeConfigured()) return 'stripe';
-  return 'sandbox';
+  throw new BillingProviderConfigError(
+    'No live billing provider (Stripe, Lemon Squeezy, or Monobank) is configured in production.',
+  );
 }
 
 export function getBillingCapabilities() {
-  const activeProvider = selectBillingProvider();
+  let activeProvider: BillingProvider | null = null;
+  try {
+    activeProvider = selectBillingProvider();
+  } catch {
+    activeProvider = null;
+  }
+
+  const prod = isProduction();
+  const baseProviders = {
+    monobank: {
+      configured: isMonobankConfigured(),
+      currencies: ['UAH', 'USD', 'EUR'] as BillingCurrency[],
+      supportsAppleGooglePay: true,
+      supportsRecurringTokenization: true,
+    },
+    lemonsqueezy: {
+      configured: isLemonSqueezyConfigured(),
+      currencies: ['USD', 'EUR', 'UAH'] as BillingCurrency[],
+      merchantOfRecord: true,
+      testMode: process.env.LEMONSQUEEZY_TEST_MODE === 'true' || !prod,
+    },
+    stripe: {
+      configured: isStripeConfigured(),
+      currencies: ['USD', 'EUR', 'UAH'] as BillingCurrency[],
+    },
+  };
+
+  if (prod) {
+    return {
+      activeProvider,
+      providers: baseProviders,
+    };
+  }
+
   return {
     activeProvider,
     sandboxAllowed: isSandboxAllowed(),
     providers: {
-      monobank: {
-        configured: isMonobankConfigured(),
-        currencies: ['UAH', 'USD', 'EUR'] as BillingCurrency[],
-        supportsAppleGooglePay: true,
-        supportsRecurringTokenization: true,
-      },
-      lemonsqueezy: {
-        configured: isLemonSqueezyConfigured(),
-        currencies: ['USD', 'EUR', 'UAH'] as BillingCurrency[],
-        merchantOfRecord: true,
-        testMode: process.env.LEMONSQUEEZY_TEST_MODE === 'true' || !isProduction(),
-      },
-      stripe: {
-        configured: isStripeConfigured(),
-        currencies: ['USD', 'EUR', 'UAH'] as BillingCurrency[],
-      },
+      ...baseProviders,
       sandbox: {
         configured: isSandboxAllowed(),
         currencies: ['UAH', 'USD', 'EUR'] as BillingCurrency[],
@@ -240,7 +276,7 @@ export async function createBillingCheckout(
 ): Promise<UnifiedCheckoutResult> {
   const plan = resolveBillingPlan(input.planId, input.interval);
   const requestedCur = input.currency ? normalizeCurrency(input.currency) : null;
-  const provider = selectBillingProvider(input.requestedProvider);
+  const provider = selectBillingProvider(input.requestedProvider, requestedCur);
 
   // Check if selected provider actually has credentials configured in prod
   if (!isProviderConfigured(provider)) {
@@ -252,7 +288,8 @@ export async function createBillingCheckout(
   const currency: BillingCurrency =
     requestedCur || (provider === 'monobank' ? 'UAH' : 'USD');
   const amountMinor = plan.amountsMinor[currency] ?? plan.amountsMinor.USD;
-  const reference = `gb_${plan.id}_${crypto.randomBytes(6).toString('hex')}`;
+  // Durable pipe reference ensures webhooks recover userId & planId even after 24h Redis TTL expires
+  const reference = `gb|${input.userId}|${plan.id}|${crypto.randomBytes(6).toString('hex')}`;
   const successUrl =
     input.successUrl ||
     `${input.origin}/interview?upgrade=success&plan=${plan.targetPlan}&provider=${provider}`;
@@ -333,9 +370,17 @@ export async function createBillingCheckout(
   }
 
   if (provider === 'stripe') {
+    let stripeCustomerId: string | null = null;
+    try {
+      const existingUser = await getUserById(input.userId);
+      stripeCustomerId = existingUser?.stripeCustomerId ?? null;
+    } catch {
+      // Non-fatal
+    }
     const stripeRes = await createStripeCheckoutSession({
       userId: input.userId,
       email: input.email,
+      stripeCustomerId,
       plan,
       currency,
       successUrl,
@@ -407,9 +452,31 @@ export async function createBillingCheckout(
   };
 }
 
-export class BillingProviderConfigError extends Error {
-  readonly status = 503;
-  readonly code = 'ENV_CONFIG_ERROR';
+export async function cancelProviderSubscription(params: {
+  provider: BillingProvider | null;
+  subscriptionId?: string | null;
+}): Promise<{ cancelAtPeriodEnd: boolean; remoteCancelled: boolean; endsAt?: string | null }> {
+  if (params.provider === 'stripe' && params.subscriptionId && isStripeConfigured()) {
+    const res = await cancelStripeSubscription(params.subscriptionId);
+    return {
+      cancelAtPeriodEnd: res.cancelAtPeriodEnd,
+      remoteCancelled: true,
+      endsAt: res.currentPeriodEnd,
+    };
+  }
+  if (params.provider === 'lemonsqueezy' && params.subscriptionId && isLemonSqueezyConfigured()) {
+    const res = await cancelLemonSqueezySubscription(params.subscriptionId);
+    return {
+      cancelAtPeriodEnd: res.cancelled,
+      remoteCancelled: true,
+      endsAt: res.endsAt,
+    };
+  }
+  // Monobank (non-recurring invoice model) and sandbox rely on local cancelAtPeriodEnd flag
+  return {
+    cancelAtPeriodEnd: true,
+    remoteCancelled: false,
+  };
 }
 
 export async function issueProviderRefund(params: {
@@ -458,6 +525,7 @@ export async function issueProviderRefund(params: {
     }
     const res = await issueStripeRefund({
       sessionId: params.invoiceId.startsWith('cs_') ? params.invoiceId : undefined,
+      invoiceId: params.invoiceId.startsWith('in_') ? params.invoiceId : undefined,
       paymentIntentId: params.invoiceId.startsWith('pi_')
         ? params.invoiceId
         : undefined,

@@ -1596,113 +1596,121 @@ pub fn spawn_copilot_pipeline(
     }
 }
 
-/// Explicitly loads .env and .env.local from current and parent directories (guaranteed once via OnceLock).
+/// Explicitly loads .env and .env.local from current and parent directories in debug/dev builds only.
 pub(crate) fn load_env_files() {
-    static ENV_INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
-    ENV_INIT.get_or_init(|| {
-        let explicit_paths = [
-            "../../.env.local",
-            "../../.env",
-            "../.env.local",
-            "../.env",
-            ".env.local",
-            ".env",
-        ];
-        let mut loaded_any = false;
-        for path_str in &explicit_paths {
-            let p = std::path::Path::new(path_str);
-            if p.is_file() {
-                load_single_env_file(p);
-                loaded_any = true;
-            }
-        }
-
-        // Also search upwards from CARGO_MANIFEST_DIR in development/testing
-        if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
-            let mut m_dir = std::path::PathBuf::from(manifest_dir);
-            for _ in 0..4 {
-                let env_local = m_dir.join(".env.local");
-                if env_local.is_file() {
-                    load_single_env_file(&env_local);
+    #[cfg(debug_assertions)]
+    {
+        static ENV_INIT: std::sync::OnceLock<()> = std::sync::OnceLock::new();
+        ENV_INIT.get_or_init(|| {
+            let explicit_paths = [
+                "../../.env.local",
+                "../../.env",
+                "../.env.local",
+                "../.env",
+                ".env.local",
+                ".env",
+            ];
+            let mut loaded_any = false;
+            for path_str in &explicit_paths {
+                let p = std::path::Path::new(path_str);
+                if p.is_file() {
+                    load_single_env_file(p);
                     loaded_any = true;
-                }
-                let env_file = m_dir.join(".env");
-                if env_file.is_file() {
-                    load_single_env_file(&env_file);
-                    loaded_any = true;
-                }
-                if !m_dir.pop() {
-                    break;
                 }
             }
-        }
 
-        // Walk up the directory tree looking for .env and .env.local (in both debug and release builds)
-        let max_depth = 6;
-        let mut current_dir = std::env::current_dir().ok();
-        for _ in 0..max_depth {
-            if let Some(dir) = &current_dir {
-                let env_local = dir.join(".env.local");
-                if env_local.is_file() {
-                    load_single_env_file(&env_local);
-                    loaded_any = true;
-                }
-                let env_file = dir.join(".env");
-                if env_file.is_file() {
-                    load_single_env_file(&env_file);
-                    loaded_any = true;
-                }
-                current_dir = dir.parent().map(|p| p.to_path_buf());
-            } else {
-                break;
-            }
-        }
-
-        // Also walk up from current_exe directory (and its resolved symlink target if symlinked)
-        if let Ok(exe_path) = std::env::current_exe() {
-            let resolved_exe = std::fs::canonicalize(&exe_path).unwrap_or_else(|_| exe_path.clone());
-            for start_exe in [exe_path, resolved_exe] {
-                let mut exe_dir = start_exe.parent().map(|p| p.to_path_buf());
-                for _ in 0..max_depth {
-                    if let Some(dir) = &exe_dir {
-                        let env_local = dir.join(".env.local");
-                        if env_local.is_file() {
-                            load_single_env_file(&env_local);
-                            loaded_any = true;
-                        }
-                        let env_file = dir.join(".env");
-                        if env_file.is_file() {
-                            load_single_env_file(&env_file);
-                            loaded_any = true;
-                        }
-                        exe_dir = dir.parent().map(|p| p.to_path_buf());
-                    } else {
+            // Also search upwards from CARGO_MANIFEST_DIR in development/testing
+            if let Some(manifest_dir) = option_env!("CARGO_MANIFEST_DIR") {
+                let mut m_dir = std::path::PathBuf::from(manifest_dir);
+                for _ in 0..4 {
+                    let env_local = m_dir.join(".env.local");
+                    if env_local.is_file() {
+                        load_single_env_file(&env_local);
+                        loaded_any = true;
+                    }
+                    let env_file = m_dir.join(".env");
+                    if env_file.is_file() {
+                        load_single_env_file(&env_file);
+                        loaded_any = true;
+                    }
+                    if !m_dir.pop() {
                         break;
                     }
                 }
             }
-        }
 
-        // Also check user config & data directories ($HOME/.config/ghostboard, $HOME/.local/share/ghostboard)
-        if let Some(home_path) = crate::paths::home_dir() {
-            for sub in [".config/ghostboard", ".local/share/ghostboard"] {
-                let dir = home_path.join(sub);
-                for fname in [".env.local", ".env"] {
-                    let fpath = dir.join(fname);
-                    if fpath.is_file() {
-                        load_single_env_file(&fpath);
+            // Walk up the directory tree looking for .env and .env.local in development builds
+            let max_depth = 6;
+            let mut current_dir = std::env::current_dir().ok();
+            for _ in 0..max_depth {
+                if let Some(dir) = &current_dir {
+                    let env_local = dir.join(".env.local");
+                    if env_local.is_file() {
+                        load_single_env_file(&env_local);
                         loaded_any = true;
+                    }
+                    let env_file = dir.join(".env");
+                    if env_file.is_file() {
+                        load_single_env_file(&env_file);
+                        loaded_any = true;
+                    }
+                    current_dir = dir.parent().map(|p| p.to_path_buf());
+                } else {
+                    break;
+                }
+            }
+
+            // Also walk up from current_exe directory in development builds
+            if let Ok(exe_path) = std::env::current_exe() {
+                let resolved_exe = std::fs::canonicalize(&exe_path).unwrap_or_else(|_| exe_path.clone());
+                for start_exe in [exe_path, resolved_exe] {
+                    let mut exe_dir = start_exe.parent().map(|p| p.to_path_buf());
+                    for _ in 0..max_depth {
+                        if let Some(dir) = &exe_dir {
+                            let env_local = dir.join(".env.local");
+                            if env_local.is_file() {
+                                load_single_env_file(&env_local);
+                                loaded_any = true;
+                            }
+                            let env_file = dir.join(".env");
+                            if env_file.is_file() {
+                                load_single_env_file(&env_file);
+                                loaded_any = true;
+                            }
+                            exe_dir = dir.parent().map(|p| p.to_path_buf());
+                        } else {
+                            break;
+                        }
                     }
                 }
             }
-        }
 
-        if loaded_any {
-            tracing::info!(target: "ghostboard::env", "Environment files (.env / .env.local) discovered and loaded");
-        }
-    });
+            // Also check user config & data directories ($HOME/.config/ghostboard, $HOME/.local/share/ghostboard)
+            if let Some(home_path) = crate::paths::home_dir() {
+                for sub in [".config/ghostboard", ".local/share/ghostboard"] {
+                    let dir = home_path.join(sub);
+                    for fname in [".env.local", ".env"] {
+                        let fpath = dir.join(fname);
+                        if fpath.is_file() {
+                            load_single_env_file(&fpath);
+                            loaded_any = true;
+                        }
+                    }
+                }
+            }
+
+            if loaded_any {
+                tracing::info!(target: "ghostboard::env", "Environment files (.env / .env.local) discovered and loaded");
+            }
+        });
+    }
+    #[cfg(not(debug_assertions))]
+    {
+        tracing::debug!(target: "ghostboard::env", "Skipping local .env scan in release build");
+    }
 }
 
+#[cfg(debug_assertions)]
 fn load_single_env_file(path: &std::path::Path) {
     if let Ok(content) = std::fs::read_to_string(path) {
         for line in content.lines() {
@@ -2224,7 +2232,8 @@ fn main() {
                     }
                 }
 
-                // Check and notify HUD if no LLM keys are configured
+                // In debug/dev builds only, notify HUD if no local .env LLM keys are configured
+                #[cfg(debug_assertions)]
                 if std::env::var("GEMINI_API_KEY").is_err()
                     && std::env::var("GROQ_API_KEY").is_err()
                     && std::env::var("OPENAI_API_KEY").is_err()
@@ -2277,12 +2286,16 @@ fn main() {
                             None if !warned => {
                                 warned = true;
                                 tracing::warn!(target: "ghostboard::stt", "No Deepgram key in environment or backend yet; will keep retrying");
+                                #[cfg(debug_assertions)]
+                                let missing_stt_msg = "DEEPGRAM_API_KEY не знайдено (очікування входу)".to_string();
+                                #[cfg(not(debug_assertions))]
+                                let missing_stt_msg = "Очікування авторизації в акаунті Ghostboard для розпізнавання мови".to_string();
                                 hud_for_deepgram.broadcast(HudEvent::SttStatus {
                                     speaker: "interlocutor".to_string(),
                                     status: "failed".to_string(),
                                     attempt: 0,
                                     retry_in_ms: 0,
-                                    message: Some("DEEPGRAM_API_KEY не знайдено (очікування входу)".to_string()),
+                                    message: Some(missing_stt_msg),
                                 });
                             }
                             None => {}

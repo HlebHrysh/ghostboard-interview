@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin, sanitizeAdminUser } from '@/lib/adminGuard';
 import { getUserById, updateUser, updateUserPlan, banUser, resetUserSessions } from '@/lib/serverDb';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'adminUserAction' });
 
 export const dynamic = 'force-dynamic';
 
@@ -102,9 +105,9 @@ export async function POST(
       { headers: NO_STORE_HEADERS }
     );
   } catch (error: unknown) {
-    console.error('[Admin User Action Error]:', error);
+    log.error('Admin user action error', undefined, error);
     return NextResponse.json(
-      { error: (error as { message?: string })?.message || 'Failed to execute administrative action' },
+      { error: 'Failed to execute administrative action' },
       { status: 500, headers: NO_STORE_HEADERS }
     );
   }

@@ -1,13 +1,27 @@
-'use client';
-
 export type SupportedLocale = 'ua' | 'en' | 'pl' | 'de' | 'fr' | 'es' | 'pt' | 'it' | 'cs' | 'nl';
+
+export const LOCALE_COOKIE_NAME = 'gb_locale';
 
 const STORAGE_KEY = 'ghostboard_lang';
 const UI_STORAGE_KEY = 'ghostboard_ui_lang';
 
+const ALL_LOCALES: readonly SupportedLocale[] = [
+  'ua',
+  'en',
+  'pl',
+  'de',
+  'fr',
+  'es',
+  'pt',
+  'it',
+  'cs',
+  'nl',
+];
+
 /** Maps browser language prefix → locale */
 const LANG_PREFIX_MAP: Record<string, SupportedLocale> = {
   uk: 'ua',
+  ua: 'ua',
   en: 'en',
   pl: 'pl',
   de: 'de',
@@ -46,20 +60,69 @@ const COUNTRY_LOCALE_MAP: Record<string, SupportedLocale> = {
 /** Ukraine timezones */
 const UA_TIMEZONES = /Kyiv|Kiev|Uzhgorod|Zaporozhye/i;
 
+/** Normalizes any incoming locale code (e.g. 'uk' → 'ua') to a valid SupportedLocale or null. */
+export function normalizeLocale(raw?: string | null): SupportedLocale | null {
+  if (!raw) return null;
+  const cleaned = raw.trim().toLowerCase();
+  const mapped = cleaned === 'uk' ? 'ua' : cleaned;
+  if (ALL_LOCALES.includes(mapped as SupportedLocale)) {
+    return mapped as SupportedLocale;
+  }
+  return null;
+}
+
+/** Extracts primary supported locale from an HTTP Accept-Language header on the server. */
+export function detectLocaleFromAcceptLanguage(header?: string | null): SupportedLocale {
+  if (!header) return 'en';
+  const entries = header.split(',');
+  for (const entry of entries) {
+    const code = entry.split(';')[0]?.trim().toLowerCase();
+    if (!code) continue;
+    const prefix = code.split(/[-_]/)[0];
+    if (prefix && prefix in LANG_PREFIX_MAP) {
+      return LANG_PREFIX_MAP[prefix];
+    }
+  }
+  return 'en';
+}
+
+export function toHtmlLang(locale: SupportedLocale): string {
+  return locale === 'ua' ? 'uk' : locale;
+}
+
+function readLocaleCookieClient(): SupportedLocale | null {
+  if (typeof document === 'undefined') return null;
+  try {
+    const match = document.cookie.match(new RegExp(`(?:^|;\\s*)${LOCALE_COOKIE_NAME}=([^;]+)`));
+    if (!match?.[1]) return null;
+    return normalizeLocale(decodeURIComponent(match[1]));
+  } catch {
+    return null;
+  }
+}
+
+export function writeLocaleCookieClient(lang: SupportedLocale): void {
+  if (typeof document === 'undefined') return;
+  try {
+    document.cookie = `${LOCALE_COOKIE_NAME}=${encodeURIComponent(lang)}; path=/; max-age=31536000; SameSite=Lax`;
+    document.documentElement.lang = toHtmlLang(lang);
+  } catch {}
+}
+
 /**
- * Fast, synchronous detection from cache, timezone, or browser language.
+ * Fast, synchronous detection from cookie, localStorage, timezone, or browser language.
  */
 export function detectInitialLang(): SupportedLocale {
-  if (typeof window === 'undefined') return 'ua';
+  if (typeof window === 'undefined') return 'en';
 
-  // 1. Explicit user choice previously saved
+  // 1. Explicit cookie or localStorage user choice
+  const cookieLang = readLocaleCookieClient();
+  if (cookieLang) return cookieLang;
+
   try {
     const rawSaved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(UI_STORAGE_KEY);
-    const saved = rawSaved === 'uk' ? 'ua' : rawSaved;
-    if (saved && (saved in LANG_PREFIX_MAP || saved === 'ua')) {
-      const allLocales: SupportedLocale[] = ['ua', 'en', 'pl', 'de', 'fr', 'es', 'pt', 'it', 'cs', 'nl'];
-      if (allLocales.includes(saved as SupportedLocale)) return saved as SupportedLocale;
-    }
+    const saved = normalizeLocale(rawSaved);
+    if (saved) return saved;
   } catch {}
 
   // 2. Client Timezone hint (instant, no network)
@@ -79,7 +142,6 @@ export function detectInitialLang(): SupportedLocale {
     }
   } catch {}
 
-  // Default to English for international visitors
   return 'en';
 }
 
@@ -89,16 +151,15 @@ export function detectInitialLang(): SupportedLocale {
 export async function detectGeoCountryLang(
   onCountryDetected?: (lang: SupportedLocale, country: string) => void
 ): Promise<SupportedLocale> {
-  if (typeof window === 'undefined') return 'ua';
+  if (typeof window === 'undefined') return 'en';
 
-  // If user explicitly saved language, do not override
+  const cookieLang = readLocaleCookieClient();
+  if (cookieLang) return cookieLang;
+
   try {
     const rawSaved = localStorage.getItem(STORAGE_KEY) || localStorage.getItem(UI_STORAGE_KEY);
-    const saved = rawSaved === 'uk' ? 'ua' : rawSaved;
-    const allLocales: SupportedLocale[] = ['ua', 'en', 'pl', 'de', 'fr', 'es', 'pt', 'it', 'cs', 'nl'];
-    if (saved && allLocales.includes(saved as SupportedLocale)) {
-      return saved as SupportedLocale;
-    }
+    const saved = normalizeLocale(rawSaved);
+    if (saved) return saved;
   } catch {}
 
   try {
@@ -113,7 +174,7 @@ export async function detectGeoCountryLang(
 
     if (res.ok) {
       const data = await res.json();
-      const detectedLang: SupportedLocale = (data.suggestedLang as SupportedLocale) || 'en';
+      const detectedLang: SupportedLocale = normalizeLocale(data.suggestedLang) || 'en';
 
       if (onCountryDetected) {
         onCountryDetected(detectedLang, data.country || 'GLOBAL');
@@ -129,13 +190,14 @@ export async function detectGeoCountryLang(
 }
 
 /**
- * Persist user language choice and notify all listening components.
+ * Persist user language choice in localStorage + gb_locale cookie and notify all listening components.
  */
 export function setStoredLang(lang: SupportedLocale) {
   if (typeof window === 'undefined') return;
   try {
     localStorage.setItem(STORAGE_KEY, lang);
     localStorage.setItem(UI_STORAGE_KEY, lang);
+    writeLocaleCookieClient(lang);
     window.dispatchEvent(new CustomEvent('ghostboard:lang_change', { detail: lang }));
   } catch {}
 }

@@ -14,6 +14,7 @@ interface Props {
 export function NoBsFaqSection({ t }: Props) {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
+  const isPl = locale === 'pl';
   const [openMap, setOpenMap] = useState<Record<string, boolean>>({ q1: true });
 
   const faqItems = [
@@ -62,7 +63,11 @@ export function NoBsFaqSection({ t }: Props) {
 
           <div className="border-t border-white/[0.08] pt-5 mt-6 space-y-2.5">
             <p className="text-xs font-mono text-zinc-400">
-              {isUa ? 'Залишилися технічні запитання?' : 'Still have technical questions?'}
+              {isUa
+                ? 'Залишилися технічні запитання?'
+                : isPl
+                  ? 'Masz jeszcze pytania techniczne?'
+                  : 'Still have technical questions?'}
             </p>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-2 text-xs font-mono">
               <Link
@@ -71,7 +76,11 @@ export function NoBsFaqSection({ t }: Props) {
               >
                 <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                 <span>
-                  {isUa ? 'Прочитати Security & Architecture Guide' : 'Read Security & Architecture Guide'}
+                  {isUa
+                    ? 'Прочитати Security & Architecture Guide'
+                    : isPl
+                      ? 'Przeczytaj Security & Architecture Guide'
+                      : 'Read Security & Architecture Guide'}
                 </span>
                 <ArrowRight className="w-3.5 h-3.5" />
               </Link>
@@ -79,7 +88,11 @@ export function NoBsFaqSection({ t }: Props) {
                 href="/privacy"
                 className="text-zinc-300 hover:text-white transition-colors underline underline-offset-4 decoration-white/20 cursor-pointer"
               >
-                {isUa ? 'Політика Zero-Storage' : 'Zero-Storage Privacy'}
+                {isUa
+                  ? 'Політика конфіденційності'
+                  : isPl
+                    ? 'Polityka prywatności'
+                    : 'Privacy & Data Policy'}
               </Link>
             </div>
           </div>

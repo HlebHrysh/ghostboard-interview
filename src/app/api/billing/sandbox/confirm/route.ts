@@ -2,7 +2,8 @@ import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
-import { createSession, getSessionUser, getUserById } from '@/lib/serverDb';
+import { getSessionUser } from '@/lib/serverDb';
+import { extractSessionToken } from '@/lib/devGuard';
 import {
   buildSignedSandboxWebhook,
   getSandboxCheckoutSession,
@@ -25,9 +26,24 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: 'Invalid request origin' }, { status: 403 });
   }
 
-  if (!isSandboxAllowed()) {
+  if (process.env.NODE_ENV === 'production' || !isSandboxAllowed()) {
     return NextResponse.json(
       { error: 'Sandbox gateway is disabled in production' },
+      { status: 403 },
+    );
+  }
+
+  const token = extractSessionToken(req);
+  const sessionUser = token ? await getSessionUser(token) : null;
+  if (!sessionUser) {
+    return NextResponse.json(
+      { error: 'Authentication required', code: 'AUTH_REQUIRED' },
+      { status: 401 },
+    );
+  }
+  if (sessionUser.isBanned) {
+    return NextResponse.json(
+      { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
       { status: 403 },
     );
   }
@@ -54,6 +70,13 @@ export async function POST(req: NextRequest) {
     return NextResponse.json(
       { error: 'Sandbox checkout session expired or not found' },
       { status: 404 },
+    );
+  }
+
+  if (record.userId !== sessionUser.id) {
+    return NextResponse.json(
+      { error: 'Sandbox checkout session belongs to another account' },
+      { status: 403 },
     );
   }
 
@@ -103,50 +126,9 @@ export async function POST(req: NextRequest) {
     paymentId?: string;
   };
 
-  // Preserve authenticated user's existing cookie if already logged in;
-  // provision a fresh session cookie only for newly created anonymous guest checkouts.
-  const cookieToken = req.cookies.get('ghostboard_session')?.value?.trim();
-  const bearerToken = req.headers.get('authorization')?.match(/^Bearer\s+(.+)$/i)?.[1]?.trim();
-  let existingSessionUser = cookieToken ? await getSessionUser(cookieToken) : null;
-  if (!existingSessionUser && bearerToken && bearerToken !== cookieToken) {
-    existingSessionUser = await getSessionUser(bearerToken);
-  }
-
-  if (existingSessionUser?.isBanned) {
-    return NextResponse.json(
-      { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
-      { status: 403 },
-    );
-  }
-
-  const response = NextResponse.json({
+  return NextResponse.json({
     ok: true,
     ...body,
     redirectUrl: record.redirectUrl,
   });
-
-  if (!existingSessionUser && body.userId && record.userId.startsWith('guest_')) {
-    try {
-      const targetUser = await getUserById(body.userId);
-      if (
-        targetUser &&
-        !targetUser.passwordHash &&
-        !targetUser.isBanned &&
-        targetUser.email.startsWith('guest_')
-      ) {
-        const sess = await createSession(body.userId, 'web');
-        response.cookies.set('ghostboard_session', sess.token, {
-          httpOnly: true,
-          sameSite: 'lax',
-          path: '/',
-          maxAge: 30 * 24 * 60 * 60,
-          secure: process.env.NODE_ENV === 'production',
-        });
-      }
-    } catch {
-      // Non-fatal
-    }
-  }
-
-  return response;
 }

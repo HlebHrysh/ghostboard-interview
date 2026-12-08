@@ -19,9 +19,8 @@ import {
   isTauriEnvironment,
   consumeRadarSnapshot,
   getAccessToken,
-  stageBrowserRadarSnapshot,
 } from '../lib/tauriBridge';
-import { subscribeHudEvents, injectHudEvent } from '../lib/hudBus';
+import { subscribeHudEvents } from '../lib/hudBus';
 import { detectBackendUrl } from '../lib/apiClient';
 import { formatScreenshotAnswer } from '../lib/screenshotAnswer';
 import { startListening, stopListening } from '../lib/audioSession';
@@ -100,56 +99,6 @@ export function HudWindow({ onReturnToOffice }: HudWindowProps = {}) {
     return () => clearTimeout(timer);
   }, [radarReady]);
 
-  // Browser-mode fallback: detect pasted problem text or returning focus after >= 2.5s
-  useEffect(() => {
-    if (isTauriEnvironment()) return;
-    let lastBlurAt = 0;
-
-    const triggerBrowserRadar = () => {
-      const now = Date.now();
-      stageBrowserRadarSnapshot({
-        base64Png:
-          'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==',
-        roiWidth: 1280,
-        roiHeight: 720,
-      });
-      injectHudEvent({
-        type: 'screenRadarReady',
-        payload: {
-          detectionId: `browser-radar-${now}`,
-          hammingDistance: 12,
-          roiWidth: 1280,
-          roiHeight: 720,
-          detectedAtMs: now,
-        },
-      });
-    };
-
-    const onPaste = (e: ClipboardEvent) => {
-      const pasted = e.clipboardData?.getData('text') || '';
-      if (pasted.trim().length >= 40) {
-        triggerBrowserRadar();
-      }
-    };
-    const onBlur = () => {
-      lastBlurAt = Date.now();
-    };
-    const onFocus = () => {
-      if (lastBlurAt > 0 && Date.now() - lastBlurAt >= 2500) {
-        triggerBrowserRadar();
-      }
-    };
-
-    window.addEventListener('paste', onPaste);
-    window.addEventListener('blur', onBlur);
-    window.addEventListener('focus', onFocus);
-    return () => {
-      window.removeEventListener('paste', onPaste);
-      window.removeEventListener('blur', onBlur);
-      window.removeEventListener('focus', onFocus);
-    };
-  }, []);
-
   useEffect(() => {
     return () => {
       radarAbortRef.current?.abort();
@@ -164,6 +113,7 @@ export function HudWindow({ onReturnToOffice }: HudWindowProps = {}) {
     const controller = new AbortController();
     radarAbortRef.current = controller;
 
+    let answerId: string | null = null;
     try {
       const snap = await consumeRadarSnapshot();
       if (!snap?.base64Png) {
@@ -172,7 +122,7 @@ export function HudWindow({ onReturnToOffice }: HudWindowProps = {}) {
         return;
       }
 
-      const answerId = nextLocalId('screen');
+      answerId = nextLocalId('screen');
       session.dispatch({
         type: 'ask',
         answerId,
@@ -227,11 +177,35 @@ export function HudWindow({ onReturnToOffice }: HudWindowProps = {}) {
       }
 
       if (!response.ok) {
-        throw new Error(
-          response.status === 401
+        const bodyText = await response.text().catch(() => '');
+        let code: string | null = null;
+        let serverMessage = '';
+        try {
+          const parsedErr = JSON.parse(bodyText) as { code?: string; error?: string; message?: string };
+          code = parsedErr.code || null;
+          serverMessage = parsedErr.error || parsedErr.message || '';
+        } catch {
+          serverMessage = bodyText.slice(0, 160);
+        }
+        const upgradeRequired =
+          code === 'TRIAL_LIMIT_REACHED' ||
+          code === 'TIER_REQUIRED' ||
+          (response.status === 403 && code !== 'ACCOUNT_SUSPENDED');
+        const message =
+          serverMessage ||
+          (response.status === 401
             ? 'Потрібен вхід: сесія Ghostboard недійсна'
-            : `Аналіз екрана недоступний (${response.status})`
-        );
+            : upgradeRequired
+            ? 'Тріал-ліміт вичерпано або потрібен тариф Pro. Оновіть підписку на ghostboard.ai/pricing.'
+            : `Аналіз екрана недоступний (${response.status})`);
+        session.dispatch({
+          type: 'fail',
+          id: answerId,
+          message,
+          errorCode: code ?? String(response.status),
+          upgradeRequired,
+        });
+        return;
       }
 
       const data = (await response.json().catch(() => null)) as Parameters<typeof formatScreenshotAnswer>[0] | null;
@@ -254,6 +228,7 @@ export function HudWindow({ onReturnToOffice }: HudWindowProps = {}) {
       if (controller.signal.aborted) return;
       session.dispatch({
         type: 'fail',
+        ...(answerId ? { id: answerId } : {}),
         message: err instanceof Error ? err.message : 'Не вдалося проаналізувати ROI-знімок',
       });
     } finally {

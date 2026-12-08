@@ -88,7 +88,10 @@ export async function GET(req: NextRequest) {
     const history = await getUserInterviewSessions(userId);
     return NextResponse.json({ success: true, history }, { headers: NO_STORE_HEADERS });
   } catch {
-    return NextResponse.json({ success: true, history: [] }, { headers: NO_STORE_HEADERS });
+    return NextResponse.json(
+      { success: false, error: 'Database temporarily unavailable', code: 'SERVICE_UNAVAILABLE' },
+      { status: 503, headers: NO_STORE_HEADERS }
+    );
   }
 }
 

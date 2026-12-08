@@ -14,6 +14,7 @@ import {
   ArrowRight,
   ShieldCheck,
   Sparkles,
+  MonitorSpeaker,
 } from 'lucide-react';
 import { motion } from 'framer-motion';
 import { getSystemPagesI18n } from '@/lib/systemPagesI18n';
@@ -53,6 +54,15 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
   const mediaStreamRef = useRef<MediaStream | null>(null);
   const animationFrameRef = useRef<number | null>(null);
 
+  // Tab / System audio loopback test state
+  const [tabAudioStatus, setTabAudioStatus] = useState<
+    'idle' | 'requesting' | 'active' | 'no_track' | 'denied'
+  >('idle');
+  const [tabAudioVolume, setTabAudioVolume] = useState<number>(0);
+  const tabAudioContextRef = useRef<AudioContext | null>(null);
+  const tabStreamRef = useRef<MediaStream | null>(null);
+  const tabRafRef = useRef<number | null>(null);
+
   // Hotkey Trainer state
   const [pressedKey, setPressedKey] = useState<string | null>(null);
   const [testedKeys, setTestedKeys] = useState<Record<string, boolean>>({
@@ -61,7 +71,6 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
     Space: false,
   });
 
-  // Cleanup audio tracks and context
   const cleanupAudio = useCallback(() => {
     if (animationFrameRef.current) {
       cancelAnimationFrame(animationFrameRef.current);
@@ -76,15 +85,33 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
       audioContextRef.current = null;
     }
     setAudioVolume(0);
+    setMicStatus('idle');
+  }, []);
+
+  const cleanupTabAudio = useCallback(() => {
+    if (tabRafRef.current) {
+      cancelAnimationFrame(tabRafRef.current);
+      tabRafRef.current = null;
+    }
+    if (tabStreamRef.current) {
+      tabStreamRef.current.getTracks().forEach((t) => t.stop());
+      tabStreamRef.current = null;
+    }
+    if (tabAudioContextRef.current && tabAudioContextRef.current.state !== 'closed') {
+      tabAudioContextRef.current.close().catch(() => {});
+      tabAudioContextRef.current = null;
+    }
+    setTabAudioVolume(0);
+    setTabAudioStatus((prev) => (prev === 'no_track' || prev === 'denied' ? prev : 'idle'));
   }, []);
 
   useEffect(() => {
     return () => {
       cleanupAudio();
+      cleanupTabAudio();
     };
-  }, [cleanupAudio]);
+  }, [cleanupAudio, cleanupTabAudio]);
 
-  // Run Latency & Health check
   const runHealthCheck = async () => {
     setHealthError(null);
     const start = performance.now();
@@ -101,7 +128,6 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
     }
   };
 
-  // Run Microphone Permission & Level test
   const runMicCheck = async () => {
     cleanupAudio();
     setMicStatus('requesting');
@@ -122,7 +148,9 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
       const audioTrack = stream.getAudioTracks()[0];
       setMicDeviceName(audioTrack?.label || dw.defaultMic);
 
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
       const ctx = new AudioCtx();
       audioContextRef.current = ctx;
 
@@ -140,7 +168,6 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
           sum += buffer[i];
         }
         const avg = sum / buffer.length;
-        // Normalize 0..100
         const norm = Math.min(100, Math.round((avg / 128) * 100));
         setAudioVolume(norm);
         animationFrameRef.current = requestAnimationFrame(updateMeter);
@@ -158,17 +185,77 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
     }
   };
 
-  // Run Full 10-Second Check
+  const runTabAudioCheck = async () => {
+    cleanupTabAudio();
+    setTabAudioStatus('requesting');
+    try {
+      if (!navigator.mediaDevices || !navigator.mediaDevices.getDisplayMedia) {
+        setTabAudioStatus('denied');
+        return;
+      }
+
+      const stream = await navigator.mediaDevices.getDisplayMedia({
+        audio: true,
+        video: true,
+      });
+
+      const audioTracks = stream.getAudioTracks();
+      if (!audioTracks || audioTracks.length === 0) {
+        stream.getTracks().forEach((t) => t.stop());
+        setTabAudioStatus('no_track');
+        return;
+      }
+
+      tabStreamRef.current = stream;
+
+      const handleEnded = () => {
+        cleanupTabAudio();
+        setTabAudioStatus('idle');
+      };
+      stream.getTracks().forEach((track) => {
+        track.addEventListener('ended', handleEnded);
+      });
+
+      const AudioCtx =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+      const ctx = new AudioCtx();
+      tabAudioContextRef.current = ctx;
+
+      const audioOnlyStream = new MediaStream(audioTracks);
+      const source = ctx.createMediaStreamSource(audioOnlyStream);
+      const analyser = ctx.createAnalyser();
+      analyser.fftSize = 256;
+      source.connect(analyser);
+
+      const buffer = new Uint8Array(analyser.frequencyBinCount);
+      const updateTabMeter = () => {
+        analyser.getByteFrequencyData(buffer);
+        let sum = 0;
+        for (let i = 0; i < buffer.length; i++) {
+          sum += buffer[i];
+        }
+        const avg = sum / buffer.length;
+        const norm = Math.min(100, Math.round((avg / 128) * 100));
+        setTabAudioVolume(norm);
+        tabRafRef.current = requestAnimationFrame(updateTabMeter);
+      };
+      updateTabMeter();
+
+      setTabAudioStatus('active');
+    } catch {
+      setTabAudioStatus('denied');
+    }
+  };
+
   const handleRunFullCheck = async () => {
     setIsRunningCheck(true);
     await Promise.all([runHealthCheck(), runMicCheck()]);
     setIsRunningCheck(false);
   };
 
-  // Global hotkey trainer listener
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
-      // Don't trigger if user is typing in form controls
       const tag = (e.target as HTMLElement)?.tagName?.toLowerCase();
       if (tag === 'input' || tag === 'textarea' || (e.target as HTMLElement)?.isContentEditable) {
         return;
@@ -177,7 +264,7 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
       if (e.key === '1' || e.key === '2' || e.code === 'Space') {
         const keyName = e.code === 'Space' ? 'Space' : e.key;
         if (e.code === 'Space') {
-          e.preventDefault(); // prevent scroll
+          e.preventDefault();
         }
         setPressedKey(keyName);
         setTestedKeys((prev) => ({ ...prev, [keyName]: true }));
@@ -197,9 +284,9 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
 
   return (
     <div className="surface-specular relative overflow-hidden rounded-3xl p-6 sm:p-8">
-      {/* Background crimson ambient mesh glow (pure radial-gradient, zero CSS blur filter cost) */}
-      <div className="pointer-events-none absolute -top-28 -right-28 h-80 w-80 rounded-full bg-[radial-gradient(circle,rgba(239,68,68,0.12)_0%,transparent_70%)]" />
-      <div className="pointer-events-none absolute -bottom-28 -left-28 h-80 w-80 rounded-full bg-[radial-gradient(circle,rgba(244,63,94,0.10)_0%,transparent_70%)]" />
+      {/* Iridescent Prism ambient mesh glows */}
+      <div className="pointer-events-none absolute -top-28 -right-28 h-80 w-80 rounded-full bg-[radial-gradient(circle,rgba(56,189,248,0.12)_0%,transparent_70%)]" />
+      <div className="pointer-events-none absolute -bottom-28 -left-28 h-80 w-80 rounded-full bg-[radial-gradient(circle,rgba(141,84,255,0.10)_0%,transparent_70%)]" />
 
       {/* Header bar */}
       <div className="relative z-10 flex flex-col sm:flex-row sm:items-center justify-between gap-4 pb-6 border-b border-white/10">
@@ -211,40 +298,38 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
           <h2 className="text-xl sm:text-2xl font-black gb-display-heading tracking-tight flex items-center gap-2">
             <span>{dw.title}</span>
           </h2>
-          <p className="text-xs text-zinc-400 leading-relaxed max-w-xl">
-            {dw.subtitle}
-          </p>
+          <p className="text-xs text-zinc-400 leading-relaxed max-w-xl">{dw.subtitle}</p>
         </div>
 
         <button
           type="button"
           onClick={handleRunFullCheck}
           disabled={isRunningCheck}
-          className="gb-apple-primary px-6 py-3 rounded-2xl font-mono text-xs gap-2.5 shrink-0"
+          className="gb-apple-primary px-6 py-3 rounded-2xl font-mono text-xs gap-2.5 shrink-0 cursor-pointer"
         >
           <RefreshCw className={`w-3.5 h-3.5 ${isRunningCheck ? 'animate-spin' : ''}`} />
           <span>{isRunningCheck ? dw.runningBtn : dw.runBtn}</span>
         </button>
       </div>
 
-      {/* 3 Core Interactive Diagnostic Panels */}
-      <div className="relative z-10 grid grid-cols-1 md:grid-cols-3 gap-4 pt-6">
+      {/* 4 Interactive Diagnostic Panels */}
+      <div className="relative z-10 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 pt-6">
         {/* Panel 1: Server Latency & AI Health */}
-        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-red-500/30 transition-colors flex flex-col justify-between">
+        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-sky-400/30 transition-colors flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
               <span className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Activity className="w-3.5 h-3.5 text-red-400" />
+                <Activity className="w-3.5 h-3.5 text-sky-400" />
                 {dw.serverLatencyLabel}
               </span>
               {latencyMs !== null && (
                 <span
                   className={`text-xs font-mono font-black px-2 py-0.5 rounded-full border ${
                     latencyMs < 90
-                      ? 'bg-red-500/15 text-rose-200 border-red-500/35'
+                      ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35'
                       : latencyMs < 250
-                      ? 'bg-white/10 text-zinc-200 border-white/20'
-                      : 'bg-rose-500/10 text-rose-400 border-rose-500/30'
+                        ? 'bg-sky-500/15 text-sky-200 border-sky-400/30'
+                        : 'bg-amber-500/15 text-amber-300 border-amber-400/30'
                   }`}
                 >
                   {latencyMs} ms
@@ -258,16 +343,16 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                 <span className="font-mono font-semibold">
                   {healthData ? (
                     isHealthy ? (
-                      <span className="text-rose-200 flex items-center gap-1">
-                        <CheckCircle2 className="w-3 h-3 text-red-400" /> {dw.readyStatus}
+                      <span className="text-emerald-200 flex items-center gap-1">
+                        <CheckCircle2 className="w-3 h-3 text-emerald-400" /> {dw.readyStatus}
                       </span>
                     ) : (
-                      <span className="text-red-300 flex items-center gap-1">
+                      <span className="text-amber-300 flex items-center gap-1">
                         <AlertCircle className="w-3 h-3" /> {dw.degradedStatus}
                       </span>
                     )
                   ) : healthError ? (
-                    <span className="text-rose-400">{healthError}</span>
+                    <span className="text-amber-300">{healthError}</span>
                   ) : (
                     <span className="text-zinc-500">—</span>
                   )}
@@ -278,7 +363,7 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                 <span className="text-zinc-400 font-mono text-[11px]">{dw.geminiLabel}</span>
                 <span className="font-mono text-xs">
                   {healthData?.aiConfigured ? (
-                    <span className="text-rose-200">{dw.aiConnected}</span>
+                    <span className="text-sky-200">{dw.aiConnected}</span>
                   ) : healthData ? (
                     <span className="text-zinc-400">{dw.aiEnvKey}</span>
                   ) : (
@@ -291,7 +376,7 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                 <span className="text-zinc-400 font-mono text-[11px]">{dw.deepgramLabel}</span>
                 <span className="font-mono text-xs">
                   {healthData?.sttConfigured ? (
-                    <span className="text-rose-200">{dw.sttReady}</span>
+                    <span className="text-emerald-200">{dw.sttReady}</span>
                   ) : healthData ? (
                     <span className="text-zinc-400">{dw.sttBridge}</span>
                   ) : (
@@ -312,31 +397,31 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
         </div>
 
         {/* Panel 2: Live Microphone Activity Meter */}
-        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-red-500/30 transition-colors flex flex-col justify-between">
+        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-sky-400/30 transition-colors flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
               <span className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Mic className="w-3.5 h-3.5 text-red-400" />
+                <Mic className="w-3.5 h-3.5 text-sky-400" />
                 {dw.micStreamLabel}
               </span>
               <span
                 className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                   micStatus === 'active'
-                    ? 'bg-red-500/15 text-rose-200 border-red-500/35 animate-pulse'
+                    ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35 animate-pulse'
                     : micStatus === 'denied'
-                    ? 'bg-rose-500/10 text-rose-400 border-rose-500/30'
-                    : micStatus === 'requesting'
-                    ? 'bg-white/10 text-zinc-200 border-white/20'
-                    : 'bg-white/5 text-zinc-400 border-white/10'
+                      ? 'bg-amber-500/10 text-amber-300 border-amber-400/30'
+                      : micStatus === 'requesting'
+                        ? 'bg-sky-500/15 text-sky-200 border-sky-400/30'
+                        : 'bg-white/5 text-zinc-400 border-white/10'
                 }`}
               >
                 {micStatus === 'active'
                   ? dw.micStatusActive
                   : micStatus === 'denied'
-                  ? dw.micStatusDenied
-                  : micStatus === 'requesting'
-                  ? dw.micStatusRequesting
-                  : dw.micStatusStandby}
+                    ? dw.micStatusDenied
+                    : micStatus === 'requesting'
+                      ? dw.micStatusRequesting
+                      : dw.micStatusStandby}
               </span>
             </div>
 
@@ -346,7 +431,6 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                   🎤 {micDeviceName}
                 </div>
 
-                {/* Real-time Decibel / Volume Bar */}
                 <div className="space-y-1">
                   <div className="flex justify-between text-[10px] font-mono text-zinc-400">
                     <span>{dw.inputVolumeLabel}</span>
@@ -354,7 +438,7 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                   </div>
                   <div className="w-full h-3 rounded-full bg-zinc-900 border border-white/10 overflow-hidden p-0.5">
                     <motion.div
-                      className="h-full rounded-full bg-gradient-to-r from-red-600 via-rose-400 to-white"
+                      className="h-full rounded-full bg-gradient-to-r from-sky-400 via-violet-400 to-emerald-400"
                       style={{ width: `${Math.max(4, audioVolume)}%` }}
                       transition={{ type: 'spring', damping: 20, stiffness: 300 }}
                     />
@@ -366,17 +450,13 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                 </p>
               </div>
             ) : micStatus === 'denied' ? (
-              <div className="space-y-2 text-xs text-rose-300">
+              <div className="space-y-2 text-xs text-amber-300">
                 <p>{dw.micDeniedTitle}</p>
-                <p className="text-[10px] text-zinc-400">
-                  {dw.micDeniedHint}
-                </p>
+                <p className="text-[10px] text-zinc-400">{dw.micDeniedHint}</p>
               </div>
             ) : (
               <div className="space-y-2 text-xs text-zinc-400">
-                <p>
-                  {dw.micPromptHint}
-                </p>
+                <p>{dw.micPromptHint}</p>
               </div>
             )}
           </div>
@@ -388,30 +468,106 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
           >
             {micStatus === 'active' ? (
               <>
-                <MicOff className="w-3 h-3 text-rose-400" />
+                <MicOff className="w-3 h-3 text-amber-300" />
                 <span>{dw.stopMicBtn}</span>
               </>
             ) : (
               <>
-                <Mic className="w-3 h-3 text-red-400" />
+                <Mic className="w-3 h-3 text-sky-400" />
                 <span>{dw.testMicBtn}</span>
               </>
             )}
           </button>
         </div>
 
-        {/* Panel 3: Interactive Hotkey Trainer */}
-        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-red-500/30 transition-colors flex flex-col justify-between">
+        {/* Panel 3: Tab / System Audio Loopback Check (getDisplayMedia) */}
+        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-emerald-400/30 transition-colors flex flex-col justify-between">
           <div>
             <div className="flex items-center justify-between mb-3">
               <span className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
-                <Keyboard className="w-3.5 h-3.5 text-red-400" />
+                <MonitorSpeaker className="w-3.5 h-3.5 text-emerald-400" />
+                {dw.tabAudioLabel}
+              </span>
+              <span
+                className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
+                  tabAudioStatus === 'active'
+                    ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35 animate-pulse'
+                    : tabAudioStatus === 'no_track' || tabAudioStatus === 'denied'
+                      ? 'bg-amber-500/10 text-amber-300 border-amber-400/30'
+                      : tabAudioStatus === 'requesting'
+                        ? 'bg-sky-500/15 text-sky-200 border-sky-400/30'
+                        : 'bg-white/5 text-zinc-400 border-white/10'
+                }`}
+              >
+                {tabAudioStatus === 'active'
+                  ? dw.tabAudioStatusActive
+                  : tabAudioStatus === 'no_track'
+                    ? dw.tabAudioStatusNoTrack
+                    : tabAudioStatus === 'denied'
+                      ? dw.tabAudioStatusDenied
+                      : tabAudioStatus === 'requesting'
+                        ? dw.tabAudioStatusRequesting
+                        : dw.tabAudioStatusIdle}
+              </span>
+            </div>
+
+            {tabAudioStatus === 'active' ? (
+              <div className="space-y-2.5">
+                <div className="space-y-1">
+                  <div className="flex justify-between text-[10px] font-mono text-zinc-400">
+                    <span>{dw.tabAudioLevelLabel}</span>
+                    <span className="text-white font-bold">{tabAudioVolume}%</span>
+                  </div>
+                  <div className="w-full h-3 rounded-full bg-zinc-900 border border-white/10 overflow-hidden p-0.5">
+                    <motion.div
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-sky-400 to-violet-400"
+                      style={{ width: `${Math.max(4, tabAudioVolume)}%` }}
+                      transition={{ type: 'spring', damping: 20, stiffness: 300 }}
+                    />
+                  </div>
+                </div>
+                <p className="text-[10px] text-zinc-400 leading-tight">
+                  {tabAudioVolume > 8 ? dw.tabAudioSoundDetected : dw.tabAudioLiveHint}
+                </p>
+              </div>
+            ) : tabAudioStatus === 'no_track' ? (
+              <p className="text-xs text-amber-300 leading-relaxed">{dw.tabAudioNoTrackWarn}</p>
+            ) : tabAudioStatus === 'denied' ? (
+              <p className="text-xs text-zinc-400 leading-relaxed">{dw.tabAudioDeniedHint}</p>
+            ) : (
+              <p className="text-xs text-zinc-400 leading-relaxed">{dw.tabAudioHint}</p>
+            )}
+          </div>
+
+          <button
+            type="button"
+            onClick={
+              tabAudioStatus === 'active'
+                ? () => {
+                    cleanupTabAudio();
+                    setTabAudioStatus('idle');
+                  }
+                : runTabAudioCheck
+            }
+            className="mt-4 w-full py-1.5 px-3 rounded-xl bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white font-mono text-[11px] transition-colors border border-white/5 flex items-center justify-center gap-1.5 cursor-pointer"
+          >
+            <MonitorSpeaker className="w-3 h-3 text-emerald-400" />
+            <span>{tabAudioStatus === 'active' ? dw.stopTabAudioBtn : dw.testTabAudioBtn}</span>
+          </button>
+        </div>
+
+        {/* Panel 4: Interactive Hotkey Trainer */}
+        <div className="p-4 rounded-2xl bg-white/[0.03] border border-white/10 hover:border-violet-400/30 transition-colors flex flex-col justify-between">
+          <div>
+            <div className="flex items-center justify-between mb-3">
+              <span className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider flex items-center gap-1.5">
+                <Keyboard className="w-3.5 h-3.5 text-violet-400" />
                 {dw.hotkeyTrainerLabel}
               </span>
               <span
                 className={`text-[10px] font-mono px-2 py-0.5 rounded-full border ${
                   allKeysTested
-                    ? 'bg-red-500/15 text-rose-200 border-red-500/35'
+                    ? 'bg-emerald-500/15 text-emerald-200 border-emerald-400/35'
                     : 'bg-white/5 text-zinc-400 border-white/10'
                 }`}
               >
@@ -419,12 +575,9 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
               </span>
             </div>
 
-            <p className="text-[11px] text-zinc-400 mb-3">
-              {dw.hotkeyHint}
-            </p>
+            <p className="text-[11px] text-zinc-400 mb-3">{dw.hotkeyHint}</p>
 
             <div className="grid grid-cols-3 gap-2">
-              {/* Key 1 */}
               <button
                 type="button"
                 onClick={() => {
@@ -436,8 +589,8 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                   pressedKey === '1'
                     ? 'scale-95 bg-white text-black border-white shadow-[0_0_15px_rgba(255,255,255,0.4)]'
                     : testedKeys['1']
-                    ? 'bg-red-950/30 border-red-500/40 text-rose-200'
-                    : 'bg-white/5 border-white/10 text-zinc-300 hover:border-red-500/30'
+                      ? 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+                      : 'bg-white/5 border-white/10 text-zinc-300 hover:border-sky-400/30'
                 }`}
               >
                 <div className="font-mono text-sm font-black">1</div>
@@ -446,7 +599,6 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                 </div>
               </button>
 
-              {/* Key 2 */}
               <button
                 type="button"
                 onClick={() => {
@@ -458,8 +610,8 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                   pressedKey === '2'
                     ? 'scale-95 bg-white text-black border-white shadow-[0_0_15px_rgba(255,255,255,0.4)]'
                     : testedKeys['2']
-                    ? 'bg-red-950/30 border-red-500/40 text-rose-200'
-                    : 'bg-white/5 border-white/10 text-zinc-300 hover:border-red-500/30'
+                      ? 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+                      : 'bg-white/5 border-white/10 text-zinc-300 hover:border-sky-400/30'
                 }`}
               >
                 <div className="font-mono text-sm font-black">2</div>
@@ -468,7 +620,6 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                 </div>
               </button>
 
-              {/* Space */}
               <button
                 type="button"
                 onClick={() => {
@@ -480,8 +631,8 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                   pressedKey === 'Space'
                     ? 'scale-95 bg-white text-black border-white shadow-[0_0_15px_rgba(255,255,255,0.4)]'
                     : testedKeys['Space']
-                    ? 'bg-red-950/30 border-red-500/40 text-rose-200'
-                    : 'bg-white/5 border-white/10 text-zinc-300 hover:border-red-500/30'
+                      ? 'bg-sky-500/15 border-sky-400/40 text-sky-200'
+                      : 'bg-white/5 border-white/10 text-zinc-300 hover:border-sky-400/30'
                 }`}
               >
                 <div className="font-mono text-sm font-black">Space</div>
@@ -501,7 +652,7 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
       {/* Footer Call to Action Strip */}
       <div className="relative z-10 mt-6 pt-4 border-t border-white/10 flex flex-col sm:flex-row items-center justify-between gap-3 text-xs">
         <div className="flex items-center gap-2 text-zinc-400">
-          <ShieldCheck className="w-4 h-4 text-red-400" />
+          <ShieldCheck className="w-4 h-4 text-emerald-400" />
           <span>{dw.stealthBridgeNote}</span>
         </div>
 
@@ -513,10 +664,7 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
             <span>{dw.practiceArenaBtn}</span>
             <ArrowRight className="w-3.5 h-3.5" />
           </Link>
-          <Link
-            href="/interview"
-            className="gb-apple-primary px-3.5 py-1.5 rounded-xl font-mono gap-1.5"
-          >
+          <Link href="/interview" className="gb-apple-primary px-3.5 py-1.5 rounded-xl font-mono gap-1.5">
             <Sparkles className="w-3.5 h-3.5" />
             <span>{dw.enterCopilotBtn}</span>
           </Link>

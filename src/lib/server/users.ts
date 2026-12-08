@@ -2,6 +2,9 @@ import crypto from 'crypto';
 import { promisify } from 'util';
 import fs from 'fs';
 import path from 'path';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'serverUsers' });
 
 const scryptAsync = promisify(crypto.scrypt);
 const SCRYPT_KEYLEN = 64;
@@ -19,6 +22,7 @@ export async function hashPassword(password: string): Promise<string> {
 
 /**
  * Asynchronous, constant-time password verification using Node crypto.scrypt and timingSafeEqual.
+ * Strictly validates scrypt hex length BEFORE decoding so corrupt hashes never produce a 0-byte match.
  */
 export async function verifyPassword(
   password: string,
@@ -30,10 +34,18 @@ export async function verifyPassword(
   const [scheme, salt, hash] = parts;
   if (scheme !== 'scrypt' || !salt || !hash) return false;
 
+  // Reject non-hex or wrong-length hashes before Buffer.from(..., 'hex') to avoid silent truncation
+  if (hash.length !== SCRYPT_KEYLEN * 2 || !/^[0-9a-f]+$/i.test(hash)) {
+    return false;
+  }
+
   try {
     const expected = Buffer.from(hash, 'hex');
-    const actual = (await scryptAsync(password, salt, expected.length)) as Buffer;
-    return expected.length === actual.length && crypto.timingSafeEqual(expected, actual);
+    if (expected.length !== SCRYPT_KEYLEN) {
+      return false;
+    }
+    const actual = (await scryptAsync(password, salt, SCRYPT_KEYLEN)) as Buffer;
+    return actual.length === SCRYPT_KEYLEN && crypto.timingSafeEqual(expected, actual);
   } catch {
     return false;
   }
@@ -50,6 +62,9 @@ export interface CachedUser {
   resumeContext?: string | null;
   candidateProfile?: unknown;
   passwordHash?: string | null;
+  emailVerified?: boolean;
+  marketingOptOut?: boolean;
+  cancelAtPeriodEnd?: boolean;
   isBanned?: boolean;
   lastActiveAt?: Date | null;
   createdAt: Date;
@@ -158,8 +173,12 @@ function ensureDataDir(): void {
 
 /**
  * Load users from disk once into memory on startup.
+ * Also hydrates `memUsersById` / `memUsersByEmail` when provided so entries survive the 20s cache TTL.
  */
-export async function loadUsersFromDisk(): Promise<void> {
+export async function loadUsersFromDisk(
+  memById?: Map<string, CachedUser>,
+  memByEmail?: Map<string, CachedUser>
+): Promise<void> {
   if (g.__ghostboardUsersLoaded || isDiskPersistenceDisabled()) return;
   g.__ghostboardUsersLoaded = true;
 
@@ -179,18 +198,23 @@ export async function loadUsersFromDisk(): Promise<void> {
         createdAt: new Date(u.createdAt),
         lastActiveAt: u.lastActiveAt ? new Date(u.lastActiveAt) : null,
       };
+      const norm = userRecord.email.trim().toLowerCase();
+      if (memById && !memById.has(userRecord.id)) {
+        memById.set(userRecord.id, userRecord);
+      }
+      if (memByEmail && !memByEmail.has(norm)) {
+        memByEmail.set(norm, userRecord);
+      }
       if (!userCacheById.has(userRecord.id)) {
         pruneExpiredAndOverflow(Date.now());
         userCacheById.set(userRecord.id, { user: userRecord, expiresAt });
       }
-      const norm = userRecord.email.trim().toLowerCase();
       if (!userCacheByEmail.has(norm)) {
         userCacheByEmail.set(norm, { user: userRecord, expiresAt });
       }
     }
   } catch (err) {
-    // Non-fatal fallback for tests and transient read glitches
-    console.warn('[users.loadUsersFromDisk] Failed to load users from disk:', err);
+    log.warn('Failed to load users from disk', undefined, err);
   }
 }
 
@@ -223,7 +247,7 @@ export async function loadSessionsFromDisk(
       }
     }
   } catch (err) {
-    console.warn('[users.loadSessionsFromDisk] Failed to load sessions from disk:', err);
+    log.warn('Failed to load sessions from disk', undefined, err);
   }
 }
 
@@ -234,16 +258,18 @@ export function scheduleSessionsDiskFlush(
   if (saveSessionsTimeout) clearTimeout(saveSessionsTimeout);
   saveSessionsTimeout = setTimeout(() => {
     saveSessionsTimeout = null;
-    try {
-      ensureDataDir();
-      const now = new Date();
-      const active = Array.from(sourceMap.values()).filter((s) => s.expiresAt > now);
-      const tempFile = `${SESSIONS_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
-      fs.writeFileSync(tempFile, JSON.stringify(active), { encoding: 'utf8', mode: 0o600 });
-      fs.renameSync(tempFile, SESSIONS_FILE);
-    } catch (err) {
-      console.warn('[users.scheduleSessionsDiskFlush] Failed:', err);
-    }
+    void (async () => {
+      try {
+        ensureDataDir();
+        const now = new Date();
+        const active = Array.from(sourceMap.values()).filter((s) => s.expiresAt > now);
+        const tempFile = `${SESSIONS_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
+        await fs.promises.writeFile(tempFile, JSON.stringify(active), { encoding: 'utf8', mode: 0o600 });
+        await fs.promises.rename(tempFile, SESSIONS_FILE);
+      } catch (err) {
+        log.warn('Failed to flush sessions to disk', undefined, err);
+      }
+    })();
   }, 150);
   if (saveSessionsTimeout && typeof saveSessionsTimeout.unref === 'function') {
     saveSessionsTimeout.unref();
@@ -263,7 +289,7 @@ export async function flushUsersToDisk(): Promise<void> {
     await fs.promises.writeFile(tempFile, JSON.stringify(users, null, 2), { encoding: 'utf8', mode: 0o600 });
     await fs.promises.rename(tempFile, USERS_FILE);
   } catch (err) {
-    console.warn('[users.flushUsersToDisk] Failed to flush users to disk:', err);
+    log.warn('Failed to flush users to disk', undefined, err);
   }
 }
 

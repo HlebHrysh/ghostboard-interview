@@ -18,6 +18,9 @@ model User {
   resumeContext      String?
   candidateProfile   Json?    // Detailed profile: techStack, petProjects, aiDirectives, etc.
   passwordHash       String?  // scrypt hash; null for OAuth-only accounts
+  emailVerified      Boolean  @default(false)
+  marketingOptOut    Boolean  @default(false)
+  cancelAtPeriodEnd  Boolean  @default(false)
   isBanned           Boolean  @default(false)
   lastActiveAt       DateTime?
   createdAt          DateTime @default(now())
@@ -33,18 +36,19 @@ model User {
 model Session {
   token      String   @id @unique
   userId     String
-  user       User     @relation(fields: [userId], references: [id])
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
   deviceType String   @default("web") // web | desktop | phone
   createdAt  DateTime @default(now())
   expiresAt  DateTime
 
   @@index([userId])
+  @@index([expiresAt])
 }
 
 model History {
   id             String @id @default(uuid())
   userId         String
-  user           User   @relation(fields: [userId], references: [id])
+  user           User   @relation(fields: [userId], references: [id], onDelete: Cascade)
   title          String
   timestamp      BigInt
   durationSec    Int
@@ -55,19 +59,31 @@ model History {
 
   @@index([userId])
   @@index([publicSlug])
+  @@index([timestamp])
 }
 
 model Payment {
-  id          String   @id @default(uuid())
-  userId      String
-  user        User     @relation(fields: [userId], references: [id])
-  email       String
-  plan        String   // pro, lifetime
-  amountCents Int
-  status      String   @default("succeeded") // succeeded, failed, refunded
-  timestamp   BigInt
-  createdAt   DateTime @default(now())
+  id              String    @id @default(uuid())
+  userId          String
+  user            User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  email           String
+  plan            String    // pro, lifetime
+  amountCents     Int
+  currency        String    @default("USD")
+  provider        String    @default("stripe")
+  providerEventId String?   @unique
+  invoiceId       String?
+  paymentIntentId String?
+  chargeId        String?
+  billingCycle    String?
+  planExpiresAt   DateTime?
+  status          String    @default("succeeded") // succeeded, failed, refunded
+  timestamp       BigInt
+  createdAt       DateTime  @default(now())
 
   @@index([userId])
   @@index([createdAt])
+  @@index([invoiceId])
+  @@index([paymentIntentId])
+  @@index([chargeId])
 }

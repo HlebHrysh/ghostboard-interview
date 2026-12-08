@@ -133,11 +133,17 @@ export async function hydrateDevOverridesFromRedis(
     );
     const remote = normalizeRemoteDevOverride(raw);
     const local = devOverridesStore.peek(userId);
-    if (remote && (!local || remote.updatedAt >= local.updatedAt)) {
+    if (!remote) {
+      if (local) {
+        devOverridesStore.deleteSilent(userId);
+      }
+      return null;
+    }
+    if (!local || remote.updatedAt >= local.updatedAt) {
       devOverridesStore.setSilent(userId, remote);
       return { ...remote };
     }
-    return local ? { ...local } : null;
+    return { ...local };
   } catch {
     return devOverridesStore.get(userId) ?? null;
   }

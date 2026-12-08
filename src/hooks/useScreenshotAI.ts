@@ -87,7 +87,7 @@ export function useScreenshotAI({
     return `${m}:${s}`;
   };
 
-  const captureScreenFrame = async (): Promise<string | null> => {
+  const captureScreenFrame = useCallback(async (): Promise<string | null> => {
     const activeStream =
       tabCaptureRef.current?.stream ||
       (typeof tabCaptureRef.current?.getStream === 'function'
@@ -123,9 +123,9 @@ export function useScreenshotAI({
     }
 
     return null;
-  };
+  }, [tabCaptureRef]);
 
-  const analyzeScreenshotData = (data: {
+  const analyzeScreenshotData = useCallback((data: {
     quickAnswer?: string;
     question?: string;
     startHook?: string;
@@ -178,9 +178,9 @@ export function useScreenshotAI({
         qa: finalQA,
       });
     }
-  };
+  }, [activeQAIdRef, hudBroadcastRef, isFrozenRef, sessionDuration, setActiveQAId, setInterviewQAs, setPendingNewCount]);
 
-  const handleTriggerScreenshot = async () => {
+  const handleTriggerScreenshot = useCallback(async () => {
     if (isAnalyzingScreenshot) return;
     setIsAnalyzingScreenshot(true);
     const toastId = toast.loading('📸 Роблю знімок екрана та аналізую код (Gemini Vision)...');
@@ -233,7 +233,7 @@ export function useScreenshotAI({
     } finally {
       setIsAnalyzingScreenshot(false);
     }
-  };
+  }, [analyzeScreenshotData, candidateProfileRef, captureScreenFrame, isAnalyzingScreenshot, outputLanguageRef, sessionModeRef, speechLanguageRef]);
 
   const handleTriggerScreenshotRef = useRef(handleTriggerScreenshot);
   useEffect(() => {

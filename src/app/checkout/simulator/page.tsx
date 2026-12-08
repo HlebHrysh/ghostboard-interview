@@ -11,10 +11,6 @@ import {
   AlertCircle,
   Sparkles,
   ArrowLeft,
-  ChevronRight,
-  Zap,
-  Clock,
-  HelpCircle,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { GhostDetectiveLogo } from '@/components/ui/GhostDetectiveLogo';
@@ -22,6 +18,7 @@ import { useLocale } from '@/contexts/LocaleContext';
 import { LangDropdown } from '@/components/ui/LangDropdown';
 import { getSimulatorTranslations } from '@/lib/simulatorI18n';
 import { SubpageStripesContainer } from '@/components/ui/SubpageStripesContainer';
+import { BILLING_PLANS, formatMoney, type BillingPlanDefinition } from '@/lib/billing/plans';
 
 function SimulatorContent() {
   const router = useRouter();
@@ -29,11 +26,17 @@ function SimulatorContent() {
   const { locale } = useLocale();
   const sim = getSimulatorTranslations(locale);
 
-  const planId = searchParams.get('planId') || 'pro_ua_monthly';
-  const targetPlan = searchParams.get('targetPlan') || (planId.includes('lifetime') ? 'lifetime' : 'pro');
-  const planName = searchParams.get('name') || (targetPlan === 'lifetime' ? 'Ghostboard Lifetime Founder Pass' : 'Ghostboard Pro Pass');
-  const priceDisplay = searchParams.get('price') || (targetPlan === 'lifetime' ? '$99' : `$15${sim.moLabel}`);
-  const amountCents = Number(searchParams.get('amount')) || (targetPlan === 'lifetime' ? 9900 : 1500);
+  const plansMap: Record<string, BillingPlanDefinition | undefined> = BILLING_PLANS;
+  const planId = searchParams.get('planId') || 'pro_monthly';
+  const matchedPlan = plansMap[planId] || (planId.includes('lifetime') ? plansMap.lifetime : plansMap.pro_monthly);
+  const targetPlan = searchParams.get('targetPlan') || matchedPlan?.targetPlan || 'pro';
+  const planName = searchParams.get('name') || matchedPlan?.name || 'Ghostboard Pro Pass';
+  const defaultMinor = matchedPlan?.amountsMinor.USD ?? 2900;
+  const amountCents = Number(searchParams.get('amount')) || defaultMinor;
+  const defaultFormatted = formatMoney(amountCents, 'USD');
+  const priceDisplay =
+    searchParams.get('price') ||
+    (matchedPlan?.interval === 'monthly' ? `${defaultFormatted}${sim.moLabel}` : defaultFormatted);
   const userId = searchParams.get('userId') || 'guest_user';
   const defaultEmail = searchParams.get('email') || '';
 
@@ -53,7 +56,6 @@ function SimulatorContent() {
     process.env.ENABLE_PROD_SIMULATOR === 'true';
 
   useEffect(() => {
-    // Strictly gate payment simulator: never active in production unless simulator is explicitly enabled
     if (!isSimulatorAllowed) {
       router.replace('/pricing');
     }
@@ -64,9 +66,24 @@ function SimulatorContent() {
   }
 
   const TEST_CARDS = [
-    { label: sim.testCards.successLabel, number: '4242 4242 4242 4242', status: 'ok', desc: sim.testCards.successDesc },
-    { label: sim.testCards.insufficientLabel, number: '4000 0000 0000 9995', status: 'insufficient', desc: 'Code: insufficient_funds' },
-    { label: sim.testCards.declinedLabel, number: '4000 0000 0000 0002', status: 'declined', desc: 'Code: card_declined' },
+    {
+      label: sim.testCards.successLabel,
+      number: '4242 4242 4242 4242',
+      status: 'ok',
+      desc: sim.testCards.successDesc,
+    },
+    {
+      label: sim.testCards.insufficientLabel,
+      number: '4000 0000 0000 9995',
+      status: 'insufficient',
+      desc: 'Code: insufficient_funds',
+    },
+    {
+      label: sim.testCards.declinedLabel,
+      number: '4000 0000 0000 0002',
+      status: 'declined',
+      desc: 'Code: card_declined',
+    },
   ];
 
   const handleSelectTestCard = (number: string) => {
@@ -83,7 +100,6 @@ function SimulatorContent() {
 
     const cleanCard = cardNumber.replace(/\s+/g, '');
 
-    // 1. Check card conditions
     setProcessStep(sim.steps.step1);
     await new Promise((r) => setTimeout(r, 600));
 
@@ -93,9 +109,7 @@ function SimulatorContent() {
     if (cleanCard.endsWith('0002')) {
       setIsProcessing(false);
       setPaymentStatus('declined');
-      setErrorMessage(
-        sim.toasts.declined
-      );
+      setErrorMessage(sim.toasts.declined);
       toast.error(sim.toasts.declined);
       return;
     }
@@ -103,14 +117,11 @@ function SimulatorContent() {
     if (cleanCard.endsWith('9995')) {
       setIsProcessing(false);
       setPaymentStatus('declined');
-      setErrorMessage(
-        sim.toasts.insufficient
-      );
+      setErrorMessage(sim.toasts.insufficient);
       toast.error(sim.toasts.insufficient);
       return;
     }
 
-    // 3. Dispatch webhook to our real webhook handler
     setProcessStep(sim.steps.step3);
     try {
       const webhookPayload = {
@@ -144,7 +155,6 @@ function SimulatorContent() {
     setProcessStep(sim.steps.step4);
     await new Promise((r) => setTimeout(r, 600));
 
-    // Persist plan in localStorage for instant front-end hydration
     try {
       localStorage.setItem('ghostboard_plan', targetPlan);
     } catch {}
@@ -158,7 +168,10 @@ function SimulatorContent() {
   };
 
   return (
-    <SubpageStripesContainer pattern="blueprint" className="min-h-screen flex flex-col justify-between selection:bg-white selection:text-black">
+    <SubpageStripesContainer
+      pattern="blueprint"
+      className="min-h-screen flex flex-col justify-between selection:bg-sky-500/25 selection:text-white"
+    >
       {/* Top Header */}
       <header className="px-4 sm:px-8 py-4 border-b border-white/10 bg-black/60 backdrop-blur-xl flex items-center justify-between">
         <Link
@@ -172,11 +185,11 @@ function SimulatorContent() {
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-2.5">
             <GhostDetectiveLogo size="mini" />
-            <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
-            <span className="font-mono text-xs font-black tracking-widest gb-crimson-display">
+            <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
+            <span className="font-mono text-xs font-black tracking-widest gb-display-heading">
               GHOSTBOARD PAYMENTS
             </span>
-            <span className="px-2 py-0.5 rounded-full bg-red-500/12 text-rose-200 border border-red-500/30 text-[10px] font-mono">
+            <span className="px-2 py-0.5 rounded-full bg-sky-500/12 text-sky-200 border border-sky-400/30 text-[10px] font-mono">
               DEV SANDBOX MODE
             </span>
           </div>
@@ -194,40 +207,40 @@ function SimulatorContent() {
                 <span className="text-xs font-mono text-zinc-400 uppercase tracking-wider">
                   {sim.orderSummaryTitle}
                 </span>
-                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-red-500/12 text-rose-200 border border-red-500/25 flex items-center gap-1">
-                  <ShieldCheck className="w-3 h-3 text-red-400" />
+                <span className="text-[11px] font-mono px-2 py-0.5 rounded-full bg-emerald-500/12 text-emerald-200 border border-emerald-400/25 flex items-center gap-1">
+                  <ShieldCheck className="w-3 h-3 text-emerald-400" />
                   <span>256-BIT SSL</span>
                 </span>
               </div>
 
-              <h2 className="text-2xl font-black gb-crimson-display font-sans tracking-tight mb-2">
+              <h2 className="text-2xl font-black gb-display-heading font-sans tracking-tight mb-2">
                 {planName}
               </h2>
 
-              <div className="text-4xl font-mono font-black gb-crimson-display my-4">
+              <div className="text-4xl font-mono font-black gb-display-heading my-4">
                 {priceDisplay}
               </div>
 
               <div className="space-y-3 pt-4 border-t border-white/5 text-xs text-zinc-300 font-sans">
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>{sim.features.unlimited}</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>{sim.features.deepgram}</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>{sim.features.ocr}</span>
                 </div>
                 <div className="flex items-center gap-2">
-                  <CheckCircle2 className="w-4 h-4 text-white shrink-0" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
                   <span>{sim.features.teleprompter}</span>
                 </div>
                 {targetPlan === 'lifetime' && (
                   <div className="flex items-center gap-2 text-zinc-200">
-                    <Sparkles className="w-4 h-4 shrink-0 fill-white" />
+                    <Sparkles className="w-4 h-4 text-sky-400 shrink-0" />
                     <span>{sim.features.lifetime}</span>
                   </div>
                 )}
@@ -240,22 +253,22 @@ function SimulatorContent() {
             </div>
           </div>
 
-          {/* Right Column: Stripe Interactive Form */}
+          {/* Right Column: Payment Form */}
           <div className="lg:col-span-7 surface-specular rounded-3xl p-6 sm:p-8 relative">
             <div className="flex items-center justify-between mb-6 pb-4 border-b border-white/10">
               <div className="flex items-center gap-2">
-                <CreditCard className="w-5 h-5 text-red-400" />
-                <h3 className="text-base font-bold gb-crimson-display font-sans">
+                <CreditCard className="w-5 h-5 text-sky-400" />
+                <h3 className="text-base font-bold gb-display-heading font-sans">
                   {sim.cardPaymentTitle}
                 </h3>
               </div>
               <span className="text-[10px] font-mono text-zinc-400">Powered by Stripe</span>
             </div>
 
-            {/* Test Cards Quick Selector */}
+            {/* Test Cards Selector */}
             <div className="mb-6 p-4 rounded-2xl bg-black/50 border border-white/10">
               <div className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-2.5 flex items-center gap-1.5">
-                <Sparkles className="w-3.5 h-3.5 text-red-400" />
+                <Sparkles className="w-3.5 h-3.5 text-sky-400" />
                 <span>{sim.presetsTitle}</span>
               </div>
               <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
@@ -266,13 +279,21 @@ function SimulatorContent() {
                     onClick={() => handleSelectTestCard(c.number)}
                     className={`p-2.5 rounded-xl border text-left text-xs font-mono transition-colors cursor-pointer ${
                       cardNumber === c.number
-                        ? 'bg-red-500/15 border-red-500/40 text-white'
+                        ? 'bg-sky-500/15 border-sky-400/40 text-white'
                         : 'bg-black/40 border-white/10 text-zinc-400 hover:text-zinc-200'
                     }`}
                   >
                     <div className="font-bold flex items-center gap-1 text-[11px]">
-                      <span className={c.status === 'ok' ? 'text-white' : 'text-red-400'}>●</span>
-                      <span>{c.status === 'ok' ? sim.testCards.successTag : c.status === 'insufficient' ? sim.testCards.insufficientTag : sim.testCards.declinedTag}</span>
+                      <span className={c.status === 'ok' ? 'text-emerald-400' : 'text-amber-400'}>
+                        ●
+                      </span>
+                      <span>
+                        {c.status === 'ok'
+                          ? sim.testCards.successTag
+                          : c.status === 'insufficient'
+                            ? sim.testCards.insufficientTag
+                            : sim.testCards.declinedTag}
+                      </span>
                     </div>
                     <div className="text-[10px] text-zinc-500 mt-1 truncate">{c.number}</div>
                   </button>
@@ -280,10 +301,9 @@ function SimulatorContent() {
               </div>
             </div>
 
-            {/* Error Message */}
             {errorMessage && (
-              <div className="mb-6 p-4 rounded-2xl bg-rose-500/10 border border-rose-500/30 text-rose-300 text-xs flex items-start gap-3">
-                <AlertCircle className="w-5 h-5 shrink-0 text-rose-400 mt-0.5" />
+              <div className="mb-6 p-4 rounded-2xl bg-amber-500/10 border border-amber-400/30 text-amber-200 text-xs flex items-start gap-3">
+                <AlertCircle className="w-5 h-5 shrink-0 text-amber-400 mt-0.5" />
                 <div>
                   <div className="font-bold font-mono uppercase text-[10px]">{sim.errorTitle}</div>
                   <div className="mt-0.5">{errorMessage}</div>
@@ -291,18 +311,18 @@ function SimulatorContent() {
               </div>
             )}
 
-            {/* Success State */}
             {paymentStatus === 'success' && (
-              <div className="mb-6 p-5 rounded-2xl bg-red-500/15 border border-red-500/40 text-rose-200 text-center animate-in zoom-in-95 duration-200">
-                <CheckCircle2 className="w-10 h-10 text-red-400 mx-auto mb-2 animate-bounce" />
-                <h4 className="text-lg font-bold gb-crimson-display">{sim.successTitle}</h4>
+              <div className="mb-6 p-5 rounded-2xl bg-emerald-500/15 border border-emerald-400/40 text-emerald-200 text-center animate-in zoom-in-95 duration-200">
+                <CheckCircle2 className="w-10 h-10 text-emerald-400 mx-auto mb-2 animate-bounce" />
+                <h4 className="text-lg font-bold gb-display-heading">{sim.successTitle}</h4>
                 <p className="text-xs text-zinc-300 mt-1">
-                  {sim.successDesc(targetPlan === 'lifetime' ? 'Lifetime Founder' : 'Pro Unlimited')}
+                  {sim.successDesc(
+                    targetPlan === 'lifetime' ? 'Lifetime Founder' : 'Pro Unlimited'
+                  )}
                 </p>
               </div>
             )}
 
-            {/* Form */}
             <form onSubmit={handleSubmitPayment} className="space-y-4">
               <div>
                 <label className="block text-[11px] font-mono text-zinc-400 uppercase tracking-wider mb-1.5">
@@ -380,7 +400,6 @@ function SimulatorContent() {
                 />
               </div>
 
-              {/* Live Processing Indicator */}
               {isProcessing && (
                 <div className="p-3.5 rounded-xl bg-white/10 border border-white/20 text-xs font-mono text-zinc-200 flex items-center gap-2 animate-pulse">
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin shrink-0" />
@@ -388,7 +407,6 @@ function SimulatorContent() {
                 </div>
               )}
 
-              {/* Submit Button */}
               <button
                 type="submit"
                 disabled={isProcessing || paymentStatus === 'success'}
@@ -399,8 +417,8 @@ function SimulatorContent() {
                   {isProcessing
                     ? sim.processingBtn
                     : paymentStatus === 'success'
-                    ? sim.paidBtn
-                    : sim.payBtn(priceDisplay)}
+                      ? sim.paidBtn
+                      : sim.payBtn(priceDisplay)}
                 </span>
               </button>
             </form>
@@ -416,7 +434,6 @@ function SimulatorContent() {
         </div>
       </main>
 
-      {/* Footer */}
       <footer className="text-center text-xs font-mono text-zinc-600 py-6 border-t border-white/5">
         Ghostboard Secure Payments • PCI-DSS Level 1 Compliant Simulator
       </footer>
@@ -426,7 +443,7 @@ function SimulatorContent() {
 
 export default function SimulatorPage() {
   return (
-    <Suspense fallback={<div className="min-h-screen bg-black text-white p-8">Loading payment gateway...</div>}>
+    <Suspense fallback={<div className="min-h-screen bg-[#050507] text-white p-8">Loading payment gateway...</div>}>
       <SimulatorContent />
     </Suspense>
   );

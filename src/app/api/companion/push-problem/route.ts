@@ -2,7 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { syncStore, SyncQAItem } from '@/lib/interviewSyncStore';
 import { generateFastTextWithGemini } from '@/lib/geminiApi';
 import { parseStructuredGhostboardOutput } from '@/lib/aiPromptCore';
-import { getSessionUser, incrementUserTrialQuestions } from '@/lib/serverDb';
+import { consumeUserTrialQuestion, getSessionUser } from '@/lib/serverDb';
 import { checkRateLimit, checkKeyRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
 import { resolveEffectivePlan } from '@/lib/devGuard';
 import { FREE_TRIAL_QUESTIONS, FREE_TIER_QUOTAS } from '@/lib/billing/plans';
@@ -106,7 +106,17 @@ export async function POST(req: NextRequest) {
     const targetUserId = user.id;
 
     if (!isPro) {
-      await incrementUserTrialQuestions(user.id).catch(() => {});
+      const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+      if (!trial.allowed) {
+        return NextResponse.json(
+          {
+            ok: false,
+            error: `Trial limit reached (${FREE_TIER_QUOTAS.aiAnswers} questions). Please upgrade to Ghostboard Pro or Lifetime.`,
+            code: 'TRIAL_LIMIT_REACHED',
+          },
+          { status: 403, headers: corsHeaders }
+        );
+      }
     }
 
     const prompt = `You are Ghostboard Live-Coding Copilot, an elite FAANG Principal Engineer assisting a candidate in a real-time coding interview.

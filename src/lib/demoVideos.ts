@@ -19,7 +19,7 @@ export interface DemoVideoConfig {
   dropInPath: string;
   width: number;
   height: number;
-  chapters: Record<'ua' | 'en', DemoVideoChapter[]>;
+  chapters: Record<'ua' | 'en' | 'pl', DemoVideoChapter[]>;
 }
 
 export const DEMO_VIDEOS: Record<DemoVideoTrackId, DemoVideoConfig> = {
@@ -82,6 +82,32 @@ export const DEMO_VIDEOS: Record<DemoVideoTrackId, DemoVideoConfig> = {
           seconds: 50,
           title: '1-Tap Controls & Global Shortcuts',
           desc: 'Freeze the active answer with Space, shorten on the fly, or hide everything instantly with Panic Shield.',
+        },
+      ],
+      pl: [
+        {
+          id: 'desktop-stealth',
+          number: '01',
+          timeLabel: '00:00',
+          seconds: 0,
+          title: 'Niewidoczny przy udostępnianiu ekranu',
+          desc: 'Tylko Ty widzisz pływającą kartę podpowiedzi — rozmówcy na Zoom, Google Meet i Teams widzą zupełnie czysty pulpit.',
+        },
+        {
+          id: 'desktop-loopback',
+          number: '02',
+          timeLabel: '00:25',
+          seconds: 25,
+          title: 'Słucha rekrutera, ignoruje Twój głos',
+          desc: 'Przechwytuje pytania bezpośrednio z dźwięku systemowego bez botów na spotkaniu i izoluje Twój własny mikrofon.',
+        },
+        {
+          id: 'desktop-hotkeys',
+          number: '03',
+          timeLabel: '00:50',
+          seconds: 50,
+          title: 'Błyskawiczne sterowanie i skróty globalne',
+          desc: 'Zamroź odpowiedź klawiszem Space, skróć jednym kliknięciem lub ukryj wszystko natychmiast pod Esc.',
         },
       ],
     },
@@ -147,6 +173,32 @@ export const DEMO_VIDEOS: Record<DemoVideoTrackId, DemoVideoConfig> = {
           desc: 'Scan a QR code to mirror the true-black teleprompter on your phone right beneath your webcam lens.',
         },
       ],
+      pl: [
+        {
+          id: 'web-zero-install',
+          number: '01',
+          timeLabel: '00:00',
+          seconds: 0,
+          title: 'Gotowy w 10 sekund, zero instalacji',
+          desc: 'Otwórz studio w przeglądarce, wybierz dźwięk karty ze spotkaniem i odbieraj podpowiedzi na żywo bez instalacji.',
+        },
+        {
+          id: 'web-cv-answers',
+          number: '02',
+          timeLabel: '00:20',
+          seconds: 20,
+          title: 'Odpowiedzi dopasowane do Twojego CV',
+          desc: 'Generuje naturalne zdanie otwierające, 3 konkretne punkty oraz szczegóły techniczne pod Twoje realne projekty.',
+        },
+        {
+          id: 'web-qr-sync',
+          number: '03',
+          timeLabel: '00:45',
+          seconds: 45,
+          title: 'Telefon jako sufler pod kamerą',
+          desc: 'Zeskanuj kod QR, aby wyświetlić czarny sufler OLED na telefonie dokładnie pod obiektywem kamery.',
+        },
+      ],
     },
   },
 };
@@ -197,7 +249,7 @@ const COPY_UA: DemoVideoUiCopy = {
   badge: 'ЯК ПРАЦЮЄ GHOSTBOARD · DESKTOP & WEB',
   title: 'Зрозуміло з першого погляду',
   subtitle:
-    'Перемикайтеся між інтерактивними сценаріями та відеослотом 16:9: побачте, як додаток слухає запитання, формує впевнену відповідь і лишається невидимим на дзвінку.',
+    'Перемикайтеся між інтерактивними сценаріями Desktop та Web: побачте, як додаток слухає запитання, формує впевнену відповідь і лишається невидимим на дзвінку.',
   tablistLabel: 'Оберіть платформу для перегляду',
   viewModes: {
     interactive: 'Інтерактивні сцени',
@@ -211,9 +263,9 @@ const COPY_UA: DemoVideoUiCopy = {
       chromeTitle: 'Ghostboard Desktop · Дзвінок у Zoom / Meet',
       chromeStatus: 'Приховано від запису екрана',
       chromeMeta: 'Прямо під веб-камерою',
-      posterHeadline: 'Слот для короткого оглядового відео Desktop App',
+      posterHeadline: 'Оглядове відео Desktop App',
       posterDesc:
-        'Коли додасте коротке відео демонстрації (MP4/WebM), воно відтворюватиметься тут із таймкодами розділів нижче.',
+        'Коротке відео демонстрації приватного оверлею та інтерактивних сценаріїв роботи.',
       ctaLabel: 'Завантажити Desktop App',
       ctaHref: '/download',
     },
@@ -224,17 +276,17 @@ const COPY_UA: DemoVideoUiCopy = {
       chromeTitle: 'ghostboard.app/interview · Браузерна студія',
       chromeStatus: 'Запуск за 10 секунд',
       chromeMeta: 'Звук вкладки + QR на телефон',
-      posterHeadline: 'Слот для короткого оглядового відео Web-студії',
+      posterHeadline: 'Оглядове відео Web-студії',
       posterDesc:
-        'Готовий 16:9 плеєр для демонстрації веб-копайлота, перевірки відповідей і синхронізації з телефоном по QR.',
+        'Демонстрація веб-копайлота, захоплення звуку вкладки та синхронізації з телефоном по QR.',
       ctaLabel: 'Відкрити Web-копайлот',
       ctaHref: '/interview',
     },
   },
   posterPreviewBtn: 'Обрати відео з диска',
   posterSelectBtn: 'Додати .mp4 / .webm',
-  posterDropHint: 'Швидке превʼю локального відео або шлях для фінального ролика:',
-  posterSpecs: '16:9 · 1080p / 4K Ready · MP4 / WebM',
+  posterDropHint: 'Локальне превʼю відео (режим розробника):',
+  posterSpecs: '16:9 · 1080p / 4K · MP4 / WebM',
   copyPathLabel: 'Копіювати шлях',
   copiedPathLabel: 'Скопійовано',
   localPreviewBadge: 'Локальне відео-превʼю',
@@ -253,7 +305,7 @@ const COPY_EN: DemoVideoUiCopy = {
   badge: 'HOW GHOSTBOARD WORKS · DESKTOP & WEB',
   title: 'See Ghostboard in Real Action',
   subtitle:
-    'Explore interactive walkthrough scenes or switch to the 16:9 Overview Video slot to see how Ghostboard listens, drafts natural answers, and stays invisible.',
+    'Switch between interactive Desktop and Web scenarios to see how Ghostboard isolates interviewer audio, structures clear answers, and stays invisible.',
   tablistLabel: 'Choose platform walkthrough',
   viewModes: {
     interactive: 'Interactive Walkthrough',
@@ -267,9 +319,9 @@ const COPY_EN: DemoVideoUiCopy = {
       chromeTitle: 'Ghostboard Desktop · Active Video Call',
       chromeStatus: 'Hidden from Screen Share',
       chromeMeta: '0.8° Webcam Eyeline',
-      posterHeadline: '16:9 Slot Ready for Your Desktop Walkthrough Video',
+      posterHeadline: 'Desktop App Walkthrough Video',
       posterDesc:
-        'Drop in your short overview recording (MP4/WebM) to showcase the private overlay alongside the interactive chapter rail below.',
+        'Overview recording showcasing the private overlay alongside the interactive chapter rail below.',
       ctaLabel: 'Download Desktop App',
       ctaHref: '/download',
     },
@@ -280,17 +332,17 @@ const COPY_EN: DemoVideoUiCopy = {
       chromeTitle: 'ghostboard.app/interview · Browser Studio',
       chromeStatus: 'Zero-Install Copilot',
       chromeMeta: 'Tab Audio + QR Phone Sync',
-      posterHeadline: '16:9 Slot Ready for Your Web Studio Walkthrough Video',
+      posterHeadline: 'Web Studio Walkthrough Video',
       posterDesc:
-        'Clean cinema container prepared for a short overview clip of browser tab capture, answer verification, and QR phone sync.',
+        'Overview clip of browser tab capture, structured recall prompts, and QR phone sync.',
       ctaLabel: 'Open Web Copilot',
       ctaHref: '/interview',
     },
   },
   posterPreviewBtn: 'Preview Local Video',
   posterSelectBtn: 'Select .mp4 / .webm',
-  posterDropHint: 'Drop your short overview recording here to preview, or save to:',
-  posterSpecs: '16:9 · 1080p / 4K Ready · MP4 / WebM',
+  posterDropHint: 'Drop a local overview recording here to preview (dev mode):',
+  posterSpecs: '16:9 · 1080p / 4K · MP4 / WebM',
   copyPathLabel: 'Copy path',
   copiedPathLabel: 'Copied',
   localPreviewBadge: 'Local file preview',
@@ -305,12 +357,71 @@ const COPY_EN: DemoVideoUiCopy = {
   dropActiveOverlay: 'Drop video file to preview immediately',
 };
 
+const COPY_PL: DemoVideoUiCopy = {
+  badge: 'JAK DZIAŁA GHOSTBOARD · DESKTOP & WEB',
+  title: 'Zobacz Ghostboard w działaniu',
+  subtitle:
+    'Przełączaj się między interaktywnymi scenariuszami Desktop i Web, aby zobaczyć, jak aplikacja słucha pytań, układa konkretne tezy i pozostaje niewidoczna.',
+  tablistLabel: 'Wybierz platformę do podglądu',
+  viewModes: {
+    interactive: 'Interaktywne sceny',
+    video: 'Wideo (16:9)',
+  },
+  tabs: {
+    desktop: {
+      label: 'Desktop App (Niewidoczny HUD)',
+      shortLabel: 'Desktop App',
+      badge: 'Prywatna nakładka',
+      chromeTitle: 'Ghostboard Desktop · Aktywna rozmowa wideo',
+      chromeStatus: 'Ukryte przed nagrywaniem ekranu',
+      chromeMeta: 'Bezpośrednio pod kamerą',
+      posterHeadline: 'Nagranie prezentujące Desktop App',
+      posterDesc:
+        'Krótkie wideo pokazujące prywatną nakładkę oraz interaktywne rozdziały poniżej.',
+      ctaLabel: 'Pobierz Desktop App',
+      ctaHref: '/download',
+    },
+    web: {
+      label: 'Studio Web & Sufler mobilny',
+      shortLabel: 'Studio Web',
+      badge: 'Bez instalacji',
+      chromeTitle: 'ghostboard.app/interview · Studio w przeglądarce',
+      chromeStatus: 'Start w 10 sekund',
+      chromeMeta: 'Dźwięk karty + QR na telefon',
+      posterHeadline: 'Nagranie prezentujące Studio Web',
+      posterDesc:
+        'Prezentacja przechwytywania dźwięku z karty, podpowiedzi AI oraz synchronizacji QR na telefon.',
+      ctaLabel: 'Otwórz Web Copilot',
+      ctaHref: '/interview',
+    },
+  },
+  posterPreviewBtn: 'Podgląd lokalnego wideo',
+  posterSelectBtn: 'Wybierz .mp4 / .webm',
+  posterDropHint: 'Upuść lokalne nagranie tutaj, aby podejrzeć (tryb dev):',
+  posterSpecs: '16:9 · 1080p / 4K · MP4 / WebM',
+  copyPathLabel: 'Kopiuj ścieżkę',
+  copiedPathLabel: 'Skopiowano',
+  localPreviewBadge: 'Lokalny podgląd wideo',
+  replaceVideoLabel: 'Zamień',
+  resetVideoLabel: 'Resetuj',
+  chaptersHeading: 'Scenariusze działania',
+  playLabel: 'Odtwórz wideo',
+  pauseLabel: 'Pauza',
+  muteLabel: 'Wycisz dźwięk',
+  unmuteLabel: 'Włącz dźwięk',
+  fullscreenLabel: 'Pełny ekran',
+  dropActiveOverlay: 'Upuść plik wideo, aby odtworzyć podgląd',
+};
+
 export function getDemoVideoCopy(locale: SupportedLocale): {
   ui: DemoVideoUiCopy;
-  chapterLocale: 'ua' | 'en';
+  chapterLocale: 'ua' | 'en' | 'pl';
 } {
   if (locale === 'ua') {
     return { ui: COPY_UA, chapterLocale: 'ua' };
+  }
+  if (locale === 'pl') {
+    return { ui: COPY_PL, chapterLocale: 'pl' };
   }
   return { ui: COPY_EN, chapterLocale: 'en' };
 }

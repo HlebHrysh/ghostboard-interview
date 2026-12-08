@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { syncStore } from '@/lib/interviewSyncStore';
-import { getSessionUser } from '@/lib/serverDb';
+import { consumeUserTrialQuestion, getSessionUser } from '@/lib/serverDb';
 import { checkRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
+import { extractSessionToken, resolveEffectivePlan } from '@/lib/devGuard';
+import { FREE_TRIAL_QUESTIONS } from '@/lib/billing/plans';
 import { logger } from '@/lib/logger';
 import { applyCompanionModifier, isCompanionModifierAction } from '@/app/api/companion/modifierHelper';
 
@@ -70,17 +72,39 @@ export async function GET(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
+    // Reject explicit cross-site origins immediately
+    const hasExplicitOrigin = Boolean(
+      req.headers.get('origin') ||
+        req.headers.get('referer') ||
+        req.headers.get('sec-fetch-site') === 'cross-site'
+    );
+    if (hasExplicitOrigin && !validateOrigin(req)) {
+      return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+    }
+
+    const token = extractSessionToken(req);
+    const isProd = process.env.NODE_ENV === 'production';
+
+    if (!token && isProd) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    // Apply full CSRF check (including cookie missing-Origin check in prod) once token presence is evaluated
     if (!validateOrigin(req)) {
       return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
     }
 
     const body = await req.json().catch(() => ({}));
-    const isDev = process.env.NODE_ENV !== 'production';
+    const isLocalDev =
+      process.env.NODE_ENV === 'development' || Boolean(process.env.VITEST);
 
-    // 1. ULTRA-FAST FAST-PATH FOR 'LOG' (e.g. Deepgram connection diagnostics):
-    // Never touch database, Redis, or session auth in dev — respond in <1ms!
+    // 1. ULTRA-FAST FAST-PATH FOR 'LOG' (only after auth/rate-limit in prod/staging):
     if (body.action === 'LOG') {
-      if (!isDev) {
+      if (isProd) {
+        const user = token ? await getSessionUser(token) : null;
+        if (!user) {
+          return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+        }
         const logRate = await checkRateLimit(req, 120, 60000, 'interview_sync_log');
         if (!logRate.allowed) {
           return NextResponse.json(
@@ -92,27 +116,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ ok: true, success: true });
     }
 
-    const token =
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-
-    let userId: string = 'default';
-    if (token) {
-      const user = await getSessionUser(token);
-      if (user) {
-        if (user.isBanned) {
-          return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
-        }
-        userId = user.id;
-      } else if (!isDev) {
-        return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
-      }
-    } else if (!isDev) {
-      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    const sessionUser = token ? await getSessionUser(token) : null;
+    if (sessionUser?.isBanned) {
+      return NextResponse.json({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }, { status: 403 });
     }
 
-    // Rate limit writes: max 240 per minute (relaxed in dev)
-    if (!isDev) {
+    // Never allow unauthenticated 'default' user outside strictly local dev/vitest
+    if (!sessionUser && !isLocalDev) {
+      return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+    const userId: string = sessionUser ? sessionUser.id : 'default';
+
+    // Rate limit writes: max 240 per minute (relaxed in local dev)
+    if (!isLocalDev) {
       const rateLimit = await checkRateLimit(req, 240, 60000, 'interview_sync');
       if (!rateLimit.allowed) {
         return NextResponse.json({ error: 'Rate limit exceeded' }, { status: 429 });
@@ -166,6 +182,23 @@ export async function POST(req: NextRequest) {
     } else if (action === 'STATUS' && typeof isCapturing === 'boolean') {
       await syncStore.setCapturingStatus(isCapturing, userId);
     } else if (isCompanionModifierAction(action)) {
+      if (!sessionUser) {
+        return NextResponse.json({ error: 'Authentication required for AI modifiers', code: 'AUTH_REQUIRED' }, { status: 401 });
+      }
+      const effectivePlan = resolveEffectivePlan(sessionUser);
+      const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
+      if (!isPro) {
+        const trial = await consumeUserTrialQuestion(sessionUser.id, FREE_TRIAL_QUESTIONS);
+        if (!trial.allowed) {
+          return NextResponse.json(
+            {
+              error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Upgrade to Pro for unlimited modifiers.`,
+              code: 'TRIAL_LIMIT_REACHED',
+            },
+            { status: 402 }
+          );
+        }
+      }
       const state = await syncStore.getState(userId);
       const active =
         state.qas.find((q) => q.id === (activeId || state.activeId)) || state.qas[0];

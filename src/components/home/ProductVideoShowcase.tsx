@@ -63,6 +63,7 @@ interface TrackStagePanelProps {
   onChangeViewMode: (mode: ShowcaseViewMode) => void;
   isSelected: boolean;
   isUa: boolean;
+  isPl: boolean;
   isDevTester: boolean;
   serverSrc: string | null;
   serverPoster: string | null;
@@ -77,6 +78,8 @@ function InteractiveChapterStage({
   chapter,
   tabCopy,
   isUa,
+  isPl,
+  canSwitchToVideo,
   onSwitchToVideo,
 }: {
   track: DemoVideoTrackId;
@@ -84,6 +87,8 @@ function InteractiveChapterStage({
   chapter: DemoVideoChapter;
   tabCopy: DemoVideoUiCopy['tabs'][DemoVideoTrackId];
   isUa: boolean;
+  isPl: boolean;
+  canSwitchToVideo: boolean;
   onSwitchToVideo: () => void;
 }) {
   // Interactive scene local states so every element is genuinely clickable
@@ -110,17 +115,37 @@ function InteractiveChapterStage({
           <span>
             {isUa
               ? `Жива сцена ${chapter.number} · ${track === 'desktop' ? 'Desktop Stealth HUD' : 'Web-студія'}`
-              : `Interactive Scene ${chapter.number} · ${track === 'desktop' ? 'Desktop Stealth HUD' : 'Web Workspace'}`}
+              : isPl
+                ? `Interaktywna scena ${chapter.number} · ${track === 'desktop' ? 'Desktop Stealth HUD' : 'Studio Web'}`
+                : `Interactive Scene ${chapter.number} · ${track === 'desktop' ? 'Desktop Stealth HUD' : 'Web Workspace'}`}
           </span>
         </span>
-        <button
-          type="button"
-          onClick={onSwitchToVideo}
-          className="gb-apple-pill px-3 py-1 rounded-full gap-1.5 text-zinc-300 hover:text-white"
-        >
-          <Film className="w-3 h-3 text-sky-400" />
-          <span>{isUa ? 'Слот під відео 16:9 →' : '16:9 Overview Video Slot →'}</span>
-        </button>
+        {canSwitchToVideo ? (
+          <button
+            type="button"
+            onClick={onSwitchToVideo}
+            className="gb-apple-pill px-3 py-1 rounded-full gap-1.5 text-zinc-300 hover:text-white"
+          >
+            <Film className="w-3 h-3 text-sky-400" />
+            <span>
+              {isUa ? 'Дивитися відео-огляд →' : isPl ? 'Obejrzyj wideo →' : 'Watch Overview Video →'}
+            </span>
+          </button>
+        ) : (
+          <a
+            href="#simulator"
+            className="gb-apple-pill px-3 py-1 rounded-full gap-1.5 text-zinc-300 hover:text-white"
+          >
+            <Sparkles className="w-3 h-3 text-sky-400" />
+            <span>
+              {isUa
+                ? 'Випробувати живий симулятор →'
+                : isPl
+                  ? 'Wypróbuj symulator na żywo →'
+                  : 'Try Live Simulator →'}
+            </span>
+          </a>
+        )}
       </div>
 
       {/* Main Two-Column Composition */}
@@ -214,9 +239,9 @@ function InteractiveChapterStage({
                         <div className="flex items-center justify-between text-[10px] font-mono mb-1.5">
                           <span className="inline-flex items-center gap-1.5 text-sky-300 font-semibold">
                             <Sparkles className="w-3 h-3" />
-                            <span>{isUa ? 'ПРИВАТНА ПІДКАЗКА (НЕВИДИМА У ZOOM)' : 'PRIVATE HINT (HIDDEN IN ZOOM)'}</span>
+                            <span>{isUa ? 'ПРИВАТНА ПІДКАЗКА (НЕВИДИМА У ZOOM)' : isPl ? 'PRYWATNA PODPOWIEDŹ (UKRYTA W ZOOM)' : 'PRIVATE HINT (HIDDEN IN ZOOM)'}</span>
                           </span>
-                          <span className="text-emerald-300">~180ms</span>
+                          <span className="text-emerald-300">~300ms–1.2s</span>
                         </div>
                         <p className="text-xs text-zinc-100 leading-relaxed">
                           {isUa
@@ -636,7 +661,13 @@ function InteractiveChapterStage({
               href="#simulator"
               className="gb-apple-primary px-4 py-2.5 rounded-xl text-xs gap-2"
             >
-              <span>{isUa ? 'Перевірити відповідь наживо' : 'Try Live Answer Check'}</span>
+              <span>
+                {isUa
+                  ? 'Перевірити відповідь наживо'
+                  : isPl
+                    ? 'Przetestuj odpowiedź na żywo'
+                    : 'Try Live Answer Check'}
+              </span>
               <ArrowRight className="w-3.5 h-3.5" />
             </a>
             <Link
@@ -655,12 +686,16 @@ function InteractiveChapterStage({
           {track === 'desktop'
             ? isUa
               ? 'Невидимий для запису екрана · Слухає співрозмовника · Працює на Windows / macOS / Linux'
-              : 'Hidden from screen capture · Isolates your mic · Windows / macOS / Linux'
+              : isPl
+                ? 'Niewidoczny przy nagrywaniu · Słucha rozmówcy · Windows / macOS / Linux'
+                : 'Hidden from screen capture · Isolates your mic · Windows / macOS / Linux'
             : isUa
               ? 'Працює в браузері · Звук вкладки · Жива перевірка відповіді · Синхронізація з телефоном'
-              : 'Runs in browser · Tab audio · Live answer check · QR mobile sync'}
+              : isPl
+                ? 'Działa w przeglądarce · Dźwięk karty · Odpowiedzi na żywo · Synchronizacja QR'
+                : 'Runs in browser · Tab audio · Live answer check · QR mobile sync'}
         </span>
-        <span className="text-sky-300">~180ms TTFT</span>
+        <span className="text-sky-300">~300ms–1.2s TTFT</span>
       </div>
     </div>
   );
@@ -675,6 +710,7 @@ function TrackStagePanel({
   onChangeViewMode,
   isSelected,
   isUa,
+  isPl,
   isDevTester,
   serverSrc,
   serverPoster,
@@ -852,8 +888,11 @@ function TrackStagePanel({
     [onChangeViewMode, onSelectLocalFile, track]
   );
 
-  const showRealPlayer = viewMode === 'video' && Boolean(activeVideoSrc) && !videoLoadFailed;
-  const showEmptyVideoSlot = viewMode === 'video' && !showRealPlayer;
+  const hasRealVideo = Boolean(activeVideoSrc) && !videoLoadFailed;
+  const effectiveViewMode: ShowcaseViewMode =
+    viewMode === 'video' && (hasRealVideo || isDevTester) ? 'video' : 'interactive';
+  const showRealPlayer = effectiveViewMode === 'video' && hasRealVideo;
+  const showEmptyVideoSlot = effectiveViewMode === 'video' && !showRealPlayer && isDevTester;
   const progressRatio = showRealPlayer
     ? duration > 0
       ? Math.min(1, Math.max(0, currentTime / duration))
@@ -936,7 +975,7 @@ function TrackStagePanel({
         onDragLeave={isDevTester ? () => setIsDraggingOver(false) : undefined}
         onDrop={isDevTester ? handleDrop : undefined}
         className={`relative w-full bg-[#050507] overflow-hidden ${
-          viewMode === 'video' ? 'aspect-video flex items-center justify-center' : 'min-h-[380px] sm:min-h-[420px] lg:min-h-[455px] flex items-center'
+          effectiveViewMode === 'video' ? 'aspect-video flex items-center justify-center' : 'min-h-[380px] sm:min-h-[420px] lg:min-h-[455px] flex items-center'
         }`}
       >
         {isDevTester && isDraggingOver && (
@@ -965,7 +1004,6 @@ function TrackStagePanel({
               preload="metadata"
               playsInline
               poster={isLocalPreview ? undefined : (serverPoster ?? undefined)}
-              {...({ loading: 'lazy' } as Record<string, string>)}
               onClick={togglePlay}
               onTimeUpdate={(e) => {
                 const t = e.currentTarget.currentTime;
@@ -1121,6 +1159,8 @@ function TrackStagePanel({
             chapter={activeChapter}
             tabCopy={tabCopy}
             isUa={isUa}
+            isPl={isPl}
+            canSwitchToVideo={hasRealVideo || isDevTester}
             onSwitchToVideo={() => onChangeViewMode('video')}
           />
         )}
@@ -1186,6 +1226,7 @@ interface ServerVideoAvailability {
 export function ProductVideoShowcase() {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
+  const isPl = locale === 'pl';
   const { ui, chapterLocale } = getDemoVideoCopy(locale);
 
   const [activeTrack, setActiveTrack] = useState<DemoVideoTrackId>('desktop');
@@ -1314,6 +1355,7 @@ export function ProductVideoShowcase() {
   );
 
   const tracks: DemoVideoTrackId[] = ['desktop', 'web'];
+  const activeHasRealVideo = Boolean(localVideos[activeTrack] || serverVideos[activeTrack].src);
 
   return (
     <section
@@ -1386,30 +1428,32 @@ export function ProductVideoShowcase() {
             </div>
 
             {/* View Mode Switcher: Interactive Walkthrough vs Overview Video */}
-            <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#09090b] border border-white/[0.1]">
-              {(
-                [
-                  { id: 'interactive' as const, label: ui.viewModes.interactive, Icon: Layers },
-                  { id: 'video' as const, label: ui.viewModes.video, Icon: Film },
-                ] as const
-              ).map((m) => {
-                const active = viewMode === m.id;
-                const Icon = m.Icon;
-                return (
-                  <button
-                    key={m.id}
-                    type="button"
-                    onClick={() => setViewMode(m.id)}
-                    className={`px-3 py-1.5 rounded-lg text-[11px] font-mono inline-flex items-center gap-1.5 transition-all cursor-pointer ${
-                      active ? 'gb-apple-primary' : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-3 h-3" />
-                    <span>{m.label}</span>
-                  </button>
-                );
-              })}
-            </div>
+            {(activeHasRealVideo || isDevTester) && (
+              <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-[#09090b] border border-white/[0.1]">
+                {(
+                  [
+                    { id: 'interactive' as const, label: ui.viewModes.interactive, Icon: Layers },
+                    { id: 'video' as const, label: ui.viewModes.video, Icon: Film },
+                  ] as const
+                ).map((m) => {
+                  const active = viewMode === m.id;
+                  const Icon = m.Icon;
+                  return (
+                    <button
+                      key={m.id}
+                      type="button"
+                      onClick={() => setViewMode(m.id)}
+                      className={`px-3 py-1.5 rounded-lg text-[11px] font-mono inline-flex items-center gap-1.5 transition-all cursor-pointer ${
+                        active ? 'gb-apple-primary' : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      <Icon className="w-3 h-3" />
+                      <span>{m.label}</span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 
@@ -1439,6 +1483,7 @@ export function ProductVideoShowcase() {
                   onChangeViewMode={setViewMode}
                   isSelected={isSelected}
                   isUa={isUa}
+                  isPl={isPl}
                   isDevTester={isDevTester}
                   serverSrc={serverVideos[track].src}
                   serverPoster={serverVideos[track].poster}

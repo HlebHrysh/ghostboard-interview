@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import fs from 'fs';
 import path from 'path';
@@ -5,6 +6,12 @@ import { validateOrigin, checkRateLimit, checkKeyRateLimit } from '@/lib/rateLim
 import { requireAdmin } from '@/lib/adminGuard';
 import { getSessionUser } from '@/lib/serverDb';
 import { corsPreflight, withCors } from '@/lib/cors';
+import { resolveEffectivePlan } from '@/lib/devGuard';
+import { FREE_TIER_QUOTAS, FREE_TRIAL_QUESTIONS } from '@/lib/billing/plans';
+import { BoundedCache, getOperationalRedis } from '@/lib/boundedCache';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'deepgramRoute' });
 
 function getDeepgramKey(): string | null {
   const key = process.env.DEEPGRAM_API_KEY;
@@ -33,7 +40,7 @@ function updateEnvFile(keyName: string, value: string) {
     }
     fs.writeFileSync(envPath, newLines.join('\n') + '\n', 'utf8');
   } catch (err: unknown) {
-    console.warn(`[updateEnvFile] Could not persist to .env.local (${(err as { message?: string })?.message}). Running in-memory.`);
+    log.warn('[updateEnvFile] Could not persist to .env.local, running in-memory', undefined, err);
   }
   process.env[keyName] = value;
 }
@@ -43,9 +50,15 @@ export const dynamic = 'force-dynamic';
 const TOKEN_TTL_SECONDS = 60;
 const EPHEMERAL_CACHE_MAX_SIZE = 500;
 const EPHEMERAL_REUSE_MIN_REMAINING_MS = 15_000;
-const DEEPGRAM_SESSION_HOURLY_MINT_LIMIT = 120;
+const DEEPGRAM_SESSION_HOURLY_MINT_LIMIT = 30;
 const DEEPGRAM_IP_PER_MINUTE_LIMIT = 60;
+const PROJECT_ID_TTL_MS = 60 * 60 * 1000;
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, no-cache, must-revalidate, private' };
+
+const projectIdCache = new BoundedCache<string, string>({
+  maxEntries: 16,
+  ttlMs: PROJECT_ID_TTL_MS,
+});
 
 interface EphemeralKeyEntry {
   key: string;
@@ -84,6 +97,45 @@ function pruneEphemeralKeyCache(now: number): void {
   }
 }
 
+async function resolveDeepgramProjectId(currentKey: string): Promise<string | null> {
+  const keyHash = crypto.createHash('sha256').update(currentKey).digest('hex').slice(0, 16);
+  const localHit = projectIdCache.get(keyHash);
+  if (localHit) return localHit;
+
+  const redis = getOperationalRedis();
+  const redisKey = `ghostboard:deepgram:proj:${keyHash}`;
+  if (redis) {
+    try {
+      const remote = await redis.get<string>(redisKey);
+      if (remote && typeof remote === 'string') {
+        projectIdCache.set(keyHash, remote);
+        return remote;
+      }
+    } catch {}
+  }
+
+  const projectsRes = await fetch('https://api.deepgram.com/v1/projects', {
+    method: 'GET',
+    headers: { Authorization: `Token ${currentKey}` },
+    signal: AbortSignal.timeout(8000),
+  });
+
+  if (!projectsRes.ok) {
+    return null;
+  }
+
+  const projectsData = await projectsRes.json().catch(() => null);
+  const projectId = projectsData?.projects?.[0]?.project_id;
+  if (typeof projectId === 'string' && projectId) {
+    projectIdCache.set(keyHash, projectId);
+    if (redis) {
+      await redis.set(redisKey, projectId, { ex: Math.floor(PROJECT_ID_TTL_MS / 1000) }).catch(() => {});
+    }
+    return projectId;
+  }
+  return null;
+}
+
 async function mintEphemeralKey(currentKey: string, userId: string): Promise<EphemeralMintResult> {
   const masterSuffix = currentKey.slice(-8);
   const flightKey = `${userId}:${masterSuffix}`;
@@ -94,22 +146,15 @@ async function mintEphemeralKey(currentKey: string, userId: string): Promise<Eph
 
   const flightPromise = (async (): Promise<EphemeralMintResult> => {
     try {
-      const projectsRes = await fetch('https://api.deepgram.com/v1/projects', {
-        method: 'GET',
-        headers: { Authorization: `Token ${currentKey}` },
-        signal: AbortSignal.timeout(8000),
-      });
+      const projectId = await resolveDeepgramProjectId(currentKey);
 
-      if (!projectsRes.ok) {
+      if (!projectId) {
         return {
           ok: false,
           code: 'DEEPGRAM_PROJECT_ERROR',
           error: 'Не вдалося отримати доступ до проектів Deepgram',
         };
       }
-
-      const projectsData = await projectsRes.json().catch(() => null);
-      const projectId = projectsData?.projects?.[0]?.project_id;
 
       if (projectId) {
         try {
@@ -245,6 +290,47 @@ export async function GET(req: NextRequest) {
         { status: 403, headers: NO_STORE_HEADERS }
       )
     );
+  }
+
+  // Enforce Free trial & daily session limits before minting/exposing STT credentials
+  if (!isExplicitDevOrDemo) {
+    const effectivePlan = resolveEffectivePlan(user as Parameters<typeof resolveEffectivePlan>[0]);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
+    const trialUsed = Number('trialQuestionsUsed' in user ? user.trialQuestionsUsed || 0 : 0);
+    if (!isPro && trialUsed >= FREE_TRIAL_QUESTIONS) {
+      return respond(
+        NextResponse.json(
+          {
+            error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Upgrade to continue live STT.`,
+            code: 'TRIAL_LIMIT_REACHED',
+          },
+          { status: 402, headers: NO_STORE_HEADERS }
+        )
+      );
+    }
+    if (!isPro) {
+      const cachedHit = ephemeralKeyCache.get(user.id);
+      const hasValidCache = cachedHit && cachedHit.expiresAt > Date.now() + EPHEMERAL_REUSE_MIN_REMAINING_MS;
+      if (!hasValidCache) {
+        const freeDaily = await checkKeyRateLimit(
+          user.id,
+          FREE_TIER_QUOTAS.dailySessionsLimit,
+          86_400_000,
+          'deepgram_free_daily'
+        );
+        if (!freeDaily.allowed) {
+          return respond(
+            NextResponse.json(
+              {
+                error: `Free daily STT session limit (${FREE_TIER_QUOTAS.dailySessionsLimit}/day) reached. Upgrade to Pro for unlimited sessions.`,
+                code: 'DAILY_SESSION_LIMIT_REACHED',
+              },
+              { status: 402, headers: NO_STORE_HEADERS }
+            )
+          );
+        }
+      }
+    }
   }
 
   const currentKey = getDeepgramKey();

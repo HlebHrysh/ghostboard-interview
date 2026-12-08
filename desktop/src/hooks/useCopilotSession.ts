@@ -169,7 +169,17 @@ export function useCopilotSession({ settings, getProfile, onHotkey }: UseCopilot
         case 'error': {
           flushChunks();
           setNativeError(event.payload);
-          dispatch({ type: 'fail', message: event.payload.message });
+          const code = event.payload.code;
+          const upgradeRequired =
+            code === 'TRIAL_LIMIT_REACHED' ||
+            code === 'TIER_REQUIRED' ||
+            /TRIAL_LIMIT_REACHED|TIER_REQUIRED|\b403\b/i.test(event.payload.message);
+          dispatch({
+            type: 'fail',
+            message: event.payload.message,
+            errorCode: code,
+            upgradeRequired,
+          });
           if (event.payload.code === 'AUDIO_PIPELINE_ERROR') {
             setStt({ status: 'failed', message: event.payload.message });
           }
@@ -271,7 +281,14 @@ export function useCopilotSession({ settings, getProfile, onHotkey }: UseCopilot
           })
           .catch((err: unknown) => {
             const message = err instanceof Error ? err.message : typeof err === 'string' ? err : 'Помилка виклику ШІ';
-            dispatch({ type: 'fail', id: answerId, message });
+            const upgradeRequired = /TRIAL_LIMIT_REACHED|TIER_REQUIRED|\b403\b|Pro|тріал/i.test(message);
+            dispatch({
+              type: 'fail',
+              id: answerId,
+              message,
+              errorCode: upgradeRequired ? 'TRIAL_LIMIT_REACHED' : null,
+              upgradeRequired,
+            });
           });
         return;
       }
@@ -289,9 +306,15 @@ export function useCopilotSession({ settings, getProfile, onHotkey }: UseCopilot
           dispatch({ type: 'done', id: answerId, full: raw || info.text, latencyMs: info.totalMs, ts: Date.now() });
           activeHttp.current = null;
         },
-        onError: (message) => {
+        onError: (message, meta) => {
           flushChunks();
-          dispatch({ type: 'fail', id: answerId, message });
+          dispatch({
+            type: 'fail',
+            id: answerId,
+            message,
+            errorCode: meta?.code ?? (meta?.status ? String(meta.status) : null),
+            upgradeRequired: Boolean(meta?.upgradeRequired),
+          });
           activeHttp.current = null;
         },
       });

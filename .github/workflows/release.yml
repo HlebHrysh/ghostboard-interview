@@ -98,21 +98,65 @@ jobs:
       # Prepare Optional Code Signing for Windows (Authenticode)
       - name: Setup Windows Authenticode Certificate (Optional)
         if: matrix.platform == 'win' && secrets.WINDOWS_CERTIFICATE != ''
-        shell: bash
+        shell: pwsh
         env:
           WINDOWS_CERTIFICATE: ${{ secrets.WINDOWS_CERTIFICATE }}
+          WINDOWS_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_CERTIFICATE_PASSWORD }}
         run: |
-          echo "Decoding Windows Authenticode certificate..."
-          echo "$WINDOWS_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.pfx"
-          echo "WINDOWS_CERTIFICATE_PATH=$RUNNER_TEMP/cert.pfx" >> "$GITHUB_ENV"
+          Write-Host "Decoding Windows Authenticode certificate..."
+          $certPath = Join-Path $env:RUNNER_TEMP "cert.pfx"
+          [IO.File]::WriteAllBytes($certPath, [Convert]::FromBase64String($env:WINDOWS_CERTIFICATE))
+          $securePwd = if ($env:WINDOWS_CERTIFICATE_PASSWORD) {
+            ConvertTo-SecureString -String $env:WINDOWS_CERTIFICATE_PASSWORD -Force -AsPlainText
+          } else {
+            Write-Warning "WINDOWS_CERTIFICATE_PASSWORD is not set; attempting empty password import."
+            New-Object System.Security.SecureString
+          }
+          try {
+            $imported = Import-PfxCertificate -FilePath $certPath -CertStoreLocation "Cert:\CurrentUser\My" -Password $securePwd
+            if ($imported -and $imported.Thumbprint) {
+              "WINDOWS_CERT_THUMBPRINT=$($imported.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+              "WINDOWS_CERTIFICATE_PATH=$certPath" | Out-File -FilePath $env:GITHUB_ENV -Encoding utf8 -Append
+            } else {
+              Write-Warning "Could not read Windows Authenticode certificate thumbprint; continuing without signing."
+            }
+          } catch {
+            Write-Warning "Windows PFX import failed ($($_.Exception.Message)); continuing without signing."
+          }
 
       # Compile, Package & Build Tauri v2 Artifacts
       - name: Build Tauri v2 Desktop Bundle
         shell: bash
         working-directory: desktop
         run: |
-          if [ "${TAURI_DISABLE_UPDATER_ARTIFACTS:-false}" = "true" ]; then
-            ${{ matrix.build-cmd }} -- --config '{"bundle":{"createUpdaterArtifacts":false}}'
+          OVERRIDE_CFG="$RUNNER_TEMP/tauri.override.json"
+          export OVERRIDE_CFG
+          export MATRIX_PLATFORM="${{ matrix.platform }}"
+          HAS_OVERRIDE=$(node - <<'EOF'
+          const fs = require('node:fs');
+          const override = {};
+          if (process.env.TAURI_DISABLE_UPDATER_ARTIFACTS === 'true') {
+            override.bundle = override.bundle || {};
+            override.bundle.createUpdaterArtifacts = false;
+          }
+          if (process.env.MATRIX_PLATFORM === 'win' && process.env.WINDOWS_CERT_THUMBPRINT) {
+            override.bundle = override.bundle || {};
+            override.bundle.windows = { certificateThumbprint: process.env.WINDOWS_CERT_THUMBPRINT };
+          }
+          if (process.env.MATRIX_PLATFORM === 'mac' && process.env.APPLE_SIGNING_IDENTITY) {
+            override.bundle = override.bundle || {};
+            override.bundle.macOS = { signingIdentity: process.env.APPLE_SIGNING_IDENTITY };
+          }
+          if (Object.keys(override).length > 0) {
+            fs.writeFileSync(process.env.OVERRIDE_CFG, JSON.stringify(override, null, 2));
+            process.stdout.write('true');
+          } else {
+            process.stdout.write('false');
+          }
+          EOF
+          )
+          if [ "$HAS_OVERRIDE" = "true" ]; then
+            ${{ matrix.build-cmd }} -- --config "$OVERRIDE_CFG"
           else
             ${{ matrix.build-cmd }}
           fi
@@ -187,6 +231,13 @@ jobs:
           pattern: ghostboard-*-tauri-bundle
           path: release-artifacts
           merge-multiple: true
+
+      - name: Package Chrome Extension Archive
+        shell: bash
+        run: |
+          mkdir -p release-artifacts
+          (cd extension && zip -r ../release-artifacts/Ghostboard-Extension-latest.zip . -x "README.md" "CHROMEWEBSTORE.md" ".DS_Store" "*.map")
+          (cd release-artifacts && sha256sum Ghostboard-Extension-latest.zip > SHA256SUMS-extension.txt)
 
       - name: Consolidate Checksums & Generate latest.json
         run: |

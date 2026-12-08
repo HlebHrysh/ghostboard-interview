@@ -400,12 +400,16 @@
   }
 
   async function triggerExtractAndSolve() {
-    if (isProcessing) return;
+    if (isProcessing) {
+      return { success: false, error: 'Extraction is already in progress' };
+    }
 
     const problem = detectAndExtract();
     if (!problem) {
-      showToast('No problem detected. Select text with your cursor or open LeetCode / HackerRank / Codeforces / CodeSignal / Codility.', true);
-      return;
+      const errMsg =
+        'No problem detected. Select text with your cursor or open LeetCode / HackerRank / Codeforces / CodeSignal / Codility.';
+      showToast(errMsg, true);
+      return { success: false, error: errMsg };
     }
 
     isProcessing = true;
@@ -413,38 +417,50 @@
 
     try {
       if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.sendMessage) {
-        chrome.runtime.sendMessage(
-          {
-            type: 'SOLVE_PROBLEM',
-            payload: {
-              platform: problem.platform,
-              title: problem.title,
-              question: clampCopilotQuestion(problem.fullPrompt || problem.title),
-              sessionMode: 'interview',
-              difficulty: problem.difficulty,
-              language: problem.language,
-              tag: problem.tag,
-              url: problem.url,
+        return await new Promise((resolve) => {
+          chrome.runtime.sendMessage(
+            {
+              type: 'SOLVE_PROBLEM',
+              payload: {
+                platform: problem.platform,
+                title: problem.title,
+                question: clampCopilotQuestion(problem.fullPrompt || problem.title),
+                sessionMode: 'interview',
+                difficulty: problem.difficulty,
+                language: problem.language,
+                tag: problem.tag,
+                url: problem.url,
+              },
             },
-          },
-          (response) => {
-            isProcessing = false;
-            if (chrome.runtime.lastError || !response?.success) {
-              const err = response?.error || chrome.runtime.lastError?.message || 'Connection failed';
-              showToast(`Ghostboard Delivery Error: ${err}`, true, 6000);
-            } else {
-              const serverInfo = response.serverUsed ? `via ${response.serverUsed}` : 'synced';
-              showToast(`✓ Solution generated & ${serverInfo}! (${problem.title.slice(0, 30)})`, false, 5000);
+            (response) => {
+              isProcessing = false;
+              if (chrome.runtime.lastError || !response?.success) {
+                const err = response?.error || chrome.runtime.lastError?.message || 'Connection failed';
+                showToast(`Ghostboard Delivery Error: ${err}`, true, 6000);
+                resolve({ success: false, error: err, title: problem.title });
+              } else {
+                const serverInfo = response.serverUsed ? `via ${response.serverUsed}` : 'synced';
+                showToast(`✓ Solution generated & ${serverInfo}! (${problem.title.slice(0, 30)})`, false, 5000);
+                resolve({
+                  success: true,
+                  serverUsed: response.serverUsed,
+                  title: problem.title,
+                  data: response.data,
+                });
+              }
             }
-          }
-        );
-      } else {
-        isProcessing = false;
-        showToast('Chrome runtime extension API not available in this tab context', true);
+          );
+        });
       }
+      isProcessing = false;
+      const errMsg = 'Chrome runtime extension API not available in this tab context';
+      showToast(errMsg, true);
+      return { success: false, error: errMsg };
     } catch (err) {
       isProcessing = false;
-      showToast(`Error: ${err.message}`, true);
+      const errMsg = err?.message || String(err);
+      showToast(`Error: ${errMsg}`, true);
+      return { success: false, error: errMsg };
     }
   }
 
@@ -478,13 +494,39 @@
     if (typeof chrome !== 'undefined' && chrome.runtime && chrome.runtime.onMessage) {
       chrome.runtime.onMessage.addListener((message, sender, sendResponse) => {
         if (message.action === 'EXTRACT_AND_SOLVE' || message.action === 'EXTRACT_SELECTION') {
-          triggerExtractAndSolve();
-          sendResponse({ status: 'triggered' });
-        } else if (message.action === 'GET_PROBLEM_DATA') {
-          const problem = detectAndExtract();
-          sendResponse({ ok: !!problem, problem });
+          triggerExtractAndSolve()
+            .then((result) => sendResponse(result))
+            .catch((err) =>
+              sendResponse({
+                success: false,
+                error: err?.message || 'Failed to extract and solve problem',
+              })
+            );
+          return true;
         }
-        return true;
+        if (message.action === 'GET_PROBLEM_DATA' || message.action === 'EXTRACT_ONLY') {
+          let problem = detectAndExtract();
+          if (!problem) {
+            const rawSelection = window.getSelection ? window.getSelection()?.toString()?.trim() || '' : '';
+            if (rawSelection) {
+              const host = window.location?.hostname || 'web';
+              problem = {
+                platform: 'WebSelection',
+                title: rawSelection.split('\n')[0].replace(/[#*`]/g, '').trim().slice(0, 60) || `Web Selection (${host})`,
+                difficulty: 'Snippet',
+                language: 'Auto',
+                url: window.location?.href || '',
+                starterCode: '',
+                tag: `#WebSnippet [${host}]`,
+                question: rawSelection,
+                fullPrompt: `Source: ${window.location?.href || ''} (${document.title || ''})\nSelected Question / Code:\n\n${rawSelection}`,
+              };
+            }
+          }
+          sendResponse({ ok: !!problem, problem });
+          return false;
+        }
+        return false;
       });
     }
 

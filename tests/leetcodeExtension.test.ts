@@ -64,4 +64,31 @@ describe("LeetCode Chrome Extension Integrity", () => {
     expect(state.qas[0].tag).toBe("#LeetCode [Easy]");
     expect(state.qas[0].codeSnippet).toContain("twoSum");
   });
+
+  it("unifies Alt+Shift+G hotkey, advertised languages, and MV3 auth/injection safety", () => {
+    const manifest = JSON.parse(fs.readFileSync(manifestPath, "utf-8"));
+    const readme = fs.readFileSync(path.join(extensionDir, "README.md"), "utf-8");
+    const storeMd = fs.readFileSync(path.join(extensionDir, "CHROMEWEBSTORE.md"), "utf-8");
+    const popupHtml = fs.readFileSync(path.join(extensionDir, "popup.html"), "utf-8");
+    const popupJs = fs.readFileSync(path.join(extensionDir, "popup.js"), "utf-8");
+    const contentJs = fs.readFileSync(path.join(extensionDir, "content.js"), "utf-8");
+    const backgroundJs = fs.readFileSync(path.join(extensionDir, "background.js"), "utf-8");
+
+    expect(manifest.commands?.send_to_ghostboard?.suggested_key?.default).toBe("Alt+Shift+G");
+    expect(contentJs).toContain("Alt+Shift+G");
+    expect(popupHtml).toContain("Alt + Shift + G");
+    expect(readme).toContain("Alt + Shift + G");
+    expect(readme).not.toMatch(/Alt\s*\+\s*G(?![\w\s]*Shift)/);
+    expect(readme).not.toContain("/mnt/storage_d");
+    expect(storeMd).toContain("Alt+Shift+G");
+    expect(storeMd).not.toContain("Press Alt+G");
+
+    for (const lang of ["uk", "en", "pl", "de", "fr", "es"]) {
+      expect(popupHtml).toContain(`value="${lang}"`);
+    }
+
+    expect(popupJs).not.toContain("res.ok || res.status === 401");
+    expect(backgroundJs).not.toContain("res.ok || res.status === 401");
+    expect(popupJs).toContain("chrome.scripting.executeScript");
+  });
 });

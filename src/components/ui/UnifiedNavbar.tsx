@@ -17,12 +17,50 @@ interface UnifiedNavbarProps {
 
 const APPLE_SPRING = { type: 'spring' as const, stiffness: 350, damping: 28, mass: 0.6 };
 
+function pickNavUi<T>(locale: string, copy: { en: T; ua: T; pl: T }): T {
+  if (locale === 'ua') return copy.ua;
+  if (locale === 'pl') return copy.pl;
+  return copy.en;
+}
+
 export const UnifiedNavbar: React.FC<UnifiedNavbarProps> = ({ showLinks = true }) => {
   const pathname = usePathname();
   const { locale, t } = useLocale();
-  const isUa = locale === 'ua';
   const isHome = pathname === '/' || pathname === '/landing';
   const prefersReducedMotion = useReducedMotion();
+
+  const ui = pickNavUi(locale, {
+    en: {
+      home: 'Home',
+      download: 'Download',
+      settings: 'Settings',
+      profileTitle: 'Candidate Profile',
+      profileShort: 'Profile',
+      launchCopilot: 'Launch Copilot',
+      soundCheck: 'Sound Check',
+      privacy: 'Privacy',
+    },
+    ua: {
+      home: 'Головна',
+      download: 'Завантажити',
+      settings: 'Налаштування',
+      profileTitle: 'Профіль кандидата',
+      profileShort: 'Профіль',
+      launchCopilot: 'Запустити Copilot',
+      soundCheck: 'Тест звуку',
+      privacy: 'Конфіденційність',
+    },
+    pl: {
+      home: 'Start',
+      download: 'Pobierz',
+      settings: 'Ustawienia',
+      profileTitle: 'Profil kandydata',
+      profileShort: 'Profil',
+      launchCopilot: 'Uruchom Copilot',
+      soundCheck: 'Test dźwięku',
+      privacy: 'Prywatność',
+    },
+  });
 
   const [isScrolled, setIsScrolled] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
@@ -76,13 +114,13 @@ export const UnifiedNavbar: React.FC<UnifiedNavbarProps> = ({ showLinks = true }
   }, [pathname]);
 
   const mobileLinks = [
-    { href: '/', label: isUa ? 'Головна' : 'Home' },
+    { href: '/', label: ui.home },
     { href: '/interview', label: t.nav.copilotStudio },
     { href: '/mock-interview', label: t.nav.arena },
-    { href: '/download', label: isUa ? 'Завантажити' : 'Download' },
+    { href: '/download', label: ui.download },
     { href: '/pricing', label: t.nav.pricing },
     { href: '/guide', label: t.nav.guide },
-    { href: '/settings', label: isUa ? 'Налаштування' : 'Settings' },
+    { href: '/settings', label: ui.settings },
   ];
 
   const copilotHref = currentUser ? '/interview' : '/auth/login?from=/interview';
@@ -92,7 +130,7 @@ export const UnifiedNavbar: React.FC<UnifiedNavbarProps> = ({ showLinks = true }
       {/* Subtle GPU-only Iridescent Prism Specular Scroll Sheen */}
       <div
         aria-hidden="true"
-        className={`pointer-events-none absolute inset-x-0 bottom-0 h-px bg-gradient-to-r from-transparent via-[#3080ff]/45 via-[#00d294]/45 via-[#8d54ff]/45 to-transparent transition-opacity duration-300 ${
+        className={`pointer-events-none absolute inset-x-0 bottom-0 h-px gb-prism-hairline transition-opacity duration-300 ${
           isScrolled ? 'opacity-100' : 'opacity-0'
         }`}
       />
@@ -133,11 +171,11 @@ export const UnifiedNavbar: React.FC<UnifiedNavbarProps> = ({ showLinks = true }
                 href="/profile"
                 aria-current={pathname === '/profile' ? 'page' : undefined}
                 className="hidden sm:inline-flex gb-apple-pill items-center gap-1.5 h-8 px-3 rounded-full text-xs font-medium text-zinc-200 hover:text-white cursor-pointer"
-                title={isUa ? 'Профіль кандидата' : 'Candidate Profile'}
+                title={ui.profileTitle}
               >
                 <User className="w-3.5 h-3.5 text-zinc-400" aria-hidden="true" />
                 <span className="max-w-[96px] truncate">
-                  {currentUser.name ? currentUser.name.split(' ')[0] : isUa ? 'Профіль' : 'Profile'}
+                  {currentUser.name ? currentUser.name.split(' ')[0] : ui.profileShort}
                 </span>
                 {currentUser.plan && currentUser.plan !== 'free' && (
                   <span className="text-[10px] font-mono font-semibold px-1.5 py-0.5 rounded-full bg-white/[0.08] border border-[var(--gb-border-highlight)] text-zinc-100 uppercase tracking-wider">
@@ -160,7 +198,7 @@ export const UnifiedNavbar: React.FC<UnifiedNavbarProps> = ({ showLinks = true }
               className="gb-btn-primary gb-apple-primary inline-flex items-center gap-1.5 min-h-[34px] min-[375px]:min-h-[38px] sm:min-h-0 sm:h-8 px-2 min-[375px]:px-3 sm:px-3.5 rounded-full text-[11px] sm:text-xs font-semibold whitespace-nowrap shrink-0 cursor-pointer"
             >
               <span className="w-1.5 h-1.5 rounded-full bg-[#00d294] shrink-0" aria-hidden="true" />
-              <span className="hidden sm:inline">{isUa ? 'Запустити Copilot' : 'Launch Copilot'}</span>
+              <span className="hidden sm:inline">{ui.launchCopilot}</span>
               <span className="sm:hidden">Copilot</span>
               <ArrowRight className="hidden sm:inline-block w-3 h-3" aria-hidden="true" />
             </Link>
@@ -227,7 +265,7 @@ export const UnifiedNavbar: React.FC<UnifiedNavbarProps> = ({ showLinks = true }
                   className="gb-apple-pill min-h-[44px] px-3 py-2.5 rounded-xl text-zinc-200 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <Volume2 className="w-3.5 h-3.5 text-[#00d294]" aria-hidden="true" />
-                  <span>Sound Check</span>
+                  <span>{ui.soundCheck}</span>
                 </Link>
                 <Link
                   href={currentUser ? '/profile' : '/auth/login'}
@@ -235,7 +273,7 @@ export const UnifiedNavbar: React.FC<UnifiedNavbarProps> = ({ showLinks = true }
                   className="gb-apple-pill min-h-[44px] px-3 py-2.5 rounded-xl text-zinc-200 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
                 >
                   <User className="w-3.5 h-3.5 text-zinc-300" aria-hidden="true" />
-                  <span>{currentUser ? (isUa ? 'Профіль' : 'Profile') : t.nav.signIn}</span>
+                  <span>{currentUser ? ui.profileShort : t.nav.signIn}</span>
                 </Link>
               </div>
 
@@ -246,7 +284,7 @@ export const UnifiedNavbar: React.FC<UnifiedNavbarProps> = ({ showLinks = true }
                     onClick={() => setMobileMenuOpen(false)}
                     className="min-h-[40px] inline-flex items-center text-zinc-400 hover:text-white cursor-pointer"
                   >
-                    Privacy
+                    {ui.privacy}
                   </Link>
                   <Link
                     href="/auth/signup"

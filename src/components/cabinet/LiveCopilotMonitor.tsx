@@ -120,10 +120,26 @@ export function LiveCopilotMonitor({ locale }: LiveCopilotMonitorProps) {
   useEffect(() => {
     let sse: EventSource | null = null;
     let pollInterval: NodeJS.Timeout | null = null;
+    let cancelled = false;
 
-    const connectSSE = () => {
+    const connectSSE = async () => {
       try {
-        sse = new EventSource("/api/companion/stream?device=web");
+        const ticketRes = await fetch("/api/companion/ticket", {
+          method: "POST",
+          credentials: "same-origin",
+        });
+        if (!ticketRes.ok || cancelled) {
+          setIsConnected(false);
+          return;
+        }
+        const ticketData = (await ticketRes.json().catch(() => null)) as { ticket?: string } | null;
+        if (!ticketData?.ticket || cancelled) {
+          setIsConnected(false);
+          return;
+        }
+        sse = new EventSource(
+          `/api/companion/stream?ticket=${encodeURIComponent(ticketData.ticket)}&device=web`
+        );
         eventSourceRef.current = sse;
 
         sse.onopen = () => {
@@ -151,6 +167,7 @@ export function LiveCopilotMonitor({ locale }: LiveCopilotMonitorProps) {
             sse.close();
             sse = null;
           }
+          eventSourceRef.current = null;
         };
       } catch {
         setIsConnected(false);
@@ -158,6 +175,7 @@ export function LiveCopilotMonitor({ locale }: LiveCopilotMonitorProps) {
     };
 
     const fetchLatestSync = async () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       try {
         const res = await fetch("/api/ai/interview-sync", { cache: "no-store" });
         if (res.ok) {
@@ -178,14 +196,34 @@ export function LiveCopilotMonitor({ locale }: LiveCopilotMonitorProps) {
       } catch {}
     };
 
-    fetchLatestSync();
-    connectSSE();
+    void fetchLatestSync();
+    void connectSSE();
 
-    pollInterval = setInterval(fetchLatestSync, 3000);
+    pollInterval = setInterval(() => {
+      if (typeof document !== "undefined" && document.hidden) return;
+      if (eventSourceRef.current?.readyState === EventSource.OPEN) return;
+      void fetchLatestSync();
+    }, 3000);
+
+    const onVisibilityChange = () => {
+      if (typeof document !== "undefined" && !document.hidden) {
+        if (eventSourceRef.current?.readyState !== EventSource.OPEN) {
+          void fetchLatestSync();
+        }
+      }
+    };
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", onVisibilityChange);
+    }
 
     return () => {
+      cancelled = true;
       if (sse) sse.close();
+      eventSourceRef.current = null;
       if (pollInterval) clearInterval(pollInterval);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", onVisibilityChange);
+      }
     };
   }, []);
 

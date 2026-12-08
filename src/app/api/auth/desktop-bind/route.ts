@@ -1,19 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser, createSession } from '@/lib/serverDb';
 import { bindDesktopHandshake } from '@/lib/desktopHandshakeStore';
+import { issueOneTimeCode } from '@/lib/oneTimeCodeStore';
 import { checkRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
+import { extractSessionToken, resolveEffectivePlan } from '@/lib/devGuard';
+import { logger } from '@/lib/logger';
 
+const log = logger.child({ component: 'desktopBind' });
 export const dynamic = 'force-dynamic';
 
 export async function OPTIONS(req: NextRequest) {
   return new NextResponse(null, {
     status: 204,
-    headers: getSafeCorsHeaders(req, 'POST, OPTIONS'),
+    headers: { ...getSafeCorsHeaders(req, 'POST, OPTIONS'), 'Cache-Control': 'no-store' },
   });
 }
 
 export async function POST(req: NextRequest) {
-  const corsHeaders = getSafeCorsHeaders(req, 'POST, OPTIONS');
+  const corsHeaders = {
+    ...getSafeCorsHeaders(req, 'POST, OPTIONS'),
+    'Cache-Control': 'private, no-store',
+  };
   try {
     if (!validateOrigin(req)) {
       return NextResponse.json(
@@ -43,9 +50,8 @@ export async function POST(req: NextRequest) {
 
     // Determine current user session: check directToken, or cookie, or auth header
     const candidateToken =
-      directToken ||
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+      (typeof directToken === 'string' && directToken) ||
+      extractSessionToken(req);
 
     if (!candidateToken) {
       return NextResponse.json(
@@ -76,7 +82,7 @@ export async function POST(req: NextRequest) {
       id: user.id,
       email: user.email,
       name: user.name ?? null,
-      plan: user.plan,
+      plan: resolveEffectivePlan(user),
       role: user.role ?? null,
     };
 
@@ -92,20 +98,22 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const deepLink = `ghostboard://auth?token=${encodeURIComponent(desktopSession.token)}`;
+    const { code } = await issueOneTimeCode('desktop_auth', { token: desktopSession.token });
+    const deepLink = `ghostboard://auth?code=${encodeURIComponent(code)}`;
 
     return NextResponse.json(
       {
         success: true,
         user: publicUser,
         token: desktopSession.token,
+        exchangeCode: code,
         deepLink,
         handshakeId,
       },
       { headers: corsHeaders }
     );
   } catch (err: unknown) {
-    console.error('[/api/auth/desktop-bind] Error:', err);
+    log.error('Desktop bind error', undefined, err);
     return NextResponse.json(
       { error: 'Failed to bind session to desktop handshake' },
       { status: 500, headers: corsHeaders }

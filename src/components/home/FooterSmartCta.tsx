@@ -46,7 +46,7 @@ export function FooterSmartCta({ t }: Props) {
             <Link
               href="/interview"
               onClick={() =>
-                trackFunnelEvent('hero_cta_download_clicked', {
+                trackFunnelEvent('footer_cta_launch_clicked', {
                   locale,
                   target: '/interview',
                 })
@@ -59,6 +59,12 @@ export function FooterSmartCta({ t }: Props) {
 
             <Link
               href="/download"
+              onClick={() =>
+                trackFunnelEvent('footer_cta_download_clicked', {
+                  locale,
+                  target: '/download',
+                })
+              }
               className="gb-apple-pill w-full sm:w-auto px-7 py-3.5 rounded-2xl font-semibold text-sm gap-2"
             >
               <Download className="w-4 h-4 text-sky-400" />

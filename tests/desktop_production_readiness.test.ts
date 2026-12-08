@@ -93,18 +93,17 @@ describe('Desktop Production Readiness (R1 - R4 Lifecycle & Sanity QA)', () => {
 
     it('validates Rust auth module files exist and contain zero plaintext storage', () => {
       const authMod = path.join(tauriDir, 'src/auth/mod.rs');
-      const pkceFile = path.join(tauriDir, 'src/auth/pkce.rs');
       const keyringFile = path.join(tauriDir, 'src/auth/keyring.rs');
-      const deviceFile = path.join(tauriDir, 'src/auth/device_code.rs');
-      const tokenFile = path.join(tauriDir, 'src/auth/token_service.rs');
 
       expect(fs.existsSync(authMod)).toBe(true);
-      expect(fs.existsSync(pkceFile)).toBe(true);
       expect(fs.existsSync(keyringFile)).toBe(true);
-      expect(fs.existsSync(deviceFile)).toBe(true);
-      expect(fs.existsSync(tokenFile)).toBe(true);
+
+      const authModContent = fs.readFileSync(authMod, 'utf8');
+      expect(authModContent).toContain('AuthManager');
+      expect(authModContent).toContain('KeyringStore');
 
       const keyringContent = fs.readFileSync(keyringFile, 'utf8');
+      expect(keyringContent).toContain('StoredSession');
       expect(keyringContent).toContain('KEYRING_SERVICE: &str = "ai.ghostboard.desktop"');
       expect(keyringContent).toContain('KEYRING_USER: &str = "session_tokens"');
       expect(keyringContent).toContain('delete_credential');
@@ -157,7 +156,8 @@ describe('Desktop Production Readiness (R1 - R4 Lifecycle & Sanity QA)', () => {
 
       expect(notchContent).toContain('max-w-[720px]');
       expect(notchContent).toContain('latencyLabel');
-      expect(topIslandContent).toContain('cycleListenMode');
+      expect(topIslandContent).toContain('switchListenModeLive');
+      expect(topIslandContent).toContain('selectPrimarySource');
       expect(topIslandContent).toContain('onTogglePause');
       expect(authContent).toContain('initHandshake');
       expect(authContent).toContain('pollHandshake');

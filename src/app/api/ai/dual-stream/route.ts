@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { getSessionUser, DbUser, incrementUserTrialQuestions } from '@/lib/serverDb';
+import { consumeUserTrialQuestion, getSessionUser, DbUser } from '@/lib/serverDb';
+import { logger } from '@/lib/logger';
 import {
   FLASH_MODELS,
   getCleanGeminiKey,
@@ -13,8 +14,9 @@ import {
   iterateHedgedStreamChunks,
 } from '@/lib/geminiApi';
 import { normalizeTechnicalSpeech } from '@/lib/techSpeechNormalizer';
-import { checkRateLimit, getSafeCorsHeaders, validateOrigin, validateStrictSameOrigin } from '@/lib/rateLimit';
+import { checkKeyRateLimit, checkRateLimit, getSafeCorsHeaders, validateOrigin, validateStrictSameOrigin } from '@/lib/rateLimit';
 import { resolveEffectivePlan } from '@/lib/devGuard';
+import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
 import {
   buildGhostboardSystemPrompt,
   getMaxOutputTokensForPatchSlot,
@@ -26,6 +28,8 @@ import {
   AiModifier,
   PatchTargetSlot,
 } from '@/lib/aiPromptCore';
+
+const log = logger.child({ component: 'dualStream' });
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -244,14 +248,24 @@ export async function POST(req: NextRequest) {
       ('trialQuestionsUsed' in user ? (user as { trialQuestionsUsed?: number }).trialQuestionsUsed : 0) || 0
     );
 
-    if (!isPro && user.id !== 'demo-guest-user' && trialQuestionsUsed >= 5) {
+    if (!isPro && user.id !== 'demo-guest-user' && trialQuestionsUsed >= FREE_TRIAL_QUESTIONS) {
       return NextResponse.json(
         {
-          error: 'Trial limit reached (5 questions). Please upgrade to an Emergency Pass or Pro Plan.',
+          error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Please upgrade to an Emergency Pass or Pro Plan.`,
           code: 'TRIAL_LIMIT_REACHED',
         },
         { status: 403 }
       );
+    }
+
+    if (!isPro && user.id !== 'demo-guest-user') {
+      const freePatchRl = await checkKeyRateLimit(user.id, 18, 60_000, 'dual_stream_free_patches');
+      if (!freePatchRl.allowed) {
+        return NextResponse.json(
+          { error: `Free tier burst limit reached. Retry in ${freePatchRl.retryAfterSec}s.` },
+          { status: 429, headers: { 'Retry-After': String(freePatchRl.retryAfterSec) } }
+        );
+      }
     }
 
     const rateLimit = await checkRateLimit(
@@ -371,17 +385,8 @@ export async function POST(req: NextRequest) {
       preGeneratedHook,
     });
 
-    // Prepare contents array with conversation context (strict user/model role alternation)
-    const contents: Array<{ role: string; parts: Array<{ text: string }> }> = [
-      {
-        role: 'user',
-        parts: [{ text: systemPrompt }],
-      },
-      {
-        role: 'model',
-        parts: [{ text: 'Understood. Awaiting interview query.' }],
-      },
-    ];
+    // Prepare contents array using real conversation turns only; systemPrompt is passed via native systemInstruction
+    const contents: Array<{ role: string; parts: Array<{ text: string }> }> = [];
 
     const pushTurn = (role: 'user' | 'model', text: string) => {
       const lastRole = contents[contents.length - 1]?.role;
@@ -425,32 +430,18 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const recentTurnsPrefix =
-      followUpTurns.length > 0
-        ? `RECENT CONVERSATION TURNS (use to resolve follow-ups like "Why?", "Write code for this", "А які мінуси?", pronouns "this"/"that"/"це"):\n` +
-          followUpTurns
-            .map((t, idx) => {
-              const ans = (t.shortHook || t.answer || '').trim();
-              const shortAns = ans.length > 160 ? `${ans.slice(0, 160)}...` : ans;
-              return `Turn ${idx + 1} Q: ${t.question.trim()}\nTurn ${idx + 1} A: ${shortAns}`;
-            })
-            .join('\n') +
-          '\n\n'
-        : '';
-
     const userQuestionText = addedConstraint
-      ? `${recentTurnsPrefix}INTERVIEW QUESTION: ${finalQuestion}\n\n[CONTINUATION REFINEMENT: Keep the opening natural, and specifically address the newly added constraint: "${addedConstraint}"]`
-      : `${recentTurnsPrefix}INTERVIEW QUESTION: ${finalQuestion}`;
+      ? `INTERVIEW QUESTION: ${finalQuestion}\n\n[CONTINUATION REFINEMENT: Keep the opening natural, and specifically address the newly added constraint: "${addedConstraint}"]`
+      : `INTERVIEW QUESTION: ${finalQuestion}`;
 
     pushTurn('user', userQuestionText);
 
-    // Enforce Free plan trial question consumption across ALL patchSlot modes
-    // (including speculative_hook, deep_dive, hook_and_pillars, trap, rest_after_hook, full).
-    if (!isPro && user.id !== 'demo-guest-user') {
-      await incrementUserTrialQuestions(user.id).catch((err) => {
-        console.warn('[dual-stream] Failed to increment trial questions:', err);
-      });
-    }
+    const shouldChargeTrialQuestion =
+      !isPro &&
+      user.id !== 'demo-guest-user' &&
+      (patchSlot === 'full' || patchSlot === 'rest_after_hook') &&
+      !isContinuationExplicit &&
+      !parseResult.data.previousQuestion;
 
     const encoder = new TextEncoder();
 
@@ -494,6 +485,7 @@ export async function POST(req: NextRequest) {
 
         const winner = await runHedgedStreamRace({
           contents,
+          systemInstruction: systemPrompt,
           systemPrompt,
           normalizedQuestion: finalQuestion,
           userPrompt: userQuestionText,
@@ -584,7 +576,7 @@ export async function POST(req: NextRequest) {
             });
           }
         } catch (streamErr) {
-          console.warn(`[DualStream] Stream pump error on ${winner.model}:`, streamErr);
+          log.warn(`[DualStream] Stream pump error on ${winner.model}`, undefined, streamErr);
           if (!streamClosed && !req.signal.aborted && patchSlot !== 'speculative_hook') {
             const emergencyCard = buildEmergencyCoachingCard(finalQuestion, effectiveFallbackLang);
             sendEvent('chunk', {
@@ -617,6 +609,17 @@ export async function POST(req: NextRequest) {
         // Parse structured output phases
         const totalDurationMs = Date.now() - requestStartTime;
         const ttftMs = firstTokenTimestamp ? firstTokenTimestamp - requestStartTime : totalDurationMs;
+
+        // Atomically charge ONE trial question only on genuinely new non-<<<IGNORE>>> answers
+        if (
+          shouldChargeTrialQuestion &&
+          fullGeneratedText.trim().length > 0 &&
+          !fullGeneratedText.includes('<<<IGNORE>>>')
+        ) {
+          await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS).catch((err) => {
+            log.warn('[dual-stream] Failed to consume trial question', { userId: user.id }, err);
+          });
+        }
 
         const structured = parseStructuredGhostboardOutput(fullGeneratedText);
 
@@ -672,9 +675,9 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (error: unknown) {
-    console.error('[DualStream API Error]', error);
+    log.error('[DualStream API Error]', undefined, error);
     return NextResponse.json(
-      { error: (error as { message?: string })?.message || 'Internal server error' },
+      { error: 'Internal server error' },
       { status: 500, headers: corsHeaders }
     );
   }

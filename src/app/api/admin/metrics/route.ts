@@ -1,7 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/adminGuard';
 import { getAdminMetrics } from '@/lib/adminMetrics';
+import { logger } from '@/lib/logger';
 
+const log = logger.child({ component: 'adminMetricsApi' });
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
@@ -23,9 +25,9 @@ export async function GET(req: NextRequest) {
       },
     });
   } catch (error: unknown) {
-    console.error('[Admin Metrics API Error]:', error);
+    log.error('Admin metrics API error', undefined, error);
     return NextResponse.json(
-      { error: (error as { message?: string })?.message || 'Failed to fetch executive metrics' },
+      { error: 'Failed to fetch executive metrics' },
       { status: 500 }
     );
   }

@@ -20,10 +20,15 @@ import { useLocale } from "@/contexts/LocaleContext";
 
 const APPLE_SPRING = { type: "spring" as const, stiffness: 350, damping: 28, mass: 0.6 };
 
+function pickMenuCopy<T>(locale: string, copy: { en: T; ua: T; pl: T }): T {
+  if (locale === "ua") return copy.ua;
+  if (locale === "pl") return copy.pl;
+  return copy.en;
+}
+
 export function ResendMegaMenu() {
   const pathname = usePathname();
   const { locale, t } = useLocale();
-  const isUa = locale === "ua";
   const prefersReducedMotion = useReducedMotion();
 
   const [isOpen, setIsOpen] = useState(false);
@@ -35,19 +40,92 @@ export function ResendMegaMenu() {
   const navContainerRef = useRef<HTMLDivElement>(null);
   const buttonRef = useRef<HTMLButtonElement | null>(null);
 
-  const navLabels = {
-    features: isUa ? "Можливості" : t.nav.features || "Features",
-    arena: t.nav.arena || "Arena",
-    download: isUa ? "Завантажити" : "Download",
-    pricing: t.nav.pricing || "Pricing",
-    guide: t.nav.guide || "Guide",
-  };
+  const copy = pickMenuCopy(locale, {
+    en: {
+      features: t.nav.features || "Features",
+      arena: t.nav.arena || "Arena",
+      download: "Download",
+      pricing: t.nav.pricing || "Pricing",
+      guide: t.nav.guide || "Guide",
+      items: [
+        { title: "Live Teleprompter", sub: "Real-time AI HUD", href: "/interview", icon: Sparkles, color: "text-sky-400" },
+        { title: "Mock Arena", sub: "AI Interview + Scorecard", href: "/mock-interview", icon: Swords, color: "text-zinc-200" },
+        { title: "Desktop Overlay", sub: "Capture-excluded HUD", href: "/download", icon: Laptop, color: "text-emerald-400" },
+        { title: "Chrome Extension", sub: "Capture tasks (Alt+Shift+G)", href: "/download#extension", icon: Zap, color: "text-violet-400", badge: "EXT" },
+        { title: "Mobile Eyeline", sub: "Phone webcam sync", href: "/companion", icon: Eye, color: "text-zinc-200" },
+        { title: "Sound Check", sub: "16kHz & tab audio check", href: "/interview?modal=soundcheck", icon: Mic, color: "text-emerald-400" },
+        { title: "Profile & CV", sub: "CV & battle cards", href: "/profile", icon: ShieldCheck, color: "text-zinc-200" },
+        { title: "Copilot Settings", sub: "AI modes & shortcuts", href: "/settings", icon: Sliders, color: "text-sky-400" },
+      ],
+      ttftBadge: "~300ms–1.2s TTFT",
+      hudTitle: "Live Eyeline HUD",
+      hudDesc: "Structures winning technical answers into STAR format on the fly.",
+      sttLine: "16kHz Deepgram Nova-3 STT",
+      modelLine: "Gemini 3.8 Flash Streaming",
+      loopbackLine: "Native PCM Audio Loopback",
+      launchLabel: "Launch Copilot",
+      privacy: "Privacy",
+      terms: "Terms",
+    },
+    ua: {
+      features: "Можливості",
+      arena: t.nav.arena || "Арена",
+      download: "Завантажити",
+      pricing: t.nav.pricing || "Тарифи",
+      guide: t.nav.guide || "Гайд",
+      items: [
+        { title: "Live Телесуфлер", sub: "STAR-відповіді наживо", href: "/interview", icon: Sparkles, color: "text-sky-400" },
+        { title: "Mock Арена", sub: "Симулятор співбесіди + 3D", href: "/mock-interview", icon: Swords, color: "text-zinc-200" },
+        { title: "Десктоп додаток", sub: "Невидимий оверлей OS", href: "/download", icon: Laptop, color: "text-emerald-400" },
+        { title: "Chrome Extension", sub: "Зчитування задач (Alt+Shift+G)", href: "/download#extension", icon: Zap, color: "text-violet-400", badge: "EXT" },
+        { title: "Мобільний Eyeline", sub: "QR-суфлер під камеру", href: "/companion", icon: Eye, color: "text-zinc-200" },
+        { title: "Звуковий тест", sub: "Перевірка 16kHz та вкладки", href: "/interview?modal=soundcheck", icon: Mic, color: "text-emerald-400" },
+        { title: "Профіль і Резюме", sub: "Калібрування досвіду", href: "/profile", icon: ShieldCheck, color: "text-zinc-200" },
+        { title: "Налаштування", sub: "Режими ШІ та гарячі клавіші", href: "/settings", icon: Sliders, color: "text-sky-400" },
+      ],
+      ttftBadge: "~300ms–1.2s TTFT",
+      hudTitle: "Live AI Телесуфлер",
+      hudDesc: "Миттєво структурує відповіді за методом STAR під час реальної розмови.",
+      sttLine: "16kHz Deepgram Nova-3 STT",
+      modelLine: "Gemini 3.8 Flash Streaming",
+      loopbackLine: "Нативний PCM Audio Loopback",
+      launchLabel: "Запустити Copilot",
+      privacy: "Приватність",
+      terms: "Умови",
+    },
+    pl: {
+      features: "Funkcje",
+      arena: t.nav.arena || "Arena",
+      download: "Pobierz",
+      pricing: t.nav.pricing || "Cennik",
+      guide: t.nav.guide || "Poradnik",
+      items: [
+        { title: "Live Teleprompter", sub: "Odpowiedzi STAR na żywo", href: "/interview", icon: Sparkles, color: "text-sky-400" },
+        { title: "Mock Arena", sub: "Symulator rozmowy + 3D", href: "/mock-interview", icon: Swords, color: "text-zinc-200" },
+        { title: "Aplikacja Desktop", sub: "Niewidoczna nakładka OS", href: "/download", icon: Laptop, color: "text-emerald-400" },
+        { title: "Rozszerzenie Chrome", sub: "Zadania LeetCode (Alt+Shift+G)", href: "/download#extension", icon: Zap, color: "text-violet-400", badge: "EXT" },
+        { title: "Mobilny Eyeline", sub: "Sufler QR pod kamerą", href: "/companion", icon: Eye, color: "text-zinc-200" },
+        { title: "Test dźwięku", sub: "Kontrola 16kHz i karty", href: "/interview?modal=soundcheck", icon: Mic, color: "text-emerald-400" },
+        { title: "Profil i CV", sub: "Kalibracja doświadczenia", href: "/profile", icon: ShieldCheck, color: "text-zinc-200" },
+        { title: "Ustawienia Copilot", sub: "Tryby AI i skróty", href: "/settings", icon: Sliders, color: "text-sky-400" },
+      ],
+      ttftBadge: "~300ms–1.2s TTFT",
+      hudTitle: "Live Eyeline HUD",
+      hudDesc: "Strukturyzuje techniczne odpowiedzi w formacie STAR w czasie rzeczywistym.",
+      sttLine: "16kHz Deepgram Nova-3 STT",
+      modelLine: "Gemini 3.8 Flash Streaming",
+      loopbackLine: "Natywny PCM Audio Loopback",
+      launchLabel: "Uruchom Copilot",
+      privacy: "Prywatność",
+      terms: "Regulamin",
+    },
+  });
 
   const directLinks = [
-    { href: "/mock-interview", label: navLabels.arena },
-    { href: "/download", label: navLabels.download },
-    { href: "/pricing", label: navLabels.pricing },
-    { href: "/guide", label: navLabels.guide },
+    { href: "/mock-interview", label: copy.arena },
+    { href: "/download", label: copy.download },
+    { href: "/pricing", label: copy.pricing },
+    { href: "/guide", label: copy.guide },
   ];
 
   const updateTargetX = useCallback(() => {
@@ -122,7 +200,6 @@ export function ResendMegaMenu() {
     >
       {/* Top Nav Links Strip: Zero-Friction Route Switching */}
       <div className="flex items-center gap-1 text-xs sm:text-[13px] font-medium font-sans">
-        {/* Features Disclosure Trigger */}
         <button
           ref={buttonRef}
           type="button"
@@ -147,7 +224,7 @@ export function ResendMegaMenu() {
               transition={prefersReducedMotion ? { duration: 0.01 } : APPLE_SPRING}
             />
           )}
-          <span>{navLabels.features}</span>
+          <span>{copy.features}</span>
           <ChevronDown
             aria-hidden="true"
             className={`w-3.5 h-3.5 opacity-70 transition-transform duration-200 ${
@@ -216,76 +293,18 @@ export function ResendMegaMenu() {
               />
 
               {/* Top iridescent prism specular line */}
-              <div className="absolute top-0 left-1/4 right-1/4 h-[1px] bg-gradient-to-r from-transparent via-[#3080ff]/60 via-[#00d294]/60 via-[#8d54ff]/60 to-transparent pointer-events-none" />
+              <div aria-hidden="true" className="absolute top-0 left-1/4 right-1/4 h-[1px] gb-prism-hairline pointer-events-none" />
 
               {/* Routes Grid */}
               <div className="grid grid-cols-12 gap-5 items-stretch">
                 {/* Left: All Platform Routes */}
                 <div className="col-span-8 grid grid-cols-1 sm:grid-cols-2 gap-1">
-                  {[
-                    {
-                      title: isUa ? "Live Телесуфлер" : "Live Teleprompter",
-                      sub: isUa ? "STAR-відповіді наживо" : "Real-time AI HUD",
-                      href: "/interview",
-                      icon: Sparkles,
-                      color: "text-sky-400",
-                    },
-                    {
-                      title: isUa ? "Mock Арена" : "Mock Arena",
-                      sub: isUa ? "Симулятор співбесіди + 3D" : "AI Interview + Scorecard",
-                      href: "/mock-interview",
-                      icon: Swords,
-                      color: "text-zinc-200",
-                    },
-                    {
-                      title: isUa ? "Десктоп додаток" : "Desktop Overlay",
-                      sub: isUa ? "Невидимий оверлей OS" : "Capture-excluded HUD",
-                      href: "/download",
-                      icon: Laptop,
-                      color: "text-emerald-400",
-                    },
-                    {
-                      title: "Chrome Extension",
-                      sub: isUa ? "Авто-зчитування LeetCode" : "Auto-solve browser tasks",
-                      href: "/download#extension",
-                      icon: Zap,
-                      color: "text-violet-400",
-                      badge: "EXT",
-                    },
-                    {
-                      title: isUa ? "Мобільний Eyeline" : "Mobile Eyeline",
-                      sub: isUa ? "QR-суфлер під камеру" : "Phone webcam sync",
-                      href: "/companion",
-                      icon: Eye,
-                      color: "text-zinc-200",
-                    },
-                    {
-                      title: isUa ? "Звуковий тест" : "Sound Check",
-                      sub: isUa ? "Перевірка 16kHz PCM" : "16kHz audio test",
-                      href: "/interview?modal=soundcheck",
-                      icon: Mic,
-                      color: "text-emerald-400",
-                    },
-                    {
-                      title: isUa ? "Профіль і Резюме" : "Profile & CV",
-                      sub: isUa ? "Калібрування досвіду" : "CV & battle cards",
-                      href: "/profile",
-                      icon: ShieldCheck,
-                      color: "text-zinc-200",
-                    },
-                    {
-                      title: isUa ? "Налаштування" : "Copilot Settings",
-                      sub: isUa ? "Режими ШІ та аудіо" : "AI modes & shortcuts",
-                      href: "/settings",
-                      icon: Sliders,
-                      color: "text-sky-400",
-                    },
-                  ].map((item) => {
+                  {copy.items.map((item) => {
                     const Icon = item.icon;
                     const isItemActive = pathname === item.href;
                     return (
                       <Link
-                        key={item.title}
+                        key={item.href}
                         href={item.href}
                         onClick={() => setIsOpen(false)}
                         className={`group flex items-start gap-2.5 p-2 rounded-xl transition-colors cursor-pointer focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-white/80 ${
@@ -330,28 +349,26 @@ export function ResendMegaMenu() {
                   <div className="relative z-10 space-y-2.5">
                     <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-500/10 border border-emerald-400/30 text-[10px] font-mono font-bold text-emerald-200 uppercase tracking-wider">
                       <span className="w-1.5 h-1.5 rounded-full bg-[#00d294] animate-pulse motion-reduce:animate-none" aria-hidden="true" />
-                      <span>~180ms EDGE TTFT</span>
+                      <span>{copy.ttftBadge}</span>
                     </div>
                     <h4 className="font-bold text-sm gb-display-heading leading-tight">
-                      {isUa ? "Live AI Телесуфлер" : "Live Eyeline HUD"}
+                      {copy.hudTitle}
                     </h4>
                     <p className="text-xs text-zinc-300 leading-relaxed font-normal">
-                      {isUa
-                        ? "Миттєво структурує відповіді за методом STAR під час реальної розмови."
-                        : "Structures winning technical answers into STAR format on the fly."}
+                      {copy.hudDesc}
                     </p>
                     <div className="space-y-1 text-[11px] text-zinc-400 font-mono pt-1">
                       <div className="flex items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#00d294]" aria-hidden="true" />
-                        <span>~180ms Deepgram Nova-3</span>
+                        <span>{copy.sttLine}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-[#3080ff]" aria-hidden="true" />
-                        <span>Gemini 3.8 Flash Reasoning</span>
+                        <span>{copy.modelLine}</span>
                       </div>
                       <div className="flex items-center gap-1.5">
                         <span className="w-1.5 h-1.5 rounded-full bg-zinc-400" aria-hidden="true" />
-                        <span>16kHz PCM Loopback</span>
+                        <span>{copy.loopbackLine}</span>
                       </div>
                     </div>
                   </div>
@@ -362,16 +379,16 @@ export function ResendMegaMenu() {
                       onClick={() => setIsOpen(false)}
                       className="inline-flex items-center gap-1.5 text-xs font-semibold text-white hover:text-zinc-200 transition-colors cursor-pointer"
                     >
-                      <span>{isUa ? "Запустити Copilot" : "Launch Copilot"}</span>
+                      <span>{copy.launchLabel}</span>
                       <ArrowRight className="w-3.5 h-3.5 text-sky-400" aria-hidden="true" />
                     </Link>
                     <div className="flex items-center gap-2 text-[10px] font-mono text-zinc-400">
                       <Link href="/privacy" onClick={() => setIsOpen(false)} className="hover:text-white cursor-pointer">
-                        Privacy
+                        {copy.privacy}
                       </Link>
                       <span aria-hidden="true">·</span>
                       <Link href="/terms" onClick={() => setIsOpen(false)} className="hover:text-white cursor-pointer">
-                        Terms
+                        {copy.terms}
                       </Link>
                     </div>
                   </div>

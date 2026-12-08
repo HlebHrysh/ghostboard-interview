@@ -31,7 +31,8 @@ import { HologramScorecard3D, ScorecardData } from '@/components/arena/HologramS
 import { GhostDetectiveLogo } from '@/components/ui/GhostDetectiveLogo';
 import { useLocale } from '@/contexts/LocaleContext';
 import { LangDropdown } from '@/components/ui/LangDropdown';
-import { getArenaTranslations } from '@/lib/arenaI18n';
+import { getArenaTranslations, getArenaUiTranslations } from '@/lib/arenaI18n';
+import { getStoredCandidateProfile, type CandidateProfile } from '@/components/CandidateProfileModal';
 import { SubpageStripesContainer } from '@/components/ui/SubpageStripesContainer';
 import { ARENA_VOICES, ArenaVoice } from '@/lib/arenaVoices';
 import { VoiceSelectorModal } from '@/components/arena/VoiceSelectorModal';
@@ -138,6 +139,7 @@ Requirements:
 export function ArenaViewUpgraded() {
   const { locale } = useLocale();
   const a = getArenaTranslations(locale);
+  const ui = getArenaUiTranslations(locale);
   const levels = a.levels || ['Junior', 'Middle', 'Senior', 'Staff'];
 
   // ── Stage: 'setup' | 'battle' | 'round_review' | 'finished'
@@ -146,8 +148,8 @@ export function ArenaViewUpgraded() {
   // Setup mode: 'presets' | 'vacancy'
   const [setupMode, setSetupMode] = useState<'presets' | 'vacancy'>('presets');
   const [selectedTrack, setSelectedTrack] = useState<string>('frontend');
-  const [selectedLevel, setSelectedLevel] = useState<string>('Senior');
-  const [candidateName, setCandidateName] = useState<string>('Senior Dev');
+  const [selectedLevel, setSelectedLevel] = useState<string>(() => levels[2] || 'Senior');
+  const [candidateName, setCandidateName] = useState<string>('');
   const [vacancyText, setVacancyText] = useState<string>('');
   const [vacancyProfile, setVacancyProfile] = useState<VacancyProfile | null>(null);
 
@@ -182,15 +184,93 @@ export function ArenaViewUpgraded() {
   // Final scorecard result
   const [finalScorecard, setFinalScorecard] = useState<ScorecardData | null>(null);
 
-  // Load saved voice from localStorage on mount
+  // Load saved voice & hydrate candidate profile (localStorage + /api/profile/context + /api/sessions/me)
   useEffect(() => {
-    if (typeof window !== 'undefined') {
-      const savedVoiceId = localStorage.getItem('ghostboard_arena_voice_id');
-      if (savedVoiceId) {
-        const found = ARENA_VOICES.find((v) => v.id === savedVoiceId);
-        if (found) setSelectedVoice(found);
-      }
+    if (typeof window === 'undefined') return;
+    const savedVoiceId = localStorage.getItem('ghostboard_arena_voice_id');
+    if (savedVoiceId) {
+      const found = ARENA_VOICES.find((v) => v.id === savedVoiceId);
+      if (found) setSelectedVoice(found);
     }
+
+    const resolveTrackFromProfile = (prof: Partial<CandidateProfile> | null | undefined): string | null => {
+      if (!prof) return null;
+      const hay = `${prof.role || ''} ${(prof.techStack || []).join(' ')}`.toLowerCase();
+      if (!hay.trim()) return null;
+      if (/\b(architect|system design|distributed)\b/.test(hay)) return 'system_design';
+      if (/\b(devops|kubernetes|k8s|terraform|sre|cloud|aws|docker)\b/.test(hay)) return 'devops';
+      if (/\b(mobile|ios|android|flutter|react native|swift|kotlin)\b/.test(hay)) return 'mobile';
+      if (/\b(full[-\s]?stack|fullstack|next\.js)\b/.test(hay) && /\b(node|python|go|java|postgres|sql)\b/.test(hay)) {
+        return 'fullstack';
+      }
+      if (/\b(backend|python|fastapi|django|golang|go |java|spring|\.net|c#|nodejs|node\.js|postgres)\b/.test(hay)) {
+        return 'backend';
+      }
+      if (/\b(frontend|react|vue|angular|typescript|ui|css)\b/.test(hay)) return 'frontend';
+      return null;
+    };
+
+    const resolveLevelFromProfile = (rawLevel?: string): string | null => {
+      if (!rawLevel) return null;
+      const lower = rawLevel.toLowerCase();
+      if (lower.includes('junior')) return levels[0] || 'Junior';
+      if (lower.includes('mid')) return levels[1] || 'Middle';
+      if (lower.includes('senior')) return levels[2] || 'Senior';
+      if (lower.includes('lead') || lower.includes('staff') || lower.includes('arch')) {
+        return levels[3] || levels[2] || 'Staff';
+      }
+      return null;
+    };
+
+    const applyProfileToArena = (prof: Partial<CandidateProfile> | null | undefined, userName?: string | null) => {
+      const nextTrack = resolveTrackFromProfile(prof);
+      if (nextTrack) setSelectedTrack(nextTrack);
+      const nextLvl = resolveLevelFromProfile(prof?.level);
+      if (nextLvl) setSelectedLevel(nextLvl);
+      if (prof?.jobDescription?.trim()) {
+        setVacancyText((prev) => prev || prof.jobDescription!.trim());
+      }
+      const resolvedName =
+        userName?.trim() ||
+        (prof?.name && prof.name !== 'Candidate' ? prof.name.trim() : '') ||
+        prof?.role?.trim() ||
+        '';
+      if (resolvedName) {
+        setCandidateName((prev) => prev || resolvedName);
+      }
+    };
+
+    let active = true;
+    const localProf = getStoredCandidateProfile();
+    applyProfileToArena(localProf);
+
+    Promise.all([
+      fetch('/api/profile/context', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+      fetch('/api/sessions/me', { cache: 'no-store' }).then((r) => (r.ok ? r.json() : null)).catch(() => null),
+    ])
+      .then(([ctxData, meData]) => {
+        if (!active) return;
+        const serverProf =
+          ctxData?.candidateProfile && typeof ctxData.candidateProfile === 'object'
+            ? (ctxData.candidateProfile as Partial<CandidateProfile>)
+            : null;
+        const mergedProf = serverProf ? { ...localProf, ...serverProf } : localProf;
+        const userName =
+          meData?.user?.name ||
+          (typeof meData?.user?.email === 'string' ? meData.user.email.split('@')[0] : null);
+        applyProfileToArena(mergedProf, userName);
+        if (serverProf) {
+          try {
+            localStorage.setItem('ghostboard_candidate_profile', JSON.stringify(mergedProf));
+          } catch {}
+        }
+      })
+      .catch(() => {});
+
+    return () => {
+      active = false;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
   const handleSelectVoice = (voice: ArenaVoice) => {
@@ -382,6 +462,13 @@ export function ArenaViewUpgraded() {
     };
   }, [stage]);
 
+  const candidateAnswerRef = useRef<string>(candidateAnswer);
+  candidateAnswerRef.current = candidateAnswer;
+  const isEvaluatingRef = useRef<boolean>(isEvaluating);
+  isEvaluatingRef.current = isEvaluating;
+  const handleSubmitAnswerRef = useRef<() => void>(() => {});
+  const toggleVoiceInputRef = useRef<() => void>(() => {});
+
   // ── Keyboard Ergonomics: Space (Voice Toggle) & Ctrl+Enter (Submit) ────────
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
@@ -394,24 +481,25 @@ export function ArenaViewUpgraded() {
       // Pressing Space (when not focused in text inputs) toggles microphone voice recording
       if (e.code === 'Space' && !isInput && stage === 'battle') {
         e.preventDefault(); // Prevent page scroll down!
-        toggleVoiceInput();
+        toggleVoiceInputRef.current();
       }
 
       // Ctrl+Enter or Cmd+Enter submits answer immediately without page scrolling
       if ((e.ctrlKey || e.metaKey) && e.key === 'Enter' && stage === 'battle') {
         e.preventDefault();
-        if (!isEvaluating && candidateAnswer.trim()) {
-          handleSubmitAnswer();
+        if (!isEvaluatingRef.current && candidateAnswerRef.current.trim()) {
+          handleSubmitAnswerRef.current();
         }
       }
     };
 
     window.addEventListener('keydown', handleGlobalKeyDown);
     return () => window.removeEventListener('keydown', handleGlobalKeyDown);
-  }, [stage, isListeningVoice, candidateAnswer, isEvaluating]);
+  }, [stage]);
 
   // ── Action: Start Arena Session (Presets Mode) ────────────────────────────
   const handleStartPresetArena = async () => {
+    const effectiveName = candidateName.trim() || ui.defaultCandidateFallback;
     setIsLoading(true);
     setCandidateAnswer('');
     setRoundEvaluations([]);
@@ -428,7 +516,7 @@ export function ArenaViewUpgraded() {
           action: 'START_ARENA',
           track: selectedTrack,
           level: selectedLevel,
-          candidateName,
+          candidateName: effectiveName,
           language: locale === 'ua' ? 'uk' : locale,
         }),
       });
@@ -451,10 +539,11 @@ export function ArenaViewUpgraded() {
   // ── Action: Generate Arena From Vacancy ───────────────────────────────────
   const handleGenerateFromVacancy = async () => {
     if (!vacancyText.trim()) {
-      toast.warning('Будь ласка, вставте текст вакансії або вимоги.');
+      toast.warning(ui.vacancyEmptyWarning);
       return;
     }
 
+    const effectiveName = candidateName.trim() || ui.defaultCandidateFallback;
     setIsLoading(true);
     setCandidateAnswer('');
     setRoundEvaluations([]);
@@ -470,7 +559,7 @@ export function ArenaViewUpgraded() {
         body: JSON.stringify({
           action: 'GENERATE_FROM_VACANCY',
           vacancyText,
-          candidateName,
+          candidateName: effectiveName,
           level: selectedLevel,
           language: locale === 'ua' ? 'uk' : locale,
         }),
@@ -488,7 +577,7 @@ export function ArenaViewUpgraded() {
         toast.error(data?.error || a.sessionCreateError);
       }
     } catch {
-      toast.error('Помилка генерації арени за вакансією.');
+      toast.error(ui.vacancyGenerateError);
     } finally {
       setIsLoading(false);
     }
@@ -497,7 +586,7 @@ export function ArenaViewUpgraded() {
   // ── Action: Submit Candidate Answer for Round Evaluation ──────────────────
   const handleSubmitAnswer = async () => {
     if (!candidateAnswer.trim()) {
-      toast.warning(a.emptyAnswerWarning || 'Будь ласка, введіть або промовте вашу відповідь.');
+      toast.warning(a.emptyAnswerWarning);
       return;
     }
 
@@ -542,6 +631,9 @@ export function ArenaViewUpgraded() {
     }
   };
 
+  handleSubmitAnswerRef.current = handleSubmitAnswer;
+  toggleVoiceInputRef.current = toggleVoiceInput;
+
   // ── Action: Skip question ─────────────────────────────────────────────────
   const handleSkipQuestion = async () => {
     stopSpeaking();
@@ -560,7 +652,7 @@ export function ArenaViewUpgraded() {
         body: JSON.stringify({
           action: 'EVALUATE_ANSWER',
           question: activeQ.question,
-          candidateAnswer: 'Кандидат пропустив запитання (відповіді не надано).',
+          candidateAnswer: ui.skippedCandidateAnswer,
           answerTimeSec: questionTimer,
           track: selectedTrack,
           level: selectedLevel,
@@ -577,7 +669,7 @@ export function ArenaViewUpgraded() {
         setStage('round_review');
       }
     } catch {
-      toast.error('Помилка оцінки пропущеного питання.');
+      toast.error(ui.skipEvalError);
     } finally {
       setIsEvaluating(false);
     }
@@ -604,7 +696,7 @@ export function ArenaViewUpgraded() {
             action: 'FINALIZE_ARENA',
             track: selectedTrack,
             level: selectedLevel,
-            candidateName,
+            candidateName: candidateName.trim() || ui.defaultCandidateFallback,
             roundEvaluations,
             durationSec: totalTimer,
             vacancyProfile: setupMode === 'vacancy' ? vacancyProfile : null,
@@ -669,7 +761,7 @@ export function ArenaViewUpgraded() {
               type="button"
               onClick={() => setIsVoiceModalOpen(true)}
               className="p-2 rounded-xl bg-white/5 hover:bg-white/10 border border-white/10 text-zinc-300 hover:text-white transition-colors cursor-pointer flex items-center gap-1.5"
-              title="Налаштувати ШІ-голос інтервʼюера"
+              title={ui.voiceSetupTooltip}
             >
               <Settings2 className="w-4 h-4" />
               <span className="text-xs font-mono hidden md:inline">{selectedVoice.name}</span>
@@ -684,7 +776,7 @@ export function ArenaViewUpgraded() {
                   ? 'bg-rose-500/20 text-rose-300 border-rose-500/30'
                   : 'bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white border-white/10'
               }`}
-              title={isAudioMuted ? 'Увімкнути звук' : 'Вимкнути звук'}
+              title={isAudioMuted ? ui.muteTooltip : ui.unmuteTooltip}
             >
               {isAudioMuted ? <VolumeX className="w-4 h-4" /> : <Volume2 className="w-4 h-4" />}
             </button>
@@ -706,10 +798,10 @@ export function ArenaViewUpgraded() {
                 <span>{a.heroBadge || 'Senior Technical Evaluation'}</span>
               </div>
               <h1 className="text-3xl sm:text-5xl font-black tracking-tight gb-crimson-display font-sans">
-                {a.heroTitle || 'Ghostboard Arena: Бліц-Атестація'}
+                {a.heroTitle || a.setupTitle}
               </h1>
               <p className="text-zinc-400 text-xs sm:text-sm max-w-xl mx-auto leading-relaxed">
-                {a.heroSubtitle || '6 запитань: 5 практичних інженерних бліців + 1 повноцінний System Design кейс. Миттєве оцінювання та порівняння з еталоном Staff-інженера.'}
+                {a.heroSubtitle || a.setupSubtitle}
               </p>
             </div>
 
@@ -717,8 +809,8 @@ export function ArenaViewUpgraded() {
             <div className="flex justify-center">
               <div className="p-1 rounded-2xl spatial-glass-window border border-white/15 flex items-center gap-1">
                 {[
-                  { id: 'presets' as const, label: `⚡ ${a.modePresets || 'Готові технічні треки'}` },
-                  { id: 'vacancy' as const, label: `🎯 ${a.modeVacancy || 'Симуляція по вакансії'}` },
+                  { id: 'presets' as const, label: `⚡ ${a.modePresets || a.step1TrackLabel}` },
+                  { id: 'vacancy' as const, label: `🎯 ${a.modeVacancy || a.vacancyHeading || 'Vacancy Simulation'}` },
                 ].map((mode) => {
                   const active = setupMode === mode.id;
                   return (
@@ -748,20 +840,20 @@ export function ArenaViewUpgraded() {
             <div className="surface-specular p-5 rounded-3xl flex flex-col sm:flex-row items-center justify-between gap-4">
               <div className="w-full sm:w-auto">
                 <label className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider block mb-1">
-                  {a.candidateNameLabel || 'Імʼя кандидата для скоркарду'}
+                  {a.candidateNameLabel || a.nameLabel}
                 </label>
                 <input
                   type="text"
                   value={candidateName}
                   onChange={(e) => setCandidateName(e.target.value)}
-                  placeholder="Senior Dev"
+                  placeholder={ui.defaultCandidateFallback}
                   className="bg-[#050507] border border-white/15 px-3 py-1.5 rounded-xl text-white font-mono text-sm focus:outline-none focus:border-red-500/50 focus:ring-1 focus:ring-red-500/20 w-full sm:w-64"
                 />
               </div>
 
               <div className="w-full sm:w-auto">
                 <label className="text-[11px] font-mono text-zinc-400 uppercase tracking-wider block mb-1">
-                  {a.levelLabel || 'Рівень оцінювання'}
+                  {a.levelLabel || a.step2LevelLabel}
                 </label>
                 <div className="flex gap-1.5">
                   {levels.map((lvl) => (
@@ -784,7 +876,7 @@ export function ArenaViewUpgraded() {
             {setupMode === 'presets' && (
               <div className="space-y-4">
                 <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-zinc-400">
-                  {a.selectTrackHeading || 'Оберіть спеціалізацію для проходження арени:'}
+                  {a.selectTrackHeading || a.step1TrackLabel}
                 </h3>
                 <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-3">
                   {ALL_TRACKS.map((track) => (
@@ -826,7 +918,7 @@ export function ArenaViewUpgraded() {
                     disabled={isLoading}
                     className="py-3 px-8 rounded-2xl bg-white hover:bg-zinc-200 text-black font-black text-sm font-mono shadow-[0_0_30px_rgba(255,255,255,0.3)] transition-all flex items-center gap-2.5 cursor-pointer active:scale-95 disabled:opacity-50"
                   >
-                    <span>{isLoading ? (a.startingArena || 'Формування 6 запитань...') : (a.startArenaButton || 'Увійти в Арену →')}</span>
+                    <span>{isLoading ? (a.startingArena || a.generatingQuestions) : (a.startArenaButton || a.startBtn)}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -838,7 +930,7 @@ export function ArenaViewUpgraded() {
               <div className="spatial-glass-window p-6 rounded-3xl bg-white/[0.03] border border-white/[0.12] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)] space-y-4">
                 <div className="flex items-center justify-between">
                   <h3 className="text-xs font-mono font-bold uppercase tracking-wider text-zinc-300">
-                    {a.vacancyHeading || 'Вставте текст вакансії або перелік вимог:'}
+                    {a.vacancyHeading || ui.vacancyPlaceholder}
                   </h3>
                   <div className="flex gap-2">
                     {SAMPLE_VACANCIES.map((v, i) => (
@@ -858,7 +950,7 @@ export function ArenaViewUpgraded() {
                   rows={8}
                   value={vacancyText}
                   onChange={(e) => setVacancyText(e.target.value)}
-                  placeholder="Вставте опис вакансії (Senior Backend Engineer, React 19, Kafka, Highload)..."
+                  placeholder={ui.vacancyPlaceholder}
                   className="w-full p-4 rounded-2xl bg-black border border-white/15 focus:border-white/40 text-white font-mono text-xs focus:outline-none transition-colors leading-relaxed resize-none"
                 />
 
@@ -869,7 +961,7 @@ export function ArenaViewUpgraded() {
                     disabled={isLoading || !vacancyText.trim()}
                     className="py-3 px-8 rounded-2xl bg-white hover:bg-zinc-200 text-black font-black text-sm font-mono shadow-[0_0_30px_rgba(255,255,255,0.3)] transition-all flex items-center gap-2.5 cursor-pointer active:scale-95 disabled:opacity-50"
                   >
-                    <span>{isLoading ? 'Аналіз вакансії через Gemini...' : 'Калібрувати арену за вакансією →'}</span>
+                    <span>{isLoading ? ui.vacancyAnalyzing : ui.calibrateVacancyBtn}</span>
                     <ArrowRight className="w-4 h-4" />
                   </button>
                 </div>
@@ -887,7 +979,7 @@ export function ArenaViewUpgraded() {
             <div className="spatial-glass-window flex items-center justify-between p-4 rounded-2xl bg-white/[0.03] border border-white/[0.12] shadow-[inset_0_1px_0_0_rgba(255,255,255,0.12)]">
               <div className="flex items-center gap-2">
                 <span className="text-xs font-mono font-bold px-2.5 py-1 rounded-lg bg-white/10 text-white">
-                  Раунд {currentIndex + 1} з {questions.length}
+                  {ui.roundCounter(currentIndex + 1, questions.length)}
                 </span>
                 {activeQuestion.isArchitectureCase && (
                   <span className="text-[11px] font-mono font-bold px-2 py-0.5 rounded-md bg-amber-500/20 text-amber-300 border border-amber-500/30">
@@ -899,12 +991,12 @@ export function ArenaViewUpgraded() {
               <div className="flex items-center gap-4 text-xs font-mono">
                 <div className="flex items-center gap-1.5 text-zinc-400">
                   <Clock className="w-3.5 h-3.5 text-zinc-500" />
-                  <span>Час відповіді:</span>
+                  <span>{ui.answerTimeLabel}</span>
                   <span className="text-white font-bold">{formatTime(questionTimer)}</span>
                 </div>
                 <div className="text-zinc-600 hidden sm:inline">•</div>
                 <div className="hidden sm:flex items-center gap-1 text-zinc-500">
-                  <span>Всього:</span>
+                  <span>{ui.totalTimeLabel}</span>
                   <span>{formatTime(totalTimer)}</span>
                 </div>
               </div>
@@ -924,10 +1016,10 @@ export function ArenaViewUpgraded() {
                       type="button"
                       onClick={() => stopSpeaking()}
                       className="px-4 py-2 rounded-xl bg-gradient-to-r from-amber-500 to-amber-600 hover:from-amber-400 hover:to-amber-500 text-black font-mono font-bold text-xs flex items-center gap-2 shadow-[0_0_20px_rgba(245,158,11,0.35)] transition-all cursor-pointer active:scale-95 animate-pulse"
-                      title="Пропустити озвучку та перейти до відповіді"
+                      title={ui.skipVoiceTooltip}
                     >
                       <Zap className="w-3.5 h-3.5 fill-black" />
-                      <span>Пропустити озвучку → Відповідати</span>
+                      <span>{ui.skipVoiceBtn}</span>
                     </button>
                   ) : (
                     <button
@@ -937,7 +1029,7 @@ export function ArenaViewUpgraded() {
                       className="px-3 py-1.5 rounded-xl border text-xs font-mono font-medium flex items-center gap-2 transition-all cursor-pointer bg-white/5 hover:bg-white/10 text-zinc-300 hover:text-white border-white/10"
                     >
                       <Volume2 className="w-3.5 h-3.5 text-zinc-300" />
-                      <span>Озвучити знову</span>
+                      <span>{ui.replayAudioBtn}</span>
                     </button>
                   )}
                 </div>
@@ -946,7 +1038,7 @@ export function ArenaViewUpgraded() {
               {/* Badges */}
               <div className="flex items-center gap-2 mb-3">
                 <span className="text-xs font-mono px-3 py-1 rounded-full bg-white/5 border border-white/10 text-zinc-300">
-                  Тема: <strong className="text-white">{activeQuestion.topic}</strong>
+                  {ui.topicPrefix} <strong className="text-white">{activeQuestion.topic}</strong>
                 </span>
                 <span className="text-xs font-mono px-3 py-1 rounded-full bg-white/10 border border-white/10 text-zinc-200">
                   {activeQuestion.difficulty}
@@ -963,7 +1055,7 @@ export function ArenaViewUpgraded() {
                 <div className="mt-4">
                   {showHint ? (
                     <div className="p-3.5 rounded-xl bg-white/5 text-xs font-mono text-zinc-300 border border-white/10 leading-relaxed animate-in fade-in duration-200">
-                      💡 <strong>Інженерний фокус:</strong> {activeQuestion.contextHint}
+                      💡 <strong>{ui.engineeringFocusPrefix}</strong> {activeQuestion.contextHint}
                     </div>
                   ) : (
                     <button
@@ -971,7 +1063,7 @@ export function ArenaViewUpgraded() {
                       onClick={() => setShowHint(true)}
                       className="text-xs font-mono text-zinc-400 hover:text-white transition-colors cursor-pointer flex items-center gap-1.5"
                     >
-                      <span>💡 Показати фокус відповіді</span>
+                      <span>{ui.showFocusHint}</span>
                     </button>
                   )}
                 </div>
@@ -982,11 +1074,12 @@ export function ArenaViewUpgraded() {
             <div className="flex flex-col gap-3">
               <div className="flex items-center justify-between text-xs font-mono text-zinc-400">
                 <div className="flex items-center gap-2">
-                  <span>Ваша відповідь:</span>
+                  <span>{ui.yourAnswerLabel}</span>
                   <span className="text-zinc-600">•</span>
                   <span className="text-zinc-500 flex items-center gap-1">
                     <Keyboard className="w-3 h-3 text-zinc-400" />
-                    <span className="text-zinc-300 font-bold">Space</span> — мікрофон, <span className="text-zinc-300 font-bold">Ctrl+Enter</span> — відправити
+                    <span className="text-zinc-300 font-bold">{ui.hotkeySpace}</span> — {ui.hotkeyMic}{' '}
+                    <span className="text-zinc-300 font-bold">{ui.hotkeyCtrlEnter}</span> — {ui.hotkeySubmit}
                   </span>
                 </div>
 
@@ -1002,12 +1095,12 @@ export function ArenaViewUpgraded() {
                   {isListeningVoice ? (
                     <>
                       <MicOff className="w-3.5 h-3.5 text-rose-400" />
-                      <span>Зупинити мікрофон</span>
+                      <span>{ui.stopMicBtn}</span>
                     </>
                   ) : (
                     <>
                       <Mic className="w-3.5 h-3.5 text-zinc-300" />
-                      <span>Голосове введення (Space)</span>
+                      <span>{ui.voiceInputBtn}</span>
                     </>
                   )}
                 </button>
@@ -1025,7 +1118,7 @@ export function ArenaViewUpgraded() {
                     }
                   }
                 }}
-                placeholder="Сформулюйте вашу відповідь, торкаючись архітектурних компромісів, надійності, складності та практичних кейсів..."
+                placeholder={ui.battleAnswerPlaceholder}
                 className="w-full p-4 rounded-2xl bg-zinc-950/90 border border-white/15 focus:border-white/50 focus:ring-1 focus:ring-white/20 text-white font-sans text-sm focus:outline-none transition-colors leading-relaxed resize-none shadow-inner"
               />
 
@@ -1037,7 +1130,7 @@ export function ArenaViewUpgraded() {
                   className="text-xs font-mono text-zinc-500 hover:text-zinc-300 transition-colors cursor-pointer flex items-center gap-1.5"
                 >
                   <FastForward className="w-3.5 h-3.5" />
-                  <span>Пропустити раунд</span>
+                  <span>{ui.skipRoundBtn}</span>
                 </button>
 
                 <button
@@ -1048,7 +1141,7 @@ export function ArenaViewUpgraded() {
                 >
                   <Send className="w-3.5 h-3.5 fill-black" />
                   <span>
-                    {isEvaluating ? 'Оцінка відповіді через AI...' : 'Відповісти на арені (Ctrl+Enter)'}
+                    {isEvaluating ? ui.evaluatingBtn : ui.submitArenaBtn}
                   </span>
                 </button>
               </div>
@@ -1080,13 +1173,13 @@ export function ArenaViewUpgraded() {
             <div className="text-center mb-6">
               <div className="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-red-500/15 border border-red-500/30 text-red-200 text-xs font-mono font-bold uppercase tracking-wider mb-2">
                 <Award className="w-4 h-4 text-red-400" />
-                <span>Атестацію завершено</span>
+                <span>{ui.assessmentFinishedBadge}</span>
               </div>
               <h1 className="text-3xl font-black gb-crimson-display tracking-tight">
-                Ваш 3D Hologram Scorecard
+                {ui.scorecardReadyTitle}
               </h1>
               <p className="text-xs text-zinc-400 mt-1">
-                Голографічний бейдж верифікації готовий до поширення в LinkedIn або додавання до CV
+                {ui.scorecardReadyDesc}
               </p>
             </div>
 
@@ -1106,14 +1199,14 @@ export function ArenaViewUpgraded() {
                 className="py-3 px-6 rounded-2xl bg-white/10 hover:bg-white/15 text-white font-mono text-xs border border-white/15 transition-all flex items-center gap-2 cursor-pointer active:scale-95"
               >
                 <RotateCcw className="w-4 h-4" />
-                <span>Пройти ще раз</span>
+                <span>{ui.retryArenaBtn}</span>
               </button>
               <Link
                 href="/interview"
                 className="py-3 px-6 rounded-2xl bg-white hover:bg-zinc-200 text-black font-black font-mono text-xs shadow-lg transition-all flex items-center gap-2 active:scale-95"
               >
                 <Sparkles className="w-4 h-4 fill-black" />
-                <span>Увійти в Live Copilot</span>
+                <span>{ui.enterLiveCopilotBtn}</span>
               </Link>
             </div>
           </div>

@@ -1050,6 +1050,281 @@ export const ARENA_I18N: Record<SupportedLocale, ArenaI18n> = {
   },
 };
 
+export interface ArenaUiI18n {
+  vacancyEmptyWarning: string;
+  vacancyGenerateError: string;
+  skippedCandidateAnswer: string;
+  skipEvalError: string;
+  voiceSetupTooltip: string;
+  muteTooltip: string;
+  unmuteTooltip: string;
+  vacancyPlaceholder: string;
+  vacancyAnalyzing: string;
+  calibrateVacancyBtn: string;
+  roundCounter: (current: number, total: number) => string;
+  answerTimeLabel: string;
+  totalTimeLabel: string;
+  skipVoiceTooltip: string;
+  skipVoiceBtn: string;
+  replayAudioBtn: string;
+  topicPrefix: string;
+  engineeringFocusPrefix: string;
+  showFocusHint: string;
+  yourAnswerLabel: string;
+  hotkeySpace: string;
+  hotkeyMic: string;
+  hotkeyCtrlEnter: string;
+  hotkeySubmit: string;
+  stopMicBtn: string;
+  voiceInputBtn: string;
+  battleAnswerPlaceholder: string;
+  skipRoundBtn: string;
+  evaluatingBtn: string;
+  submitArenaBtn: string;
+  assessmentFinishedBadge: string;
+  scorecardReadyTitle: string;
+  scorecardReadyDesc: string;
+  retryArenaBtn: string;
+  enterLiveCopilotBtn: string;
+  defaultCandidateFallback: string;
+  copiedToast: string;
+  copyLabel: string;
+  copiedLabel: string;
+  copyAllLabel: string;
+  trapDefendedToast: string;
+  trapTriggeredToast: string;
+  trapEvalErrorToast: string;
+  defaultPillars: [string, string, string];
+  roundVerdict: (curr: number, total: number) => string;
+  metrics: {
+    accuracy: string;
+    architecture: string;
+    speed: string;
+    communication: string;
+    resilience: string;
+  };
+  questionAskedLabel: string;
+  tabReview: string;
+  tabBenchmark: string;
+  sideBySideOn: string;
+  sideBySideOff: string;
+  yourSpokenAnswer: string;
+  silentCandidate: string;
+  whatWorked: string;
+  weakSpots: string;
+  idealBenchmarkTitle: string;
+  phase1HookTitle: string;
+  listenHookTooltip: string;
+  phase2PillarsTitle: string;
+  phase3ProductionTitle: string;
+  trapTitle: string;
+  trapDesc: string;
+  hideTrapBtn: string;
+  fireTrapBtn: string;
+  trapQuestionLabel: string;
+  probingTargetLabel: string;
+  defenseInputLabel: string;
+  defensePlaceholder: string;
+  defenseShortcutHint: string;
+  testingDefense: string;
+  defendTrapBtn: string;
+  recommendedCounterLabel: string;
+  nextRoundProceed: string;
+  generateScorecardProceed: string;
+}
+
+const EN_ARENA_UI: ArenaUiI18n = {
+  vacancyEmptyWarning: 'Please paste a job description or requirements first.',
+  vacancyGenerateError: 'Failed to generate arena session from job description.',
+  skippedCandidateAnswer: 'Candidate skipped this question (no answer provided).',
+  skipEvalError: 'Failed to evaluate skipped round.',
+  voiceSetupTooltip: 'Configure AI interviewer voice',
+  muteTooltip: 'Unmute audio',
+  unmuteTooltip: 'Mute audio',
+  vacancyPlaceholder: 'Paste job description (Senior Backend Engineer, React 19, Kafka, Highload)...',
+  vacancyAnalyzing: 'Analyzing vacancy via Gemini...',
+  calibrateVacancyBtn: 'Calibrate arena to vacancy →',
+  roundCounter: (curr, total) => `Round ${curr} of ${total}`,
+  answerTimeLabel: 'Answer time:',
+  totalTimeLabel: 'Total:',
+  skipVoiceTooltip: 'Skip voice narration and answer now',
+  skipVoiceBtn: 'Skip Narration → Answer',
+  replayAudioBtn: 'Replay Question',
+  topicPrefix: 'Topic:',
+  engineeringFocusPrefix: 'Engineering Focus:',
+  showFocusHint: '💡 Show answer focus',
+  yourAnswerLabel: 'Your Answer:',
+  hotkeySpace: 'Space',
+  hotkeyMic: 'microphone,',
+  hotkeyCtrlEnter: 'Ctrl+Enter',
+  hotkeySubmit: 'submit',
+  stopMicBtn: 'Stop Microphone',
+  voiceInputBtn: 'Voice Input (Space)',
+  battleAnswerPlaceholder: 'Structure your answer covering architectural trade-offs, reliability, complexity, and real production cases...',
+  skipRoundBtn: 'Skip round',
+  evaluatingBtn: 'Evaluating answer via AI...',
+  submitArenaBtn: 'Submit Answer (Ctrl+Enter)',
+  assessmentFinishedBadge: 'Assessment Complete',
+  scorecardReadyTitle: 'Your 3D Hologram Scorecard',
+  scorecardReadyDesc: 'Verified holographic badge ready to share on LinkedIn or attach to your CV',
+  retryArenaBtn: 'Take Another Run',
+  enterLiveCopilotBtn: 'Open Live Copilot',
+  defaultCandidateFallback: 'Candidate',
+  copiedToast: 'Copied',
+  copyLabel: 'Copy',
+  copiedLabel: 'Copied',
+  copyAllLabel: 'Copy all',
+  trapDefendedToast: '🎯 Trap successfully defended!',
+  trapTriggeredToast: 'Trap triggered — review the counter-defense below',
+  trapEvalErrorToast: 'Failed to evaluate defense',
+  defaultPillars: [
+    'Architectural invariant and system reliability',
+    'Thread/event-loop safety and memory optimization',
+    'Failure handling with exponential backoff retries and jitter',
+  ],
+  roundVerdict: (curr, total) => `Round Verdict ${curr} of ${total}`,
+  metrics: {
+    accuracy: 'Accuracy',
+    architecture: 'Architecture',
+    speed: 'Speed',
+    communication: 'Communication',
+    resilience: 'Resilience',
+  },
+  questionAskedLabel: 'Question asked:',
+  tabReview: '1. Your Answer',
+  tabBenchmark: '2. Senior Benchmark',
+  sideBySideOn: 'Side-by-Side ON',
+  sideBySideOff: 'Side-by-Side',
+  yourSpokenAnswer: 'Your Spoken Answer',
+  silentCandidate: '(No answer provided or candidate skipped)',
+  whatWorked: 'What Worked',
+  weakSpots: 'Weak Spots',
+  idealBenchmarkTitle: 'Ideal 3-Phase Senior Answer',
+  phase1HookTitle: 'Phase 1: Spoken Opener (Hook)',
+  listenHookTooltip: 'Listen to how this sounds out loud',
+  phase2PillarsTitle: 'Phase 2: 3 Core Architectural Anchors',
+  phase3ProductionTitle: 'Phase 3: Production Example / Code',
+  trapTitle: 'Stress Drill: Follow-Up Trap',
+  trapDesc: 'Test your composure under pressure against the toughest interviewer follow-up.',
+  hideTrapBtn: 'Hide Trap',
+  fireTrapBtn: '🎯 Fire Trap Drill',
+  trapQuestionLabel: 'Interviewer Follow-Up Trap:',
+  probingTargetLabel: 'Probing target:',
+  defenseInputLabel: 'State your architectural defense:',
+  defensePlaceholder: 'Explain how invariants hold under failure (idempotency, transactional outbox, timeouts)...',
+  defenseShortcutHint: 'Ctrl + Enter to submit quickly',
+  testingDefense: 'Evaluating defense...',
+  defendTrapBtn: 'Defend Trap',
+  recommendedCounterLabel: 'Staff Engineer Counter-Defense:',
+  nextRoundProceed: 'Next Round →',
+  generateScorecardProceed: 'Generate 3D Scorecard →',
+};
+
+const UA_ARENA_UI: ArenaUiI18n = {
+  vacancyEmptyWarning: 'Будь ласка, вставте текст вакансії або вимоги.',
+  vacancyGenerateError: 'Помилка генерації арени за вакансією.',
+  skippedCandidateAnswer: 'Кандидат пропустив запитання (відповіді не надано).',
+  skipEvalError: 'Помилка оцінки пропущеного питання.',
+  voiceSetupTooltip: 'Налаштувати ШІ-голос інтервʼюера',
+  muteTooltip: 'Увімкнути звук',
+  unmuteTooltip: 'Вимкнути звук',
+  vacancyPlaceholder: 'Вставте опис вакансії (Senior Backend Engineer, React 19, Kafka, Highload)...',
+  vacancyAnalyzing: 'Аналіз вакансії через Gemini...',
+  calibrateVacancyBtn: 'Калібрувати арену за вакансією →',
+  roundCounter: (curr, total) => `Раунд ${curr} з ${total}`,
+  answerTimeLabel: 'Час відповіді:',
+  totalTimeLabel: 'Всього:',
+  skipVoiceTooltip: 'Пропустити озвучку та перейти до відповіді',
+  skipVoiceBtn: 'Пропустити озвучку → Відповідати',
+  replayAudioBtn: 'Озвучити знову',
+  topicPrefix: 'Тема:',
+  engineeringFocusPrefix: 'Інженерний фокус:',
+  showFocusHint: '💡 Показати фокус відповіді',
+  yourAnswerLabel: 'Ваша відповідь:',
+  hotkeySpace: 'Space',
+  hotkeyMic: 'мікрофон,',
+  hotkeyCtrlEnter: 'Ctrl+Enter',
+  hotkeySubmit: 'відправити',
+  stopMicBtn: 'Зупинити мікрофон',
+  voiceInputBtn: 'Голосове введення (Space)',
+  battleAnswerPlaceholder: 'Сформулюйте вашу відповідь, торкаючись архітектурних компромісів, надійності, складності та практичних кейсів...',
+  skipRoundBtn: 'Пропустити раунд',
+  evaluatingBtn: 'Оцінка відповіді через AI...',
+  submitArenaBtn: 'Відповісти на арені (Ctrl+Enter)',
+  assessmentFinishedBadge: 'Атестацію завершено',
+  scorecardReadyTitle: 'Ваш 3D Hologram Scorecard',
+  scorecardReadyDesc: 'Голографічний бейдж верифікації готовий до поширення в LinkedIn або додавання до CV',
+  retryArenaBtn: 'Пройти ще раз',
+  enterLiveCopilotBtn: 'Увійти в Live Copilot',
+  defaultCandidateFallback: 'Кандидат',
+  copiedToast: 'Скопійовано',
+  copyLabel: 'Копіювати',
+  copiedLabel: 'Скопійовано',
+  copyAllLabel: 'Копіювати все',
+  trapDefendedToast: '🎯 Пастку успішно відбито!',
+  trapTriggeredToast: 'Пастка спрацювала — перегляньте контр-відповідь',
+  trapEvalErrorToast: 'Помилка перевірки захисту',
+  defaultPillars: [
+    'Архітектурний інваріант та надійність',
+    'Запобігання блокуванню потоку та оптимізація пам’яті',
+    'Обробка відмов та експоненційні ретраї з jitter',
+  ],
+  roundVerdict: (curr, total) => `Вердикт за раунд ${curr} з ${total}`,
+  metrics: {
+    accuracy: 'Точність',
+    architecture: 'Архітектура',
+    speed: 'Швидкість',
+    communication: 'Комунікація',
+    resilience: 'Стійкість',
+  },
+  questionAskedLabel: 'Запитання раунду:',
+  tabReview: '1. Аналіз відповіді',
+  tabBenchmark: '2. Senior-еталон (3 фази)',
+  sideBySideOn: 'Порівняння пліч-о-пліч',
+  sideBySideOff: 'Пліч-о-пліч',
+  yourSpokenAnswer: 'Ваша озвучена відповідь',
+  silentCandidate: '(Відповідь була порожньою або кандидат промовчав)',
+  whatWorked: 'Що спрацювало',
+  weakSpots: 'Зони росту',
+  idealBenchmarkTitle: 'Еталонна 3-фазна Senior відповідь',
+  phase1HookTitle: 'Фаза 1: Перша фраза вголос (Hook)',
+  listenHookTooltip: 'Послухати як звучить вголос',
+  phase2PillarsTitle: 'Фаза 2: 3 Ключові архітектурні якорі',
+  phase3ProductionTitle: 'Фаза 3: Продакшен-приклад / Код',
+  trapTitle: 'Стрес-тренажер: Перевірка на пастку',
+  trapDesc: 'Перевірте вашу стійкість під тиском проти найскладнішого follow-up запитання інтервʼюера.',
+  hideTrapBtn: 'Згорнути пастку',
+  fireTrapBtn: '🎯 Перевірка на пастку',
+  trapQuestionLabel: 'Каверзне Follow-Up питання інтервʼюера:',
+  probingTargetLabel: 'Фокус перевірки:',
+  defenseInputLabel: 'Сформулюйте вашу лінію захисту:',
+  defensePlaceholder: 'Поясніть, як система збереже узгодженість при збої (напр. ідемпотентність, Transactional Outbox, тайм-аути)...',
+  defenseShortcutHint: 'Ctrl + Enter для швидкої відправки',
+  testingDefense: 'Перевірка захисту...',
+  defendTrapBtn: 'Відбити пастку',
+  recommendedCounterLabel: 'Рекомендований контр-аргумент Staff-інженера:',
+  nextRoundProceed: 'Наступний раунд →',
+  generateScorecardProceed: 'Згенерувати 3D Скоркард →',
+};
+
+export const ARENA_UI_I18N: Record<SupportedLocale, ArenaUiI18n> = {
+  ua: UA_ARENA_UI,
+  en: EN_ARENA_UI,
+  pl: EN_ARENA_UI,
+  de: EN_ARENA_UI,
+  fr: EN_ARENA_UI,
+  es: EN_ARENA_UI,
+  pt: EN_ARENA_UI,
+  it: EN_ARENA_UI,
+  cs: EN_ARENA_UI,
+  nl: EN_ARENA_UI,
+};
+
+export function getArenaUiTranslations(locale: string): ArenaUiI18n {
+  if (locale === 'uk' || locale === 'ua') return ARENA_UI_I18N.ua;
+  return ARENA_UI_I18N[locale as SupportedLocale] || ARENA_UI_I18N.en;
+}
+
 export function getArenaTranslations(locale: SupportedLocale): ArenaI18n {
   return ARENA_I18N[locale] || ARENA_I18N.en;
 }

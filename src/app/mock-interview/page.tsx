@@ -21,9 +21,7 @@ export default async function MockInterviewPage() {
   if (!can(effectivePlan, 'mock_interview')) {
     return (
       <PaywallCard
-        title="AI Mock-Интервью доступно на Pro"
-        description="Реалистичная симуляция технического собеседования с голосовым AI-интервьюером, разбором ответов и 3D Scorecard доступна только на тарифах Pro и Lifetime."
-        badge="PRO ARENA LOCKED"
+        variant="arena"
         isAuthenticated={true}
       />
     );

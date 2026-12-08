@@ -59,19 +59,22 @@ export async function POST(req: NextRequest) {
       sessionUser = await getSessionUser(bearerToken);
     }
 
-    if (sessionUser?.isBanned) {
+    if (!sessionUser) {
+      return NextResponse.json(
+        { error: 'Authentication required', code: 'AUTH_REQUIRED' },
+        { status: 401 },
+      );
+    }
+
+    if (sessionUser.isBanned) {
       return NextResponse.json(
         { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
         { status: 403 },
       );
     }
 
-    const userId =
-      sessionUser?.id || `guest_${Date.now().toString(36)}`;
-    const email =
-      sessionUser?.email ||
-      parsed.data.email?.trim().toLowerCase() ||
-      `guest_${Date.now().toString(36)}@ghostboard.pro`;
+    const userId = sessionUser.id;
+    const email = sessionUser.email;
 
     // Prevent open-redirect: accept success/cancel URLs only if canonical origin matches
     const origin = getAppBaseUrl(req);

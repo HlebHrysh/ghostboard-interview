@@ -9,6 +9,10 @@ import {
   invalidateSessionUserCache,
 } from '@/lib/serverDb';
 import { validateStrictSameOrigin, checkRateLimit } from '@/lib/rateLimit';
+import { extractSessionToken } from '@/lib/devGuard';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'authPassword' });
 
 export async function POST(req: NextRequest) {
   try {
@@ -21,9 +25,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Rate limit exceeded', code: 'RATE_LIMITED' }, { status: 429 });
     }
 
-    const token =
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+    const token = extractSessionToken(req);
 
     const sessionUser = token ? await getSessionUser(token) : null;
     if (!sessionUser) {
@@ -69,6 +71,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ success: true, message: 'Password updated successfully', revokedSessions });
   } catch (err: unknown) {
-    return NextResponse.json({ error: (err as { message?: string })?.message || 'Server error', code: 'SERVER_ERROR' }, { status: 500 });
+    log.error('Password change failed', undefined, err);
+    return NextResponse.json({ error: 'Server error', code: 'SERVER_ERROR' }, { status: 500 });
   }
 }

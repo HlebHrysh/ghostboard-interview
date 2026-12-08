@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getSessionUser, getUserSessions, incrementUserTrialQuestions } from '@/lib/serverDb';
+import { consumeUserTrialQuestion, getSessionUser, getUserSessions } from '@/lib/serverDb';
 import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
 import { checkRateLimit } from '@/lib/rateLimit';
 import { resolveEffectivePlan } from '@/lib/devGuard';
 import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'analyticsRadar' });
 
 export const dynamic = 'force-dynamic';
 
@@ -104,7 +107,17 @@ ${qaContext}
 }`;
 
     if (!isPro) {
-      await incrementUserTrialQuestions(user.id).catch(() => {});
+      const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+      if (!trial.allowed) {
+        return NextResponse.json(
+          {
+            error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Please upgrade to Pro or Lifetime Plan.`,
+            code: 'TRIAL_LIMIT_REACHED',
+            requiresPro: true,
+          },
+          { status: 403 }
+        );
+      }
     }
 
     const result = await callGeminiWithFallback({
@@ -143,7 +156,7 @@ ${qaContext}
     });
 
   } catch (error: unknown) {
-    console.error('Analytics Radar Error:', error);
-    return NextResponse.json({ error: (error as { message?: string })?.message || 'Internal error' }, { status: 500 });
+    log.error('Analytics Radar Error', undefined, error);
+    return NextResponse.json({ error: 'Internal error' }, { status: 500 });
   }
 }

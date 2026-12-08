@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import Link from "next/link";
 import { motion } from "framer-motion";
 import {
@@ -12,8 +12,10 @@ import {
   Infinity as InfinityIcon,
   ShieldCheck,
   Sparkles,
+  XCircle,
   Zap,
 } from "lucide-react";
+import { toast } from "sonner";
 import type { SupportedLocale } from "@/lib/i18n";
 
 export interface BillingStatusData {
@@ -37,6 +39,7 @@ interface SubscriptionStatusCardProps {
   plan?: string;
   locale: SupportedLocale;
   onManageBilling?: () => Promise<void> | void;
+  onStatusChange?: (nextPlan: string) => void;
   compact?: boolean;
   showManageProfileLink?: boolean;
 }
@@ -66,40 +69,78 @@ export function SubscriptionStatusCard({
   plan: propPlan = "free",
   locale,
   onManageBilling,
+  onStatusChange,
   compact = false,
   showManageProfileLink = false,
 }: SubscriptionStatusCardProps) {
   const isUa = locale === "ua";
   const [status, setStatus] = useState<BillingStatusData | null>(null);
   const [managing, setManaging] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [canceling, setCanceling] = useState(false);
+
+  const loadBillingStatus = useCallback(async (signal?: AbortSignal) => {
+    const res = await fetch("/api/billing/status", {
+      cache: "no-store",
+      signal,
+    });
+    if (!res.ok) return null;
+    const data = (await res.json()) as BillingStatusData;
+    setStatus(data);
+    try {
+      if (data.authenticated && data.plan) {
+        localStorage.setItem("ghostboard_plan", data.plan);
+      }
+    } catch {
+      // Ignore storage error in restricted modes
+    }
+    return data;
+  }, []);
 
   useEffect(() => {
-    let active = true;
     const controller = new AbortController();
-    fetch("/api/billing/status", {
-      cache: "no-store",
-      signal: controller.signal,
-    })
-      .then((res) => (res.ok ? res.json() : null))
-      .then((data: BillingStatusData | null) => {
-        if (!active || !data) return;
-        setStatus(data);
-        try {
-          if (data.authenticated && data.plan) {
-            localStorage.setItem("ghostboard_plan", data.plan);
-          }
-        } catch {
-          // Ignore storage error in restricted modes
-        }
-      })
-      .catch(() => {
-        // Fallback to propPlan seamlessly
-      });
+    void loadBillingStatus(controller.signal).catch(() => {
+      // Fallback to propPlan seamlessly
+    });
     return () => {
-      active = false;
       controller.abort();
     };
-  }, []);
+  }, [loadBillingStatus]);
+
+  const handleCancelSubscription = async () => {
+    setCanceling(true);
+    try {
+      const res = await fetch("/api/billing/cancel", {
+        method: "POST",
+        credentials: "same-origin",
+      });
+      const data = (await res.json().catch(() => ({}))) as { error?: string; message?: string };
+      if (!res.ok) {
+        toast.error(
+          data.error ||
+            (isUa ? "Не вдалося скасувати підписку" : "Failed to cancel subscription")
+        );
+        return;
+      }
+      setConfirmCancel(false);
+      toast.success(
+        data.message ||
+          (isUa
+            ? "Автопролонгацію підписки скасовано."
+            : "Subscription auto-renewal cancelled.")
+      );
+      const refreshed = await loadBillingStatus().catch(() => null);
+      if (refreshed?.plan) {
+        onStatusChange?.(refreshed.plan);
+      } else {
+        onStatusChange?.("free");
+      }
+    } catch {
+      toast.error(isUa ? "Помилка мережі при скасуванні" : "Network error while cancelling");
+    } finally {
+      setCanceling(false);
+    }
+  };
 
   const effectivePlan = (
     status?.authenticated ? status.plan : propPlan || status?.plan || "free"
@@ -345,23 +386,37 @@ export function SubscriptionStatusCard({
           )}
 
           {isPaid ? (
-            <button
-              type="button"
-              onClick={handleManageClick}
-              disabled={managing}
-              className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/[0.08] px-4 py-2 text-xs font-mono font-semibold text-white hover:bg-white/[0.14] transition-all cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
-            >
-              <span>
-                {managing
-                  ? isUa
-                    ? "Відкриваємо..."
-                    : "Opening..."
-                  : isUa
-                  ? "Керувати підпискою"
-                  : "Manage Subscription"}
-              </span>
-              <ArrowRight className="w-3.5 h-3.5" />
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={handleManageClick}
+                disabled={managing || canceling}
+                className="inline-flex items-center gap-2 rounded-xl border border-white/20 bg-white/[0.08] px-4 py-2 text-xs font-mono font-semibold text-white hover:bg-white/[0.14] transition-all cursor-pointer disabled:opacity-60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-white"
+              >
+                <span>
+                  {managing
+                    ? isUa
+                      ? "Відкриваємо..."
+                      : "Opening..."
+                    : isUa
+                    ? "Керувати підпискою"
+                    : "Manage Subscription"}
+                </span>
+                <ArrowRight className="w-3.5 h-3.5" />
+              </button>
+
+              {isPro && !isLifetime && !confirmCancel && (
+                <button
+                  type="button"
+                  onClick={() => setConfirmCancel(true)}
+                  disabled={canceling}
+                  className="inline-flex items-center gap-1.5 rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2 text-xs font-mono font-medium text-rose-200 hover:bg-rose-500/20 transition-colors cursor-pointer disabled:opacity-50"
+                >
+                  <XCircle className="w-3.5 h-3.5 text-rose-400" />
+                  <span>{isUa ? "Скасувати підписку" : "Cancel Subscription"}</span>
+                </button>
+              )}
+            </>
           ) : (
             <Link
               href="/pricing"
@@ -373,6 +428,44 @@ export function SubscriptionStatusCard({
           )}
         </div>
       </div>
+
+      {isPro && !isLifetime && confirmCancel && (
+        <div
+          role="alertdialog"
+          aria-label={isUa ? "Підтвердження скасування підписки" : "Confirm subscription cancellation"}
+          className="relative mt-4 rounded-2xl border border-rose-500/30 bg-rose-950/30 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3"
+        >
+          <p className="text-xs text-rose-100 leading-relaxed">
+            {isUa
+              ? "Ви впевнені, що хочете скасувати підписку? Поточний оплачений період залишиться активним до завершення."
+              : "Cancel your recurring Pro subscription? You will retain Pro access until the current billing period ends."}
+          </p>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setConfirmCancel(false)}
+              disabled={canceling}
+              className="px-3 py-1.5 rounded-xl border border-white/15 bg-white/[0.05] text-xs font-mono text-zinc-200 hover:bg-white/10 cursor-pointer"
+            >
+              {isUa ? "Залишити" : "Keep Pro"}
+            </button>
+            <button
+              type="button"
+              onClick={() => void handleCancelSubscription()}
+              disabled={canceling}
+              className="px-3.5 py-1.5 rounded-xl bg-rose-600 hover:bg-rose-500 text-xs font-mono font-bold text-white cursor-pointer disabled:opacity-50"
+            >
+              {canceling
+                ? isUa
+                  ? "Скасування..."
+                  : "Cancelling..."
+                : isUa
+                ? "Підтвердити скасування"
+                : "Confirm Cancel"}
+            </button>
+          </div>
+        </div>
+      )}
     </motion.section>
   );
 }

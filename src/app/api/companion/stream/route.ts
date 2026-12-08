@@ -1,8 +1,10 @@
 import { NextRequest } from 'next/server';
 import { syncStore, isRedisSyncConfigured } from '@/lib/interviewSyncStore';
-import { getSessionUser } from '@/lib/serverDb';
+import { consumeUserTrialQuestion, getSessionUser } from '@/lib/serverDb';
 import { consumeOneTimeCode } from '@/lib/oneTimeCodeStore';
 import { checkRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
+import { extractSessionToken, resolveEffectivePlan } from '@/lib/devGuard';
+import { FREE_TRIAL_QUESTIONS } from '@/lib/billing/plans';
 import { applyCompanionModifier, isCompanionModifierAction } from '../modifierHelper';
 
 export const dynamic = 'force-dynamic';
@@ -276,6 +278,23 @@ export async function POST(req: NextRequest) {
     } else if (action === 'SELECT_QA' && activeId) {
       await syncStore.setActiveId(activeId, userId);
     } else if (isCompanionModifierAction(action)) {
+      const effectivePlan = resolveEffectivePlan(user);
+      const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
+      if (!isPro) {
+        const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+        if (!trial.allowed) {
+          return new Response(
+            JSON.stringify({
+              error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Upgrade to Pro to continue.`,
+              code: 'TRIAL_LIMIT_REACHED',
+            }),
+            {
+              status: 402,
+              headers: { 'Content-Type': 'application/json' },
+            }
+          );
+        }
+      }
       const active =
         currentState.qas.find((q) => q.id === (activeId || currentState.activeId)) ||
         currentState.qas[0];

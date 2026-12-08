@@ -1,4 +1,4 @@
-export type UiLocaleKey = 'en' | 'ua' | 'ru';
+export type UiLocaleKey = 'en' | 'ua' | 'ru' | 'pl';
 
 const CYRILLIC_RE = /[\u0400-\u04FF]/;
 
@@ -7,6 +7,7 @@ export function resolveUiLocaleKey(locale?: string | null): UiLocaleKey {
   const normalized = locale.trim().toLowerCase();
   if (normalized === 'ua' || normalized === 'uk') return 'ua';
   if (normalized === 'ru') return 'ru';
+  if (normalized === 'pl') return 'pl';
   return 'en';
 }
 
@@ -60,6 +61,7 @@ export interface SystemPagesDictionary {
     getDesktopApp: string;
     selectOtherPlatforms: string;
     selectTargetPlatform: string;
+    releaseMeta: string;
   };
   downloadPage: {
     heroBadge: string;
@@ -99,6 +101,10 @@ export interface SystemPagesDictionary {
     loginToPairToast: string;
     openInBrowser: string;
     launchInApp: string;
+    guestQrTitle: string;
+    guestQrDesc: string;
+    guestQrSignupCta: string;
+    guestQrLoginCta: string;
     matrixBadge: string;
     compareHeading: string;
     showTableBtn: string;
@@ -246,6 +252,20 @@ export interface SystemPagesDictionary {
       micPromptHint: string;
       stopMicBtn: string;
       testMicBtn: string;
+      tabAudioLabel: string;
+      tabAudioStatusIdle: string;
+      tabAudioStatusRequesting: string;
+      tabAudioStatusActive: string;
+      tabAudioStatusNoTrack: string;
+      tabAudioStatusDenied: string;
+      tabAudioHint: string;
+      tabAudioNoTrackWarn: string;
+      tabAudioDeniedHint: string;
+      tabAudioLiveHint: string;
+      tabAudioSoundDetected: string;
+      testTabAudioBtn: string;
+      stopTabAudioBtn: string;
+      tabAudioLevelLabel: string;
       hotkeyTrainerLabel: string;
       practicedAll: string;
       pressKeysBadge: string;
@@ -325,6 +345,7 @@ export const SYSTEM_PAGES_I18N: Record<UiLocaleKey, SystemPagesDictionary> = {
       getDesktopApp: 'Get Desktop App',
       selectOtherPlatforms: 'Select other platforms',
       selectTargetPlatform: 'SELECT TARGET PLATFORM',
+      releaseMeta: 'v1.2.0 • Signed Release & Checksum Ready • Instant Web Fallback',
     },
     downloadPage: {
       heroBadge: '100% INVISIBLE TO ZOOM, GOOGLE MEET, TEAMS & DISCORD',
@@ -369,6 +390,10 @@ export const SYSTEM_PAGES_I18N: Record<UiLocaleKey, SystemPagesDictionary> = {
       loginToPairToast: 'Please sign in to enable automatic pairing',
       openInBrowser: 'Open in browser',
       launchInApp: 'Launch in App',
+      guestQrTitle: 'Sign in to pair your phone in 10s',
+      guestQrDesc: 'Generate a personal QR pairing token synced to your encrypted session.',
+      guestQrSignupCta: 'Create Free Account',
+      guestQrLoginCta: 'Sign In',
       matrixBadge: 'Feature matrix',
       compareHeading: 'Compare Web and Desktop capabilities',
       showTableBtn: 'Show table',
@@ -567,6 +592,23 @@ export const SYSTEM_PAGES_I18N: Record<UiLocaleKey, SystemPagesDictionary> = {
           'Test your mic to guarantee accurate speech recognition during live calls.',
         stopMicBtn: 'Stop Mic',
         testMicBtn: 'Test Microphone',
+        tabAudioLabel: 'Tab / System Audio',
+        tabAudioStatusIdle: 'Standby',
+        tabAudioStatusRequesting: 'Selecting...',
+        tabAudioStatusActive: 'Capturing',
+        tabAudioStatusNoTrack: 'No Audio',
+        tabAudioStatusDenied: 'Cancelled',
+        tabAudioHint:
+          'Share your meeting tab or window and check "Share tab audio" to verify interviewer loopback capture.',
+        tabAudioNoTrackWarn:
+          'Screen shared without audio! Re-run and enable the "Share tab audio" checkbox.',
+        tabAudioDeniedHint:
+          'Screen selection cancelled. Click below when ready to test browser loopback audio.',
+        tabAudioLiveHint: 'Audio track attached. Speak or play call audio to test levels.',
+        tabAudioSoundDetected: 'Interviewer loopback signal detected! Ready.',
+        testTabAudioBtn: 'Test Tab Audio',
+        stopTabAudioBtn: 'Stop Loopback',
+        tabAudioLevelLabel: 'Loopback Signal:',
         hotkeyTrainerLabel: 'Hotkey Muscle Trainer',
         practicedAll: '3/3 Practiced',
         pressKeysBadge: 'Press keys',
@@ -647,6 +689,7 @@ export const SYSTEM_PAGES_I18N: Record<UiLocaleKey, SystemPagesDictionary> = {
       getDesktopApp: 'Завантажити Desktop App',
       selectOtherPlatforms: 'Обрати іншу платформу',
       selectTargetPlatform: 'ОБЕРІТЬ ЦІЛЬОВУ ПЛАТФОРМУ',
+      releaseMeta: 'v1.2.0 • Підписаний реліз і SHA-256 • Миттєвий веб-фолбек',
     },
     downloadPage: {
       heroBadge: '100% НЕВИДИМИЙ ДЛЯ ZOOM, GOOGLE MEET, TEAMS ТА DISCORD',
@@ -692,6 +735,10 @@ export const SYSTEM_PAGES_I18N: Record<UiLocaleKey, SystemPagesDictionary> = {
       loginToPairToast: 'Будь ласка, увійдіть в акаунт для автоматичного пейрінгу',
       openInBrowser: 'Відкрити в браузері',
       launchInApp: 'Запустити в App',
+      guestQrTitle: 'Увійдіть, щоб підключити телефон за 10с',
+      guestQrDesc: 'Згенеруйте персональний QR-код пейрингу, привʼязаний до вашої захищеної сесії.',
+      guestQrSignupCta: 'Створити акаунт',
+      guestQrLoginCta: 'Увійти',
       matrixBadge: 'Матриця можливостей',
       compareHeading: 'Порівняти можливості Web та Desktop версій',
       showTableBtn: 'Показати таблицю',
@@ -895,6 +942,23 @@ export const SYSTEM_PAGES_I18N: Record<UiLocaleKey, SystemPagesDictionary> = {
           'Перевірте роботу мікрофона, щоб гарантувати точне розпізнавання питань інтервʼюера.',
         stopMicBtn: 'Зупинити мікрофон',
         testMicBtn: 'Увімкнути мікрофон',
+        tabAudioLabel: 'Звук вкладки / системи',
+        tabAudioStatusIdle: 'Очікує',
+        tabAudioStatusRequesting: 'Вибір...',
+        tabAudioStatusActive: 'Захоплюється',
+        tabAudioStatusNoTrack: 'Без аудіо',
+        tabAudioStatusDenied: 'Скасовано',
+        tabAudioHint:
+          'Поділіться вкладкою дзвінка та встановіть прапорець «Ділитися аудіо вкладки», щоб перевірити захоплення звуку інтервʼюера.',
+        tabAudioNoTrackWarn:
+          'Вкладку вибрано без звуку! Повторіть тест і обовʼязково поставте прапорець «Ділитися аудіо вкладки».',
+        tabAudioDeniedHint:
+          'Вибір екрана скасовано. Натисніть нижче, коли будете готові перевірити аудіо вкладки.',
+        tabAudioLiveHint: 'Аудіодоріжку підключено! Увімкніть відео або мову дзвінка для тесту рівня.',
+        tabAudioSoundDetected: 'Сигнал вкладки виявлено! Готово до перехоплення інтервʼюера.',
+        testTabAudioBtn: 'Тест аудіо вкладки',
+        stopTabAudioBtn: 'Зупинити вкладку',
+        tabAudioLevelLabel: 'Сигнал loopback:',
         hotkeyTrainerLabel: 'Тренажер гарячих клавіш',
         practicedAll: '3 з 3 засвоєно',
         pressKeysBadge: 'Натисніть клавіші',
@@ -975,6 +1039,7 @@ export const SYSTEM_PAGES_I18N: Record<UiLocaleKey, SystemPagesDictionary> = {
       getDesktopApp: 'Скачать Desktop App',
       selectOtherPlatforms: 'Выбрать другую платформу',
       selectTargetPlatform: 'ВЫБЕРИТЕ ЦЕЛЕВУЮ ПЛАТФОРМУ',
+      releaseMeta: 'v1.2.0 • Подписанный релиз и SHA-256 • Мгновенный веб-фолбек',
     },
     downloadPage: {
       heroBadge: '100% НЕВИДИМ ДЛЯ ZOOM, GOOGLE MEET, TEAMS И DISCORD',
@@ -1020,6 +1085,10 @@ export const SYSTEM_PAGES_I18N: Record<UiLocaleKey, SystemPagesDictionary> = {
       loginToPairToast: 'Пожалуйста, войдите в аккаунт для автоматического пейринга',
       openInBrowser: 'Открыть в браузере',
       launchInApp: 'Запустить в App',
+      guestQrTitle: 'Войдите, чтобы подключить телефон за 10с',
+      guestQrDesc: 'Сгенерируйте персональный QR-код пейринга, привязанный к вашей защищенной сессии.',
+      guestQrSignupCta: 'Создать аккаунт',
+      guestQrLoginCta: 'Войти',
       matrixBadge: 'Матрица возможностей',
       compareHeading: 'Сравнить возможности Web и Desktop версий',
       showTableBtn: 'Показать таблицу',
@@ -1223,6 +1292,23 @@ export const SYSTEM_PAGES_I18N: Record<UiLocaleKey, SystemPagesDictionary> = {
           'Проверьте работу микрофона, чтобы гарантировать точное распознавание вопросов интервьюера.',
         stopMicBtn: 'Остановить микрофон',
         testMicBtn: 'Проверить микрофон',
+        tabAudioLabel: 'Звук вкладки / системы',
+        tabAudioStatusIdle: 'Ожидает',
+        tabAudioStatusRequesting: 'Выбор...',
+        tabAudioStatusActive: 'Захватывается',
+        tabAudioStatusNoTrack: 'Нет аудио',
+        tabAudioStatusDenied: 'Отменено',
+        tabAudioHint:
+          'Выберите вкладку звонка и отметьте «Поделиться аудио вкладки» для проверки захвата звука интервьюера.',
+        tabAudioNoTrackWarn:
+          'Вкладка выбрана без звука! Повторите тест и обязательно поставьте галочку «Поделиться аудио вкладки».',
+        tabAudioDeniedHint:
+          'Выбор экрана отменен. Нажмите ниже, когда будете готовы проверить звук вкладки.',
+        tabAudioLiveHint: 'Аудиодорожка подключена! Включите видео или речь звонка для проверки уровня.',
+        tabAudioSoundDetected: 'Сигнал вкладки обнаружен! Готово к захвату интервьюера.',
+        testTabAudioBtn: 'Тест аудио вкладки',
+        stopTabAudioBtn: 'Остановить вкладку',
+        tabAudioLevelLabel: 'Сигнал loopback:',
         hotkeyTrainerLabel: 'Тренажер горячих клавиш',
         practicedAll: '3 из 3 освоено',
         pressKeysBadge: 'Нажмите клавиши',
@@ -1236,6 +1322,350 @@ export const SYSTEM_PAGES_I18N: Record<UiLocaleKey, SystemPagesDictionary> = {
           'Ghostboard Stealth Bridge гарантирует нулевую видимость для Zoom / Google Meet.',
         practiceArenaBtn: 'Тренировать арену',
         enterCopilotBtn: 'Войти в Copilot',
+      },
+    },
+  },
+
+  pl: {
+    errorPage: {
+      statusText: 'STATUS: FAILSAFE_QUARANTINE (500)',
+      badgeText: 'ENGINE_FAILSAFE_TRIGGERED',
+      title: 'Błąd wewnętrzny odizolowany',
+      description:
+        'Wystąpił nieoczekiwany błąd interfejsu. Twoje ustawienia lokalne zostały zachowane. Spróbuj uruchomić proces ponownie.',
+      tryAgain: 'Spróbuj ponownie',
+      goBack: 'Wróć',
+      goHome: 'Strona główna',
+      copyError: 'Kopiuj błąd',
+      copied: 'Skopiowano',
+      copiedToast: 'Szczegóły błędu skopiowane do schowka',
+      footer: '© 2026 Ghostboard · Autonomous In-Flight Resilience',
+    },
+    notFoundPage: {
+      statusText: 'STATUS: SIGNAL_LOST (404)',
+      badgeText: 'DISCONNECTED_ROUTE_DETECTOR',
+      title: 'Utracono sygnał: trasa nie istnieje',
+      description:
+        'Ten adres URL został przeniesiony lub usunięty. Twój profil, ustawienia audio i historia sesji pozostały nienaruszone.',
+      teleportBtn: 'Przejdź do suflera [Enter]',
+      goBack: 'Wróć',
+      platformSettings: 'Ustawienia platformy',
+      guideLink: 'Przewodnik',
+      pricingLink: 'Cennik',
+      profileLink: 'Profil',
+      footer: '© 2026 Ghostboard · Autonomous In-Flight Resilience',
+    },
+    paywallCard: {
+      variants: {
+        default: {
+          badge: 'WYMAGANY DOSTĘP PRO',
+          title: 'Osiągnięto limit darmowego dostępu',
+          description:
+            'Wykorzystano wszystkie darmowe zapytania. Przejdź na plan Pro lub Lifetime, aby odblokować nielimitowany teleprompter AI, Panic Shield i Mock Interview.',
+        },
+        trial: {
+          badge: 'LIMIT PRÓBNY WYCZERPANY',
+          title: 'Wyczerpano darmowy limit sesji',
+          description:
+            'Wykorzystano wszystkie bezpłatne odpowiedzi AI. Ulepsz plan do Pro lub Lifetime, aby korzystać bez limitów wraz z analizą kodu OCR.',
+        },
+        arena: {
+          badge: 'PRO ARENA ZABLOKOWANA',
+          title: 'Symulator AI Mock Interview wymaga Pro',
+          description:
+            'Realistyczna symulacja rozmowy technicznej z głosowym AI, oceną odpowiedzi i kartą 3D Scorecard jest dostępna w planach Pro i Lifetime.',
+        },
+      },
+      usedCountLabel: (used, limit) => `Wykorzystano: ${used} / ${limit}`,
+      viewPricing: 'Zobacz cennik',
+      signIn: 'Zaloguj się',
+      toCabinet: 'Do panelu',
+      pricingNav: 'CENNIK →',
+      footer: '© 2026 Ghostboard · Secure Entitlements Gate',
+    },
+    smartDownloadButton: {
+      downloadForOs: (os) => `Pobierz dla ${os}`,
+      downloadGhostboard: 'Pobierz Ghostboard',
+      getDesktopApp: 'Pobierz Desktop App',
+      selectOtherPlatforms: 'Wybierz inną platformę',
+      selectTargetPlatform: 'WYBIERZ PLATFORMĘ DOCELOWĄ',
+      releaseMeta: 'v1.2.0 • Podpisane wydanie i SHA-256 • Natychmiastowa wersja Web',
+    },
+    downloadPage: {
+      heroBadge: '100% NIEWIDOCZNY W ZOOM, GOOGLE MEET, TEAMS ORAZ DISCORD',
+      heroTitle: 'Centrum instalacji Ghostboard',
+      heroSubtitle:
+        'Wybierz sposób pracy: aplikacja desktopowa z ochroną przed udostępnianiem ekranu, rozszerzenie LeetCode lub mobilny ekran Eyeline.',
+      block1Badge: 'FILAR 1: KLIENT DESKTOP • v1.2.0',
+      block1Title: 'Ghostboard Desktop',
+      block1DescPrefix: 'Sprzętowe wykluczenie z nagrywania ekranu (',
+      block1DescSuffix:
+        '), bezpośredni systemowy loopback audio oraz pływający HUD.',
+      quickDownloadLabel: 'Szybkie pobieranie na inne systemy:',
+      toastWin: 'Pobieranie dla Windows...',
+      toastMacArm: 'Pobieranie dla Apple Silicon...',
+      toastMacIntel: 'Pobieranie dla Intel Mac...',
+      toastLinuxAppImage: 'Pobieranie AppImage...',
+      toastLinuxDeb: 'Pobieranie pakietu .deb...',
+      sha256Summary: 'Zweryfikuj sumy kontrolne SHA-256 (GitHub Releases)',
+      sha256Desc:
+        'Każde wydanie publikuje oficjalny manifest SHA256SUMS.txt w GitHub Releases. Porównaj sumę pobranego instalatora:',
+      copyCmdTitle: 'Kopiuj polecenie',
+      checksumCopiedToast: (os) => `Skopiowano polecenie sumy kontrolnej dla ${os}`,
+      block2Badge: 'FILAR 2: CHROME EXTENSION',
+      block2Title: 'LeetCode Copilot',
+      block2Desc:
+        'Natychmiastowe odczytywanie treści zadań, testów i sygnatur funkcji bezpośrednio z drzewa DOM bez OCR.',
+      extSetupTitle: 'Instalacja w 30 sekund:',
+      extStep1BeforeCode: 'Otwórz ',
+      extStep1AfterCode: ' i włącz Tryb programisty (Developer mode).',
+      extStep2: 'Pobierz i rozpakuj archiwum rozszerzenia Ghostboard.',
+      extStep3: 'Kliknij „Rozpakowane” (Load unpacked) i wskaż rozpakowany folder.',
+      downloadZip: 'Pobierz (.zip)',
+      toastExtension: 'Pobieranie Chrome Extension...',
+      testInHud: 'Testuj w HUD',
+      block3Badge: 'FILAR 3: EYELINE COMPANION',
+      block3Title: 'Mobilny ekran Eyeline',
+      block3Desc:
+        'Umieść smartfon bezpośrednio pod kamerą. Zero śladu podczas udostępniania ekranu, czytaj wskazówki bez odrywania wzroku.',
+      pairingTokenLabel: 'Token szybkiego parowania:',
+      copyTokenTitle: 'Kopiuj token',
+      tokenCopiedToast: 'Token skopiowany! Wklej go w ustawieniach aplikacji desktopowej.',
+      loginToPairToast: 'Zaloguj się, aby włączyć automatyczne parowanie',
+      openInBrowser: 'Otwórz w przeglądarce',
+      launchInApp: 'Uruchom w aplikacji',
+      guestQrTitle: 'Zaloguj się, aby sparować telefon w 10s',
+      guestQrDesc: 'Wygeneruj osobisty kod QR parowania powiązany z Twoją bezpieczną sesją.',
+      guestQrSignupCta: 'Załóż darmowe konto',
+      guestQrLoginCta: 'Zaloguj się',
+      matrixBadge: 'Porównanie funkcji',
+      compareHeading: 'Porównaj wersję Web i Desktop App',
+      showTableBtn: 'Pokaż tabelę',
+      secGuide: {
+        title: 'Asystent pierwszego uruchomienia OS',
+        subtitle:
+          'Systemy operacyjne wyświetlają czasem komunikaty ostrzegawcze dla nowych aplikacji desktopowych. Oto jak uruchomić Ghostboard w 5 sekund:',
+        badge: '100% BEZPIECZNE • OTWARTA ARCHITEKTURA • ZERO WIRUSÓW',
+        copyBtn: 'Kopiuj polecenie',
+        copiedBtn: 'Skopiowano!',
+        macQuarantineNote:
+          'Usuwa atrybut kwarantanny macOS dla płynnego pierwszego uruchomienia.',
+        linuxChmodCopiedToast: 'Polecenie chmod skopiowane!',
+        linuxFuseCopiedToast: 'Polecenie libfuse2 skopiowane!',
+        tabs: {
+          win: 'Windows (SmartScreen)',
+          mac: 'macOS (Gatekeeper)',
+          linux: 'Linux (AppImage / .deb)',
+        },
+        win: {
+          alertBadge: 'Microsoft Defender SmartScreen',
+          alertTitle: '«System Windows ochronił ten komputer»',
+          alertDesc:
+            'Filtr SmartScreen ostrzega przed nowo opublikowanymi plikami instalacyjnymi.',
+          steps: [
+            {
+              step: '1',
+              desc: 'Kliknij link „Więcej informacji” (More info) w lewej górnej części okna.',
+            },
+            {
+              step: '2',
+              desc: 'Kliknij przycisk „Uruchom mimo to” (Run anyway) w prawym dolnym rogu.',
+            },
+          ],
+          tipTitle: 'Dlaczego tak się dzieje?',
+          tipDesc:
+            'To standardowe zachowanie SmartScreen dla nowych wydań. Ghostboard nie przesyła zrzutów ekranu ani pikseli na zewnątrz.',
+        },
+        mac: {
+          alertBadge: 'Apple Gatekeeper & Quarantine',
+          alertTitle: '«Nie można otworzyć aplikacji, ponieważ deweloper nie został zweryfikowany»',
+          alertDesc:
+            'Apple umieszcza pobrane z internetu aplikacje w kwarantannie do momentu pełnej notoryzacji.',
+          opt1Title: 'Opcja 1: Przez Finder (2 kliknięcia)',
+          opt1Steps: [
+            'Przeciągnij Ghostboard do folderu Aplikacje (Applications).',
+            'Przytrzymaj Control (lub kliknij prawym przyciskiem) na Ghostboard → wybierz „Otwórz” → potwierdź „Otwórz”.',
+          ],
+          opt2Title: 'Opcja 2: Polecenie Terminala (1 klik)',
+          cmd: 'xattr -cr /Applications/Ghostboard.app',
+          cmdCopyToast:
+            'Skopiowano polecenie usunięcia kwarantanny! Wklej w Terminal i naciśnij Enter.',
+          tipTitle: 'Dostęp do mikrofonu',
+          tipDesc:
+            'Przy pierwszym uruchomieniu macOS poprosi o dostęp do mikrofonu do rozpoznawania mowy. Kliknij „Pozwól”.',
+        },
+        linux: {
+          alertBadge: 'Linux AppImage Execution',
+          alertTitle: 'Nadawanie uprawnień wykonywania dla AppImage',
+          alertDesc:
+            'Pobrane pliki w systemie Linux nie mają domyślnie flagi wykonywalności (+x).',
+          step1Title: 'Krok 1: Nadaj uprawnienia i uruchom',
+          step1Cmd: 'chmod +x Ghostboard-*.AppImage && ./Ghostboard-*.AppImage',
+          step2Title: 'Krok 2: W Ubuntu 22.04 / 24.04 (jeśli wymagane FUSE)',
+          step2Cmd: 'sudo apt update && sudo apt install -y libfuse2',
+          tipTitle: 'Pakiet Debian / Ubuntu',
+          tipDesc:
+            'Możesz także pobrać natywny pakiet .deb z tej strony, który automatycznie doda skrót w menu aplikacji.',
+        },
+      },
+    },
+    guideSections: {
+      preFlightBadge: 'Checklista przed rozmową (5 minut przed startem)',
+      readinessTitle: 'Gotowość do rozmowy',
+      readyCounter: (done, total) => `${done} / ${total} Gotowe`,
+      audioStreamBadge: 'Strumień audio i głos rozmówcy',
+      audioSetupTitle: 'Konfiguracja przechwytywania głosu',
+      audioSetupDesc:
+        'Wybierz środowisko dla natychmiastowej transkrypcji Deepgram Nova-3:',
+      osTabs: {
+        browser: 'Przeglądarka (Meet / Zoom)',
+        windows: 'Windows (WASAPI)',
+        macos: 'macOS (Loopback)',
+        linux: 'Linux (PipeWire)',
+      },
+      browserTitle: 'Google Meet, Zoom Web, Microsoft Teams w Chrome / Brave:',
+      browserStep1BeforeBold: 'Kliknij ',
+      browserStep1Bold: '„Uruchom w przeglądarce”',
+      browserStep1AfterBold:
+        ' w panelu Ghostboard i zezwól na dostęp do mikrofonu.',
+      browserStep2BeforeBold1: 'Udostępnij kartę: wybierz ',
+      browserStep2Bold1: '„Karta Chrome”',
+      browserStep2BetweenBold: ' ze spotkaniem i zaznacz ',
+      browserStep2Bold2: '„Udostępnij dźwięk karty”',
+      browserStep2AfterBold2: '.',
+      browserStep3:
+        'Ghostboard natychmiast odseparuje Twój głos od pytań rekrutera.',
+      winTitle: 'Ghostboard Desktop na Windows 10 / 11:',
+      winStep1BeforeCode: 'Uruchom ',
+      winStep1AfterCode: '.',
+      winStep2:
+        'Systemowy WASAPI Loopback automatycznie słucha głosu rekrutera ze słuchawek lub głośników.',
+      winStep3:
+        'Nie wymaga wirtualnych kabli audio — opóźnienie poniżej 14 ms.',
+      macTitle: 'Ghostboard Desktop na macOS (Apple Silicon M1-M4 / Intel):',
+      macStep1BeforeCode: 'Otwórz ',
+      macStep1AfterCode: '.',
+      macStep2:
+        'Aplikacja integruje się bezpośrednio z CoreAudio do przechwytywania dźwięku rozmowy.',
+      macStep3:
+        'Nie wymaga BlackHole — ochrona przed nagrywaniem działa od razu.',
+      linuxTitle: 'Ghostboard AppImage na Linuxie (Ubuntu, Arch, Fedora):',
+      linuxStep1BeforeCode: 'Uruchom ',
+      linuxStep1AfterCode: '.',
+      linuxStep2:
+        'PipeWire monitor sink przechwytuje dźwięk z dowolnego okna przy zużyciu CPU poniżej 0.5%.',
+      troubleTitle: 'Rozwiązywanie problemów z dźwiękiem (Troubleshooting)',
+      troubleItems: [
+        {
+          label: 'W przeglądarce:',
+          text: 'Upewnij się, że zaznaczono pole „Udostępnij dźwięk karty” przy wyborze karty spotkania.',
+        },
+        {
+          label: 'Domyślne wyjście audio:',
+          text: 'Upewnij się, że dźwięk spotkania wychodzi na to samo urządzenie domyślne w OS.',
+        },
+        {
+          label: 'Sound Check:',
+          text: 'Uruchom test powyżej, aby sprawdzić strumień 16kHz PCM do Deepgram.',
+        },
+      ],
+      stealthBadge: 'Architektura Stealth & 100% Niewidoczności',
+      stealthTitle: '3 zasady dyskretnego korzystania',
+      stealthDesc:
+        'Jak czytać wskazówki AI podczas udostępniania całego ekranu:',
+      rule1Title: 'Pozycja Eyeline',
+      rule1Desc:
+        'Umieść okno suflera lub telefon dokładnie pod kamerą internetową, aby utrzymywać naturalny kontakt wzrokowy.',
+      rule2Title: 'Freeze Mode',
+      rule2BeforeCode: 'Naciśnięcie ',
+      rule2AfterCode:
+        ' zamraża bieżącą odpowiedź na ekranie, podczas gdy w tle kolejne pytania trafiają do kolejki.',
+      rule3Title: 'Click-through',
+      rule3Desc:
+        'Półprzezroczysta nakładka przepuszcza kliknięcia myszy bezpośrednio do VS Code lub terminala pod spodem.',
+      underHoodTitle: 'Pod maską: flagi wykluczenia przechwytywania OS',
+      underHoodWinBeforeCode: 'Używa sprzętowej flagi ',
+      underHoodWinAfterCode:
+        ' — okno całkowicie znika z programów do nagrywania i udostępniania ekranu.',
+      underHoodMacBeforeCode: '',
+      underHoodMacAfterCode:
+        ' blokuje odczyt pikseli w ScreenCaptureKit oraz Quartz Display Services.',
+      psychTitle: '3 zasady naturalnej wypowiedzi',
+      psychDesc:
+        'Jak brzmieć jak pewny siebie Staff Engineer, używając AI jako punktów odniesienia zamiast czytania z kartki:',
+      advice1Title: 'Pauza 2 sekund',
+      advice1Desc:
+        'Nie zaczynaj mówić w zerowej milisekundzie. Weź spokojny oddech i zacznij naturalnym wprowadzeniem.',
+      advice2Title: 'Własnymi słowami',
+      advice2Desc:
+        'Nie czytaj słowo w słowo. Złap kluczowe koncepcje i ubierz je w swój naturalny styl wypowiedzi.',
+      advice3Title: 'Wzrok w kamerę',
+      advice3Desc:
+        'Podsumowując odpowiedź, spójrz prosto w obiektyw kamery — buduje to autorytet i spokój.',
+      diagnosticWidget: {
+        defaultMic: 'Domyślny mikrofon',
+        badge: '⚡ Diagnostyka na żywo przed rozmową',
+        title: '10-sekundowy test przed połączeniem',
+        subtitle:
+          'Sprawdź opóźnienie AI, mikrofon przeglądarki, przechwytywanie dźwięku karty oraz skróty klawiszowe.',
+        runningBtn: 'Testowanie...',
+        runBtn: 'Uruchom test 1-Click',
+        serverLatencyLabel: 'Serwer & Ping',
+        apiHealthLabel: 'API Health:',
+        readyStatus: 'Gotowy (200)',
+        degradedStatus: 'Ograniczony',
+        geminiLabel: 'Gemini 3.8 AI:',
+        aiConnected: 'Połączono',
+        aiEnvKey: 'Klucz gotowy',
+        deepgramLabel: 'Deepgram Nova-3:',
+        sttReady: '16kHz STT Ready',
+        sttBridge: 'Bridge Active',
+        pingAgainBtn: 'Sprawdź ponownie',
+        micStreamLabel: 'Strumień mikrofonu',
+        micStatusActive: 'Aktywny',
+        micStatusDenied: 'Zablokowany',
+        micStatusRequesting: 'Prośba...',
+        micStatusStandby: 'Gotowy',
+        inputVolumeLabel: 'Poziom sygnału:',
+        voiceDetected: '✅ Wykryto głos! Strumień stabilny.',
+        speakToTest: 'Powiedz coś do mikrofonu, aby sprawdzić poziom.',
+        micDeniedTitle: 'Dostęp do mikrofonu zablokowany w przeglądarce.',
+        micDeniedHint:
+          'Kliknij ikonę kłódki na pasku adresu i zezwól na dostęp do mikrofonu.',
+        micPromptHint:
+          'Przetestuj mikrofon, aby zapewnić precyzyjne rozpoznawanie mowy.',
+        stopMicBtn: 'Zatrzymaj mikrofon',
+        testMicBtn: 'Testuj mikrofon',
+        tabAudioLabel: 'Dźwięk karty / systemu',
+        tabAudioStatusIdle: 'Gotowy',
+        tabAudioStatusRequesting: 'Wybieranie...',
+        tabAudioStatusActive: 'Przechwytywanie',
+        tabAudioStatusNoTrack: 'Brak audio',
+        tabAudioStatusDenied: 'Anulowano',
+        tabAudioHint:
+          'Udostępnij kartę spotkania i zaznacz „Udostępnij dźwięk karty”, aby zweryfikować loopback rozmówcy.',
+        tabAudioNoTrackWarn:
+          'Udostępniono ekran bez ścieżki audio! Powtórz test i zaznacz pole „Udostępnij dźwięk karty”.',
+        tabAudioDeniedHint:
+          'Wybór ekranu anulowany. Kliknij poniżej, aby przetestować audio karty.',
+        tabAudioLiveHint: 'Wykryto ścieżkę audio! Włącz wideo lub mowę na karcie.',
+        tabAudioSoundDetected: 'Sygnał loopback wykryty! Gotowe do pracy.',
+        testTabAudioBtn: 'Testuj dźwięk karty',
+        stopTabAudioBtn: 'Zatrzymaj loopback',
+        tabAudioLevelLabel: 'Poziom loopback:',
+        hotkeyTrainerLabel: 'Trener skrótów HUD',
+        practicedAll: '3/3 Przećwiczone',
+        pressKeysBadge: 'Naciśnij klawisze',
+        hotkeyHint:
+          'Naciśnij te klawisze na klawiaturze, aby przetestować sterowanie HUD:',
+        key1Label: 'Stealth',
+        key2Label: 'Freeze',
+        keySpaceLabel: 'Głos',
+        hotkeyFooterNote: 'Działa globalnie w trakcie aktywnej sesji',
+        stealthBridgeNote:
+          'Ghostboard Stealth Bridge gwarantuje brak widoczności nakładki w Zoom/Meet.',
+        practiceArenaBtn: 'Mock Arena',
+        enterCopilotBtn: 'Otwórz Copilot',
       },
     },
   },
@@ -1300,20 +1730,22 @@ export function resolvePaywallCopy(
   const variant = inferPaywallVariant(props);
   const localized = dict.variants[variant];
 
+  const stripLegacyCyrillic = key === 'en' || key === 'pl';
+
   const useLocalizedTitle =
     !props.title ||
     KNOWN_LEGACY_PAYWALL_TITLES.has(props.title) ||
-    (key === 'en' && CYRILLIC_RE.test(props.title));
+    (stripLegacyCyrillic && CYRILLIC_RE.test(props.title));
 
   const useLocalizedDesc =
     !props.description ||
     KNOWN_LEGACY_PAYWALL_DESCRIPTIONS.has(props.description) ||
-    (key === 'en' && CYRILLIC_RE.test(props.description));
+    (stripLegacyCyrillic && CYRILLIC_RE.test(props.description));
 
   const useLocalizedBadge =
     !props.badge ||
     KNOWN_LEGACY_PAYWALL_BADGES.has(props.badge) ||
-    (key === 'en' && CYRILLIC_RE.test(props.badge));
+    (stripLegacyCyrillic && CYRILLIC_RE.test(props.badge));
 
   return {
     title: useLocalizedTitle ? localized.title : props.title!,

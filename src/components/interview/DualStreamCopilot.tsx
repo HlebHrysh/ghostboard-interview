@@ -1,12 +1,9 @@
 'use client';
 
 import React, { useState, useRef, useEffect, useMemo, useCallback } from 'react';
-import Link from 'next/link';
 import { useRouter } from 'next/navigation';
-import { motion, AnimatePresence } from 'framer-motion';
 import { toast } from 'sonner';
 import { Eye } from 'lucide-react';
-import { GhostDetectiveLogo } from '@/components/ui/GhostDetectiveLogo';
 import { PaywallCard } from '@/components/ui/PaywallCard';
 import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
 
@@ -105,7 +102,6 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
 
   const [isFrozen, setIsFrozen] = useState(false);
   const isFrozenRef = useRef(false);
-  const [isConcise, setIsConcise] = useState(false);
   const isConciseRef = useRef(false);
   const [triggerMode, setTriggerMode] = useState<'auto' | 'enter'>('auto');
   const triggerModeRef = useRef<'auto' | 'enter'>('auto');
@@ -116,8 +112,8 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   const [isPanicHidden, setIsPanicHidden] = useState(false);
   const [isAuthChecking, setIsAuthChecking] = useState(true);
   const [showTrialLimitModal, setShowTrialLimitModal] = useState(false);
+  const [trialLimitReason, setTrialLimitReason] = useState<'questions' | 'time'>('questions');
 
-  const [sessionMode, setSessionMode] = useState<'interview' | 'meeting'>('interview');
   const sessionModeRef = useRef<'interview' | 'meeting'>('interview');
 
   const [candidateProfile, setCandidateProfile] = useState<CandidateProfile>(DEFAULT_CANDIDATE_PROFILE);
@@ -140,7 +136,11 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   }, []);
 
   useEffect(() => {
-    const handlePaywall = () => setShowTrialLimitModal(true);
+    const handlePaywall = (e: Event) => {
+      const reason = (e as CustomEvent<{ reason?: 'time' | 'questions' }>).detail?.reason;
+      setTrialLimitReason(reason === 'time' ? 'time' : 'questions');
+      setShowTrialLimitModal(true);
+    };
     window.addEventListener('ghostboard:show_paywall', handlePaywall);
     return () => window.removeEventListener('ghostboard:show_paywall', handlePaywall);
   }, []);
@@ -162,8 +162,6 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     handleUtteranceEnd,
     resetTurnState,
     isCopilotGenerating,
-    isCopilotGeneratingRef,
-    pendingFragmentsRef,
     processAggregatedQuestion,
     handleManualEnterTrigger,
     handleRefineQA,
@@ -258,27 +256,29 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     isCapturing,
     isCapturingRef,
     liveVolume,
-    sttStatus,
     hasTabAudio,
     liveTranscript,
     candidateLiveTranscript,
-    candidateSpeechHistory,
     repickTabAudio,
     startCapture,
     stopCapture,
-    handleManualReconnect,
     tabCaptureRef,
     audioSource,
     setAudioSource,
     audioMode,
     toggleCandidateMic,
   } = useAudioCapture({
+    locale,
     speechLanguageRef,
     triggerModeRef,
     userPlanRef,
     onLiveTranscript: handleLiveTranscript,
     onUtteranceEnd: handleUtteranceEnd,
     setShowTrialLimitModal,
+    onTrialLimitReached: (reason = 'time') => {
+      setTrialLimitReason(reason);
+      setShowTrialLimitModal(true);
+    },
     sessionDuration,
     setSessionDuration,
     candidateProfileRef,
@@ -301,13 +301,19 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     };
   }, [isCapturing]);
 
-  const handleStartCaptureRequest = (source?: 'mic' | 'tab') => {
-    // Immediate 1-click start in interviewer-only tab mode (AudioSetupWizard remains accessible in SoundCheck)
-    try {
-      localStorage.setItem('ghostboard_audio_setup_done', 'true');
-    } catch {}
-    startCapture(source);
-  };
+  const handleStartCaptureRequest = useCallback(
+    (source?: 'mic' | 'tab') => {
+      try {
+        const wizardDone = localStorage.getItem('ghostboard_audio_setup_done') === 'true';
+        if (!wizardDone && !isCapturingRef.current) {
+          setIsAudioWizardOpen(true);
+          return;
+        }
+      } catch {}
+      void startCapture(source);
+    },
+    [isCapturingRef, startCapture]
+  );
 
   const { isAnalyzingScreenshot, handleTriggerScreenshot, handleTriggerScreenshotRef } = useScreenshotAI({
     speechLanguageRef,
@@ -324,21 +330,14 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     sessionDuration,
   });
 
-  const handleToggleTriggerMode = () => {
+  const handleToggleTriggerMode = useCallback(() => {
     const next = triggerModeRef.current === 'auto' ? 'enter' : 'auto';
     triggerModeRef.current = next;
     setTriggerMode(next);
     try { localStorage.setItem('ghostboard_trigger_mode', next); } catch {}
     if (next === 'enter') toast.info(hudToasts.enterMode);
     else toast.success(hudToasts.autoMode);
-  };
-
-  const handleToggleConcise = () => {
-    const next = !isConciseRef.current;
-    isConciseRef.current = next;
-    setIsConcise(next);
-    toast.info(next ? hudToasts.conciseOn : hudToasts.detailedOn);
-  };
+  }, [hudToasts.autoMode, hudToasts.enterMode]);
 
   const handleToggleFreeze = useCallback(() => {
     const next = !isFrozenRef.current;
@@ -361,7 +360,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   useEffect(() => {
     handleToggleTriggerModeRef.current = handleToggleTriggerMode;
     handleManualEnterTriggerRef.current = () => handleManualEnterTrigger(liveTranscript);
-  });
+  }, [handleToggleTriggerMode, handleManualEnterTrigger, liveTranscript]);
 
   const handleTriggerBridge = useCallback(() => {
     const outLang = outputLanguageRef.current;
@@ -579,7 +578,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         }
       }
     },
-    [setInterviewQAs, setActiveQAId, setPendingNewCount, isFrozenRef, pinnedQAIdRef, activeQAIdRef, pendingNewCountRef]
+    [selectQA, setInterviewQAs, setActiveQAId, setPendingNewCount, isFrozenRef, pinnedQAIdRef, activeQAIdRef, pendingNewCountRef]
   );
 
   useEffect(() => {
@@ -595,20 +594,42 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     };
   }, [applyCompanionSyncEvent]);
 
-  // Cross-device SSE synchronization with Desktop HUD & Companion
+  // Cross-device ticketed SSE synchronization with Desktop HUD & Companion
   useEffect(() => {
     let sse: EventSource | null = null;
-    try {
-      sse = new EventSource('/api/companion/stream?device=web');
-      sse.onmessage = (event) => {
-        try {
-          const data = JSON.parse(event.data);
-          applyCompanionSyncEvent(data);
-        } catch {}
-      };
-    } catch {}
+    let cancelled = false;
+    const controller = new AbortController();
+
+    const connectSseWithTicket = async () => {
+      try {
+        const res = await fetch('/api/companion/ticket', {
+          method: 'POST',
+          credentials: 'same-origin',
+          signal: controller.signal,
+        });
+        if (!res.ok || cancelled) return;
+        const payload = (await res.json().catch(() => null)) as { ticket?: string } | null;
+        if (!payload?.ticket || cancelled) return;
+
+        sse = new EventSource(
+          `/api/companion/stream?ticket=${encodeURIComponent(payload.ticket)}&device=web`
+        );
+        sse.onmessage = (event) => {
+          try {
+            const data = JSON.parse(event.data);
+            applyCompanionSyncEvent(data);
+          } catch {}
+        };
+      } catch {
+        // Ignore aborted or unauthenticated SSE setup
+      }
+    };
+
+    void connectSseWithTicket();
 
     return () => {
+      cancelled = true;
+      controller.abort();
       if (sse) sse.close();
     };
   }, [applyCompanionSyncEvent]);
@@ -623,6 +644,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
       const params = new URLSearchParams(window.location.search);
       const modal = params.get('modal');
       if (modal === 'soundcheck') setIsSoundCheckOpen(true);
+      else if (modal === 'wizard') setIsAudioWizardOpen(true);
       else if (modal === 'profile') setIsProfileOpen(true);
       else if (modal === 'companion') setIsCompanionQROpen(true);
 
@@ -865,7 +887,6 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         e.preventDefault();
         const next = !isConciseRef.current;
         isConciseRef.current = next;
-        setIsConcise(next);
         toast.info(next ? hudToasts.conciseOn : hudToasts.detailedOn);
       } else if (e.key === '=' || e.key === '+') {
         setFontSize((s) => Math.min(32, s + 2));
@@ -916,6 +937,68 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     stopCapture,
   ]);
 
+  const sessionDurationRef = useRef(sessionDuration);
+  sessionDurationRef.current = sessionDuration;
+
+  const handleStop = useCallback(() => {
+    stopCapture();
+    const currentQAs = interviewQAsRef.current;
+    const dur = sessionDurationRef.current;
+    if (currentQAs.length > 0) {
+      const title = `Interview ${new Date().toLocaleDateString()} (${candidateProfileRef.current.role || 'Senior Engineer'})`;
+      const localId = `sess_${Date.now()}`;
+      try {
+        const existing = JSON.parse(localStorage.getItem('ghostboard_saved_sessions') || '[]') as Array<{
+          id?: string;
+          [key: string]: unknown;
+        }>;
+        existing.unshift({
+          id: localId,
+          title,
+          timestamp: Date.now(),
+          durationSec: dur,
+          questionsCount: currentQAs.length,
+          items: [...currentQAs],
+        });
+        localStorage.setItem('ghostboard_saved_sessions', JSON.stringify(existing.slice(0, 30)));
+      } catch {}
+      fetch('/api/sessions/history', {
+        method: 'POST',
+        keepalive: true,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title, durationSec: dur, items: currentQAs }),
+      })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          const serverId = data?.session?.id || data?.id;
+          if (serverId) {
+            try {
+              localStorage.setItem('ghostboard_last_history_id', serverId);
+              const existing = JSON.parse(localStorage.getItem('ghostboard_saved_sessions') || '[]') as Array<{
+                id?: string;
+                [key: string]: unknown;
+              }>;
+              const patched = existing.map((entry) =>
+                entry.id === localId ? { ...entry, id: serverId } : entry
+              );
+              localStorage.setItem('ghostboard_saved_sessions', JSON.stringify(patched));
+            } catch {}
+          }
+        })
+        .catch(() => {});
+      toast.success(hudToasts.audioStopped);
+    } else {
+      toast.info(hudToasts.audioStopped);
+    }
+  }, [hudToasts.audioStopped, stopCapture]);
+
+  const handleStopRef = useRef(handleStop);
+  handleStopRef.current = handleStop;
+  const handleStartCaptureRequestRef = useRef(handleStartCaptureRequest);
+  handleStartCaptureRequestRef.current = handleStartCaptureRequest;
+  const resetTurnStateRef = useRef(resetTurnState);
+  resetTurnStateRef.current = resetTurnState;
+
   const paletteCommands = useMemo<PaletteCommand[]>(() => {
     const hasQA = Boolean(activeQA);
     const busy = isCopilotGenerating;
@@ -933,9 +1016,10 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
       { id: 'freeze', group: 'Керування', label: isFrozen ? 'Розморозити відповідь' : 'Заморозити відповідь', hint: 'Space', keywords: 'freeze pause', run: () => handleToggleFreeze() },
       { id: 'ask', group: 'Керування', label: 'Ввести питання вручну', hint: 'Ctrl+K', keywords: 'ask manual input', run: () => { manualInputRef.current?.focus(); manualInputRef.current?.select(); } },
       isCapturing
-        ? { id: 'stop', group: 'Сесія', label: 'Зупинити запис', hint: 'Ctrl+M', keywords: 'stop capture', run: () => handleStop() }
-        : { id: 'start', group: 'Сесія', label: 'Почати запис', hint: 'Ctrl+M', keywords: 'start capture listen', run: () => handleStartCaptureRequest() },
+        ? { id: 'stop', group: 'Сесія', label: 'Зупинити запис', hint: 'Ctrl+M', keywords: 'stop capture', run: () => handleStopRef.current() }
+        : { id: 'start', group: 'Сесія', label: 'Почати запис', hint: 'Ctrl+M', keywords: 'start capture listen', run: () => handleStartCaptureRequestRef.current() },
       { id: 'soundcheck', group: 'Сесія', label: 'Перевірка звуку', keywords: 'sound check audio mic', run: () => setIsSoundCheckOpen(true) },
+      { id: 'wizard', group: 'Сесія', label: 'Майстер налаштування аудіо', keywords: 'audio wizard onboarding setup', run: () => setIsAudioWizardOpen(true) },
       { id: 'history', group: 'Сесія', label: 'Історія питань', keywords: 'history', run: () => setIsHistoryOpen(true) },
       { id: 'profile', group: 'Сесія', label: 'Профіль кандидата та резюме', keywords: 'profile resume cv', run: () => setIsProfileOpen(true) },
       {
@@ -947,13 +1031,23 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         run: () => {
           setInterviewQAs([]);
           setDialogueMessages([]);
-          resetTurnState();
+          resetTurnStateRef.current();
           toast.success('Чат очищено');
         },
       },
     ];
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [activeQA, isCopilotGenerating, isFrozen, isCapturing, interviewQAs.length, dialogueMessages.length, handleRefineQA, handleTriggerBridge]);
+  }, [
+    activeQA,
+    isCopilotGenerating,
+    isFrozen,
+    isCapturing,
+    interviewQAs.length,
+    dialogueMessages.length,
+    handleRefineQA,
+    handleTriggerBridge,
+    handleToggleFreeze,
+    setInterviewQAs,
+  ]);
 
   // Reset teleprompter scrollTop ONLY when switching to a genuinely different QA card
   useEffect(() => {
@@ -1107,39 +1201,6 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     },
     [hudToasts.copied]
   );
-
-  const handleStop = () => {
-    stopCapture();
-    if (interviewQAs.length > 0) {
-      const title = `Interview ${new Date().toLocaleDateString()} (${candidateProfileRef.current.role || 'Senior Engineer'})`;
-      try {
-        const existing = JSON.parse(localStorage.getItem('ghostboard_saved_sessions') || '[]');
-        existing.unshift({
-          id: 'sess_' + Date.now(),
-          title,
-          timestamp: Date.now(),
-          durationSec: sessionDuration,
-          questionsCount: interviewQAs.length,
-          items: [...interviewQAs],
-        });
-        localStorage.setItem('ghostboard_saved_sessions', JSON.stringify(existing.slice(0, 30)));
-      } catch {}
-      fetch('/api/sessions/history', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title, durationSec: sessionDuration, items: interviewQAs }),
-      })
-        .then((r) => r.json())
-        .then((data) => {
-          const id = data.session?.id || data.id;
-          if (id) try { localStorage.setItem('ghostboard_last_history_id', id); } catch {}
-        })
-        .catch(console.error);
-      toast.success(hudToasts.audioStopped);
-    } else {
-      toast.info(hudToasts.audioStopped);
-    }
-  };
 
   const cleanMainAnswer = activeQA
     ? stripControlTagsAndPartialDelimiters(
@@ -1414,8 +1475,14 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
 
         <TrialLimitBanner
           isOpen={showTrialLimitModal}
+          reason={trialLimitReason}
           onClose={() => setShowTrialLimitModal(false)}
           onUpgradeToPro={() => router.push('/pricing')}
+          onPlanUpgraded={(plan) => {
+            setUserPlan(plan);
+            userPlanRef.current = plan;
+            setShowTrialLimitModal(false);
+          }}
           onActivateDemoPro={() => {
             if (process.env.NODE_ENV !== 'development') {
               router.push('/pricing');
@@ -1430,11 +1497,16 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
 
         <AudioSetupWizard
           isOpen={isAudioWizardOpen}
-          onClose={() => setIsAudioWizardOpen(false)}
+          onClose={() => {
+            setIsAudioWizardOpen(false);
+            try { localStorage.setItem('ghostboard_audio_setup_done', 'true'); } catch {}
+          }}
           onComplete={() => {
             setIsAudioWizardOpen(false);
             try { localStorage.setItem('ghostboard_audio_setup_done', 'true'); } catch {}
-            startCapture(audioSource);
+            if (!isCapturingRef.current) {
+              void startCapture(audioSource);
+            }
           }}
           isCapturing={isCapturing}
           liveVolume={liveVolume}

@@ -39,7 +39,10 @@ export interface LemonWebhookPayload {
     attributes?: {
       store_id?: number;
       customer_id?: number;
+      order_id?: number;
+      subscription_id?: number;
       order_number?: number;
+      billing_reason?: string;
       user_email?: string;
       status?: string;
       currency?: string;
@@ -49,6 +52,7 @@ export interface LemonWebhookPayload {
       refunded_at?: string | null;
       renews_at?: string | null;
       ends_at?: string | null;
+      cancelled?: boolean;
       first_order_item?: {
         id?: number;
         order_id?: number;
@@ -94,12 +98,14 @@ export async function createLemonSqueezyCheckout(
   const testMode =
     process.env.LEMONSQUEEZY_TEST_MODE === 'true' ||
     process.env.NODE_ENV !== 'production';
+  const customPriceMinor =
+    input.plan.amountsMinor[input.currency] ?? input.plan.amountsMinor.USD;
 
   const body = {
     data: {
       type: 'checkouts',
       attributes: {
-        custom_price: input.plan.amountsMinor.USD,
+        custom_price: customPriceMinor,
         product_options: {
           name: input.plan.name,
           description: input.plan.description,
@@ -254,4 +260,49 @@ export async function issueLemonSqueezyRefund(params: {
   }
 
   return { status: 'refunded' };
+}
+
+export async function cancelLemonSqueezySubscription(
+  subscriptionId: string,
+): Promise<{ cancelled: boolean; endsAt: string | null }> {
+  const apiKey = process.env.LEMONSQUEEZY_API_KEY?.trim();
+  if (!apiKey) {
+    throw new Error('LEMONSQUEEZY_API_KEY is not configured');
+  }
+
+  const res = await fetch(
+    `${LEMON_API_BASE}/subscriptions/${encodeURIComponent(subscriptionId)}`,
+    {
+      method: 'PATCH',
+      headers: {
+        Accept: 'application/vnd.api+json',
+        'Content-Type': 'application/vnd.api+json',
+        Authorization: `Bearer ${apiKey}`,
+      },
+      body: JSON.stringify({
+        data: {
+          type: 'subscriptions',
+          id: String(subscriptionId),
+          attributes: {
+            cancelled: true,
+          },
+        },
+      }),
+      signal: AbortSignal.timeout(10_000),
+    },
+  );
+
+  if (!res.ok) {
+    const text = await res.text().catch(() => '');
+    throw new Error(`Lemon Squeezy subscription cancel failed (${res.status}): ${text.slice(0, 250)}`);
+  }
+
+  const json = (await res.json().catch(() => null)) as {
+    data?: { attributes?: { ends_at?: string | null } };
+  } | null;
+
+  return {
+    cancelled: true,
+    endsAt: json?.data?.attributes?.ends_at ?? null,
+  };
 }

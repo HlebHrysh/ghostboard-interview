@@ -12,18 +12,11 @@ import {
   Sparkles,
   Volume2,
   Eye,
-  Keyboard,
   Lock,
-  AlertTriangle,
   CheckCircle2,
-  ChevronRight,
-  ExternalLink,
   Terminal,
-  Layers,
   HelpCircle,
-  Clock,
   Radio,
-  Share2,
   ChevronDown,
 } from 'lucide-react';
 import { UnifiedNavbar } from '@/components/ui/UnifiedNavbar';
@@ -46,8 +39,6 @@ export default function GuidePage() {
 
   const [mainSection, setMainSection] = useState<MainSection>('audio');
   const [audioOs, setAudioOs] = useState<AudioOsTab>('browser');
-
-  // Interactive pre-flight checklist state
   const [checkedItems, setCheckedItems] = useState<Record<number, boolean>>({});
 
   const toggleCheck = (idx: number) => {
@@ -58,7 +49,7 @@ export default function GuidePage() {
   const totalItems = Math.min(g.checklistItems.length, 5);
 
   return (
-    <div className="min-h-screen bg-black text-zinc-100 selection:bg-white/20 selection:text-white font-sans">
+    <div className="min-h-screen bg-[#050507] text-[#FAFAFA] selection:bg-sky-500/25 selection:text-white font-sans">
       <ReadingSpine />
       <UnifiedNavbar />
 
@@ -66,21 +57,20 @@ export default function GuidePage() {
         <main className="max-w-5xl mx-auto space-y-10">
           {/* Header Hero */}
           <div className="text-center max-w-3xl mx-auto">
-            {/* Sleek 3D Book Squircle Emblem */}
             <SpatialSquircleBadge
               src="/videos/book.mp4"
-              accent="crimson"
+              accent="cyan"
               size="hero"
               centered
               className="mb-6"
             />
 
-            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-red-500/[0.08] border border-red-500/25 text-rose-200 font-mono text-xs font-bold tracking-[0.18em] uppercase mb-3">
-              <span className="w-2 h-2 rounded-full bg-red-500 animate-pulse" />
+            <div className="inline-flex items-center gap-2 px-3.5 py-1.5 rounded-full bg-sky-500/[0.08] border border-sky-400/25 text-sky-200 font-mono text-xs font-bold tracking-[0.18em] uppercase mb-3">
+              <span className="w-2 h-2 rounded-full bg-emerald-400 animate-pulse" />
               <span>{g.heroBadge}</span>
             </div>
 
-            <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold font-display gb-crimson-display tracking-[-0.03em] leading-tight">
+            <h1 className="text-3xl sm:text-4xl md:text-5xl font-extrabold font-display gb-display-heading tracking-[-0.03em] leading-tight">
               {g.heroTitlePrefix} {g.heroTitleHighlight} {g.heroTitleSuffix}
             </h1>
 
@@ -89,22 +79,18 @@ export default function GuidePage() {
             </p>
           </div>
 
-          {/* ═══════════════════════════════════════════════════════════════════════
-              TASK 3: 10-SECOND PRE-CALL CHECK & LIVE DIAGNOSTICS WIDGET
-          ═══════════════════════════════════════════════════════════════════════ */}
+          {/* Interactive 4-Panel Pre-Call Diagnostic Suite */}
           <PreFlightDiagnosticWidget locale={locale} />
 
-          {/* ═══════════════════════════════════════════════════════════════════════
-              TASK 3.1: PRE-FLIGHT CHECKLIST AT THE VERY TOP
-          ═══════════════════════════════════════════════════════════════════════ */}
+          {/* Pre-Flight Readiness Checklist */}
           <section className="surface-specular p-6 sm:p-8 space-y-5 rounded-3xl">
             <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 pb-4 border-b border-white/[0.08]">
               <div className="space-y-1">
                 <div className="inline-flex items-center gap-2 text-xs font-mono text-zinc-400 font-bold uppercase tracking-wider">
-                  <CheckCircle2 className="w-4 h-4 text-red-400" />
+                  <CheckCircle2 className="w-4 h-4 text-emerald-400" />
                   <span>{gs.preFlightBadge}</span>
                 </div>
-                <h2 className="text-xl sm:text-2xl font-bold gb-crimson-display tracking-tight">
+                <h2 className="text-xl sm:text-2xl font-bold gb-display-heading tracking-tight">
                   {gs.readinessTitle}
                 </h2>
               </div>
@@ -112,7 +98,7 @@ export default function GuidePage() {
                 <span
                   className={`px-3 py-1 rounded-full text-xs font-mono font-bold border transition-colors ${
                     checklistCount === totalItems
-                      ? 'bg-red-500/15 border-red-500/35 text-rose-200 shadow-[0_0_15px_rgba(220,38,38,0.22)]'
+                      ? 'bg-emerald-500/15 border-emerald-400/35 text-emerald-200 shadow-[0_0_15px_rgba(0,210,148,0.2)]'
                       : 'bg-white/10 border-white/20 text-zinc-300'
                   }`}
                 >
@@ -121,28 +107,29 @@ export default function GuidePage() {
               </div>
             </div>
 
-            {/* 5 Key Checkbox Items */}
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3 font-mono text-xs">
               {g.checklistItems.slice(0, 5).map((item) => {
                 const isChecked = !!checkedItems[item.id];
                 return (
-                  <div
+                  <button
                     key={item.id}
+                    type="button"
                     onClick={() => toggleCheck(item.id)}
-                    className={`p-3.5 rounded-2xl border transition-colors cursor-pointer flex items-start gap-3 select-none ${
+                    aria-pressed={isChecked}
+                    className={`text-left p-3.5 rounded-2xl border transition-colors cursor-pointer flex items-start gap-3 select-none ${
                       isChecked
-                        ? 'bg-red-950/25 border-red-500/35 text-white shadow-sm'
-                        : 'bg-white/[0.02] border-white/5 text-zinc-300 hover:border-red-500/25'
+                        ? 'bg-emerald-500/10 border-emerald-400/35 text-white shadow-sm'
+                        : 'bg-white/[0.02] border-white/10 text-zinc-300 hover:border-sky-400/30'
                     }`}
                   >
                     <div
                       className={`w-5 h-5 rounded-lg border mt-0.5 flex items-center justify-center shrink-0 transition-colors ${
                         isChecked
-                          ? 'bg-red-500 border-red-400 text-white font-black'
+                          ? 'bg-emerald-500 border-emerald-400 text-[#050507] font-black'
                           : 'border-white/20 bg-white/5'
                       }`}
                     >
-                      {isChecked && <CheckCircle2 className="w-3.5 h-3.5 text-white" />}
+                      {isChecked && <CheckCircle2 className="w-3.5 h-3.5" />}
                     </div>
                     <div>
                       <div className={`font-bold text-xs ${isChecked ? 'text-white' : 'text-zinc-200'}`}>
@@ -152,17 +139,14 @@ export default function GuidePage() {
                         {item.desc}
                       </div>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
             </div>
           </section>
 
-          {/* ═══════════════════════════════════════════════════════════════════════
-              TASK 3.2: 3 INTERACTIVE TAB CARDS (AUDIO, STEALTH, PSYCHOLOGY)
-          ═══════════════════════════════════════════════════════════════════════ */}
+          {/* Interactive Tabs: Audio, Stealth, Delivery */}
           <div className="space-y-6">
-            {/* Category Segmented Control with Spring Pill */}
             <div className="grid grid-cols-3 gap-1.5 p-1.5 rounded-2xl spatial-glass-window border border-white/[0.12] max-w-2xl mx-auto font-mono text-xs">
               {[
                 { id: 'audio' as const, label: g.tabAudio, Icon: Volume2 },
@@ -176,14 +160,14 @@ export default function GuidePage() {
                     type="button"
                     onClick={() => setMainSection(id)}
                     className={`relative py-2.5 px-3 rounded-xl transition-colors cursor-pointer font-bold flex items-center justify-center gap-1.5 z-10 ${
-                      active ? 'text-black' : 'text-zinc-400 hover:text-white'
+                      active ? 'text-[#050507]' : 'text-zinc-400 hover:text-white'
                     }`}
                   >
                     {active && (
                       <motion.span
                         layoutId="guide-main-tab"
                         transition={{ type: 'spring', stiffness: 300, damping: 26 }}
-                        className="absolute inset-0 rounded-xl bg-white shadow-md -z-10"
+                        className="absolute inset-0 rounded-xl gb-pill-active shadow-md -z-10"
                       />
                     )}
                     <Icon className="w-4 h-4" />
@@ -193,31 +177,27 @@ export default function GuidePage() {
               })}
             </div>
 
-            {/* TAB 1: AUDIO & LOOPBACK */}
             {mainSection === 'audio' && (
               <div className="surface-specular p-6 sm:p-8 space-y-6 rounded-3xl">
                 <div className="flex flex-col sm:flex-row sm:items-center gap-5">
                   <SpatialSquircleBadge
                     src="/videos/headphones.mp4"
-                    accent="crimson"
+                    accent="cyan"
                     size="md"
                     className="shrink-0"
                   />
                   <div className="space-y-1">
-                    <div className="inline-flex items-center gap-2 text-xs font-mono text-rose-200 font-bold uppercase tracking-wider">
-                      <Volume2 className="w-3.5 h-3.5 text-red-400" />
+                    <div className="inline-flex items-center gap-2 text-xs font-mono text-sky-200 font-bold uppercase tracking-wider">
+                      <Volume2 className="w-3.5 h-3.5 text-sky-400" />
                       <span>{gs.audioStreamBadge}</span>
                     </div>
-                    <h3 className="text-xl sm:text-2xl font-bold gb-crimson-display tracking-tight">
+                    <h3 className="text-xl sm:text-2xl font-bold gb-display-heading tracking-tight">
                       {gs.audioSetupTitle}
                     </h3>
-                    <p className="text-xs sm:text-sm text-zinc-400">
-                      {gs.audioSetupDesc}
-                    </p>
+                    <p className="text-xs sm:text-sm text-zinc-400">{gs.audioSetupDesc}</p>
                   </div>
                 </div>
 
-                {/* Audio OS Switcher Tabs with Spring Pill */}
                 <div className="flex flex-wrap items-center gap-1.5 p-1.5 rounded-2xl bg-white/[0.03] border border-white/10 font-mono text-xs">
                   {[
                     { id: 'browser' as const, label: gs.osTabs.browser, Icon: Radio },
@@ -232,14 +212,14 @@ export default function GuidePage() {
                         type="button"
                         onClick={() => setAudioOs(id)}
                         className={`relative py-2 px-3.5 rounded-xl transition-colors cursor-pointer font-semibold flex items-center gap-1.5 z-10 ${
-                          active ? 'text-black' : 'text-zinc-400 hover:text-white'
+                          active ? 'text-[#050507]' : 'text-zinc-400 hover:text-white'
                         }`}
                       >
                         {active && (
                           <motion.span
                             layoutId="guide-os-tab"
                             transition={{ type: 'spring', stiffness: 300, damping: 26 }}
-                            className="absolute inset-0 rounded-xl bg-white shadow -z-10"
+                            className="absolute inset-0 rounded-xl gb-pill-active shadow -z-10"
                           />
                         )}
                         <Icon className="w-3.5 h-3.5" />
@@ -249,17 +229,26 @@ export default function GuidePage() {
                   })}
                 </div>
 
-                {/* Sub-Tab Guide Card */}
                 <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/[0.08] space-y-3 font-sans text-xs">
                   {audioOs === 'browser' && (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 font-mono font-bold text-white text-xs">
-                        <Radio className="w-4 h-4 text-red-400" />
+                        <Radio className="w-4 h-4 text-sky-400" />
                         <span>{gs.browserTitle}</span>
                       </div>
                       <ol className="list-decimal pl-5 space-y-1.5 text-zinc-300 leading-relaxed">
-                        <li>{gs.browserStep1BeforeBold}<strong>{gs.browserStep1Bold}</strong>{gs.browserStep1AfterBold}</li>
-                        <li>{gs.browserStep2BeforeBold1}<strong>{gs.browserStep2Bold1}</strong>{gs.browserStep2BetweenBold}<strong>{gs.browserStep2Bold2}</strong>{gs.browserStep2AfterBold2}</li>
+                        <li>
+                          {gs.browserStep1BeforeBold}
+                          <strong>{gs.browserStep1Bold}</strong>
+                          {gs.browserStep1AfterBold}
+                        </li>
+                        <li>
+                          {gs.browserStep2BeforeBold1}
+                          <strong>{gs.browserStep2Bold1}</strong>
+                          {gs.browserStep2BetweenBold}
+                          <strong>{gs.browserStep2Bold2}</strong>
+                          {gs.browserStep2AfterBold2}
+                        </li>
                         <li>{gs.browserStep3}</li>
                       </ol>
                     </div>
@@ -268,11 +257,17 @@ export default function GuidePage() {
                   {audioOs === 'windows' && (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 font-mono font-bold text-white text-xs">
-                        <Laptop className="w-4 h-4 text-red-400" />
+                        <Laptop className="w-4 h-4 text-sky-400" />
                         <span>{gs.winTitle}</span>
                       </div>
                       <ol className="list-decimal pl-5 space-y-1.5 text-zinc-300 leading-relaxed">
-                        <li>{gs.winStep1BeforeCode}<code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">Ghostboard.exe</code>{gs.winStep1AfterCode}</li>
+                        <li>
+                          {gs.winStep1BeforeCode}
+                          <code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">
+                            Ghostboard.exe
+                          </code>
+                          {gs.winStep1AfterCode}
+                        </li>
                         <li>{gs.winStep2}</li>
                         <li>{gs.winStep3}</li>
                       </ol>
@@ -282,11 +277,17 @@ export default function GuidePage() {
                   {audioOs === 'macos' && (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 font-mono font-bold text-white text-xs">
-                        <Monitor className="w-4 h-4 text-red-400" />
+                        <Monitor className="w-4 h-4 text-sky-400" />
                         <span>{gs.macTitle}</span>
                       </div>
                       <ol className="list-decimal pl-5 space-y-1.5 text-zinc-300 leading-relaxed">
-                        <li>{gs.macStep1BeforeCode}<code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">Ghostboard.dmg</code>{gs.macStep1AfterCode}</li>
+                        <li>
+                          {gs.macStep1BeforeCode}
+                          <code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">
+                            Ghostboard.dmg
+                          </code>
+                          {gs.macStep1AfterCode}
+                        </li>
                         <li>{gs.macStep2}</li>
                         <li>{gs.macStep3}</li>
                       </ol>
@@ -296,55 +297,58 @@ export default function GuidePage() {
                   {audioOs === 'linux' && (
                     <div className="space-y-2">
                       <div className="flex items-center gap-2 font-mono font-bold text-white text-xs">
-                        <Terminal className="w-4 h-4 text-red-400" />
+                        <Terminal className="w-4 h-4 text-sky-400" />
                         <span>{gs.linuxTitle}</span>
                       </div>
                       <ol className="list-decimal pl-5 space-y-1.5 text-zinc-300 leading-relaxed">
-                        <li>{gs.linuxStep1BeforeCode}<code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">./Ghostboard.AppImage</code>{gs.linuxStep1AfterCode}</li>
+                        <li>
+                          {gs.linuxStep1BeforeCode}
+                          <code className="font-mono text-white bg-white/10 px-1 py-0.5 rounded">
+                            ./Ghostboard.AppImage
+                          </code>
+                          {gs.linuxStep1AfterCode}
+                        </li>
                         <li>{gs.linuxStep2}</li>
                       </ol>
                     </div>
                   )}
                 </div>
 
-                {/* Troubleshooting Accordion */}
                 <details className="group/trouble bento-card p-4 sm:p-5 rounded-2xl border border-white/10 bg-black/50">
                   <summary className="cursor-pointer list-none flex items-center justify-between text-xs font-mono text-zinc-300 hover:text-white transition-colors">
                     <span className="flex items-center gap-2 font-bold">
-                      <HelpCircle className="w-4 h-4 text-red-400" />
+                      <HelpCircle className="w-4 h-4 text-sky-400" />
                       <span>{gs.troubleTitle}</span>
                     </span>
                     <ChevronDown className="w-4 h-4 text-zinc-500 transition-transform group-open/trouble:rotate-180" />
                   </summary>
                   <div className="mt-4 pt-3 border-t border-white/[0.08] space-y-2 text-xs text-zinc-400 font-sans leading-relaxed">
                     {gs.troubleItems.map((item, idx) => (
-                      <p key={idx}>• <strong>{item.label}</strong> {item.text}</p>
+                      <p key={idx}>
+                        • <strong>{item.label}</strong> {item.text}
+                      </p>
                     ))}
                   </div>
                 </details>
               </div>
             )}
 
-            {/* TAB 2: STEALTH SETUP */}
             {mainSection === 'stealth' && (
               <div className="surface-specular p-6 sm:p-8 space-y-6 rounded-3xl">
                 <div className="space-y-1">
-                  <div className="inline-flex items-center gap-2 text-xs font-mono text-rose-200 font-bold uppercase tracking-wider">
-                    <ShieldCheck className="w-3.5 h-3.5 text-red-400" />
+                  <div className="inline-flex items-center gap-2 text-xs font-mono text-emerald-200 font-bold uppercase tracking-wider">
+                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
                     <span>{gs.stealthBadge}</span>
                   </div>
-                  <h3 className="text-xl sm:text-2xl font-bold gb-crimson-display tracking-tight">
+                  <h3 className="text-xl sm:text-2xl font-bold gb-display-heading tracking-tight">
                     {gs.stealthTitle}
                   </h3>
-                  <p className="text-xs sm:text-sm text-zinc-400">
-                    {gs.stealthDesc}
-                  </p>
+                  <p className="text-xs sm:text-sm text-zinc-400">{gs.stealthDesc}</p>
                 </div>
 
-                {/* 3 Core Rules Grid */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-sky-500/12 border border-sky-400/30 flex items-center justify-center text-sky-200 font-mono font-bold text-xs">
                       01
                     </div>
                     <h4 className="text-sm font-bold text-white font-mono">{gs.rule1Title}</h4>
@@ -354,25 +358,27 @@ export default function GuidePage() {
                   </div>
 
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-500/12 border border-emerald-400/30 flex items-center justify-center text-emerald-200 font-mono font-bold text-xs">
                       02
                     </div>
                     <h4 className="text-sm font-bold text-white font-mono flex items-center justify-between">
                       <span>{gs.rule2Title}</span>
-                      <kbd className="kbd-obsidian text-rose-200 text-xs">Space</kbd>
+                      <kbd className="kbd-obsidian text-sky-200 text-xs">Space</kbd>
                     </h4>
                     <p className="text-xs text-zinc-300 leading-relaxed font-sans">
-                      {gs.rule2BeforeCode}<code className="font-mono text-white">Space</code>{gs.rule2AfterCode}
+                      {gs.rule2BeforeCode}
+                      <code className="font-mono text-white">Space</code>
+                      {gs.rule2AfterCode}
                     </p>
                   </div>
 
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-violet-500/12 border border-violet-400/30 flex items-center justify-center text-violet-200 font-mono font-bold text-xs">
                       03
                     </div>
                     <h4 className="text-sm font-bold text-white font-mono flex items-center justify-between">
                       <span>{gs.rule3Title}</span>
-                      <kbd className="kbd-obsidian text-rose-200 text-xs">Ctrl+Alt+T</kbd>
+                      <kbd className="kbd-obsidian text-sky-200 text-xs">Ctrl+Alt+T</kbd>
                     </h4>
                     <p className="text-xs text-zinc-300 leading-relaxed font-sans">
                       {gs.rule3Desc}
@@ -380,43 +386,48 @@ export default function GuidePage() {
                   </div>
                 </div>
 
-                {/* Technical details accordion */}
                 <details className="group/stealth-tech bento-card p-4 sm:p-5 rounded-2xl border border-white/10 bg-black/50">
                   <summary className="cursor-pointer list-none flex items-center justify-between text-xs font-mono text-zinc-400 hover:text-white transition-colors">
                     <span className="flex items-center gap-2 font-bold">
-                      <Lock className="w-4 h-4 text-zinc-400" />
+                      <Lock className="w-4 h-4 text-sky-400" />
                       <span>{gs.underHoodTitle}</span>
                     </span>
                     <ChevronDown className="w-4 h-4 text-zinc-500 transition-transform group-open/stealth-tech:rotate-180" />
                   </summary>
                   <div className="mt-4 pt-3 border-t border-white/[0.08] space-y-2 text-xs text-zinc-400 font-mono leading-relaxed">
-                    <p>• <strong>Windows:</strong> {gs.underHoodWinBeforeCode}<code className="text-zinc-200">SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)</code>{gs.underHoodWinAfterCode}</p>
-                    <p>• <strong>macOS:</strong> {gs.underHoodMacBeforeCode}<code className="text-zinc-200">NSWindow.sharingType = .none</code>{gs.underHoodMacAfterCode}</p>
+                    <p>
+                      • <strong>Windows:</strong> {gs.underHoodWinBeforeCode}
+                      <code className="text-zinc-200">
+                        SetWindowDisplayAffinity(WDA_EXCLUDEFROMCAPTURE)
+                      </code>
+                      {gs.underHoodWinAfterCode}
+                    </p>
+                    <p>
+                      • <strong>macOS:</strong> {gs.underHoodMacBeforeCode}
+                      <code className="text-zinc-200">NSWindow.sharingType = .none</code>
+                      {gs.underHoodMacAfterCode}
+                    </p>
                   </div>
                 </details>
               </div>
             )}
 
-            {/* TAB 3: PSYCHOLOGY & SENIOR DELIVERY */}
             {mainSection === 'psychology' && (
               <div className="surface-specular p-6 sm:p-8 space-y-6 rounded-3xl">
                 <div className="space-y-1">
-                  <div className="inline-flex items-center gap-2 text-xs font-mono text-rose-200 font-bold uppercase tracking-wider">
-                    <Sparkles className="w-3.5 h-3.5 text-red-400" />
+                  <div className="inline-flex items-center gap-2 text-xs font-mono text-violet-200 font-bold uppercase tracking-wider">
+                    <Sparkles className="w-3.5 h-3.5 text-violet-400" />
                     <span>{g.psychologyBadge}</span>
                   </div>
-                  <h3 className="text-xl sm:text-2xl font-bold gb-crimson-display tracking-tight">
+                  <h3 className="text-xl sm:text-2xl font-bold gb-display-heading tracking-tight">
                     {gs.psychTitle}
                   </h3>
-                  <p className="text-xs sm:text-sm text-zinc-400">
-                    {gs.psychDesc}
-                  </p>
+                  <p className="text-xs sm:text-sm text-zinc-400">{gs.psychDesc}</p>
                 </div>
 
-                {/* 3 Advice Cards */}
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-sky-500/12 border border-sky-400/30 flex items-center justify-center text-sky-200 font-mono font-bold text-xs">
                       01
                     </div>
                     <h4 className="text-sm font-bold text-white font-mono">{gs.advice1Title}</h4>
@@ -426,7 +437,7 @@ export default function GuidePage() {
                   </div>
 
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-emerald-500/12 border border-emerald-400/30 flex items-center justify-center text-emerald-200 font-mono font-bold text-xs">
                       02
                     </div>
                     <h4 className="text-sm font-bold text-white font-mono">{gs.advice2Title}</h4>
@@ -436,7 +447,7 @@ export default function GuidePage() {
                   </div>
 
                   <div className="p-5 rounded-2xl bg-white/[0.02] border border-white/10 space-y-2">
-                    <div className="w-8 h-8 rounded-xl bg-red-500/12 border border-red-500/30 flex items-center justify-center text-rose-200 font-mono font-bold text-xs">
+                    <div className="w-8 h-8 rounded-xl bg-violet-500/12 border border-violet-400/30 flex items-center justify-center text-violet-200 font-mono font-bold text-xs">
                       03
                     </div>
                     <h4 className="text-sm font-bold text-white font-mono">{gs.advice3Title}</h4>
@@ -446,13 +457,12 @@ export default function GuidePage() {
                   </div>
                 </div>
 
-                {/* Bridge Key Helper Card */}
                 {g.bridgeFeatureTitle && (
-                  <div className="p-5 rounded-2xl bg-red-950/20 border border-red-500/30 space-y-2">
-                    <div className="flex items-center gap-2 font-mono text-xs font-bold text-rose-200 uppercase">
-                      <Sparkles className="w-4 h-4 text-red-400" />
+                  <div className="p-5 rounded-2xl bg-violet-500/[0.07] border border-violet-400/30 space-y-2">
+                    <div className="flex items-center gap-2 font-mono text-xs font-bold text-violet-200 uppercase">
+                      <Sparkles className="w-4 h-4 text-violet-400" />
                       <span>{g.bridgeFeatureTitle}</span>
-                      <span className="px-2 py-0.5 rounded bg-red-500/20 text-rose-200 text-xs font-mono border border-red-500/30 ml-auto">
+                      <span className="px-2 py-0.5 rounded bg-violet-500/20 text-violet-200 text-xs font-mono border border-violet-400/30 ml-auto">
                         [B] KEY
                       </span>
                     </div>
@@ -465,25 +475,19 @@ export default function GuidePage() {
             )}
           </div>
 
-          {/* ═══════════════════════════════════════════════════════════════════════
-              BOTTOM CTA: 30-SEC READINESS CHECK & COMPANION QR
-          ═══════════════════════════════════════════════════════════════════════ */}
+          {/* Bottom CTA */}
           <SpotlightCard
             enableTilt={true}
-            glowColor="rgba(220, 38, 38, 0.24)"
+            glowColor="rgba(56, 189, 248, 0.22)"
             className="surface-specular p-6 sm:p-8 rounded-3xl flex flex-col sm:flex-row items-center justify-between gap-6"
           >
             <div className="space-y-1.5 text-center sm:text-left">
-              <div className="flex items-center justify-center sm:justify-start gap-2 text-xs font-mono text-rose-200 font-bold">
-                <Volume2 className="w-4 h-4 text-red-400" />
+              <div className="flex items-center justify-center sm:justify-start gap-2 text-xs font-mono text-sky-200 font-bold">
+                <Volume2 className="w-4 h-4 text-sky-400" />
                 <span>{g.ctaBadge}</span>
               </div>
-              <h3 className="text-lg sm:text-xl font-bold gb-crimson-display">
-                {g.ctaTitle}
-              </h3>
-              <p className="text-xs text-zinc-400 font-sans max-w-md">
-                {g.ctaDesc}
-              </p>
+              <h3 className="text-lg sm:text-xl font-bold gb-display-heading">{g.ctaTitle}</h3>
+              <p className="text-xs text-zinc-400 font-sans max-w-md">{g.ctaDesc}</p>
             </div>
 
             <div className="flex flex-wrap items-center justify-center gap-3">

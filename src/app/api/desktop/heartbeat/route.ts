@@ -1,10 +1,13 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getUserBySessionToken } from '@/lib/serverDb';
-import { registerOrUpdateDesktopNode } from '@/lib/desktopFleetStore';
+import { registerOrUpdateDesktopNodeAsync } from '@/lib/desktopFleetStore';
 import { checkRateLimit, getClientIp, validateOrigin } from '@/lib/rateLimit';
+import { extractSessionToken, resolveEffectivePlan } from '@/lib/devGuard';
 import { syncStore } from '@/lib/interviewSyncStore';
 import { corsPreflight, withCors } from '@/lib/cors';
+import { logger } from '@/lib/logger';
 
+const log = logger.child({ component: 'desktopHeartbeat' });
 export const dynamic = 'force-dynamic';
 
 export async function OPTIONS(req: NextRequest) {
@@ -13,7 +16,11 @@ export async function OPTIONS(req: NextRequest) {
 
 export async function POST(req: NextRequest) {
   try {
-    if (!validateOrigin(req)) {
+    const origin = req.headers.get('origin');
+    const referer = req.headers.get('referer');
+    const secFetchSite = req.headers.get('sec-fetch-site');
+    const hasExplicitOrigin = Boolean(origin || referer || secFetchSite === 'cross-site');
+    if (hasExplicitOrigin && !validateOrigin(req)) {
       return withCors(
         req,
         NextResponse.json({ error: 'Origin mismatch' }, { status: 403 }),
@@ -43,14 +50,29 @@ export async function POST(req: NextRequest) {
       isCapturing = false,
       sttStatus = 'idle',
       micStatus = 'active',
-      audioLatencyMs = 25,
+      audioLatencyMs = 0,
     } = body;
 
     const resolvedToken =
-      (typeof token === 'string' && token) ||
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ||
+      (typeof token === 'string' && token.trim()) ||
+      extractSessionToken(req) ||
       '';
+
+    if (process.env.NODE_ENV === 'production' && !resolvedToken) {
+      return withCors(
+        req,
+        NextResponse.json({ error: 'Unauthorized', code: 'AUTH_REQUIRED' }, { status: 401 }),
+        'POST, OPTIONS'
+      );
+    }
+
+    if (!validateOrigin(req)) {
+      return withCors(
+        req,
+        NextResponse.json({ error: 'Origin mismatch' }, { status: 403 }),
+        'POST, OPTIONS'
+      );
+    }
 
     let user = null;
     if (resolvedToken) {
@@ -71,7 +93,7 @@ export async function POST(req: NextRequest) {
     if (process.env.NODE_ENV === 'production' && !user) {
       return withCors(
         req,
-        NextResponse.json({ error: 'Unauthorized' }, { status: 401 }),
+        NextResponse.json({ error: 'Unauthorized', code: 'AUTH_REQUIRED' }, { status: 401 }),
         'POST, OPTIONS'
       );
     }
@@ -79,11 +101,13 @@ export async function POST(req: NextRequest) {
     // Default guest candidate in dev/test only if unauthenticated desktop client
     const userId = user?.id || 'desktop-guest';
     const userEmail = user?.email || 'guest@ghostboard.local';
-    const userPlan = user?.plan || 'free';
+    const userPlan = user ? resolveEffectivePlan(user) : 'free';
 
     const clientIp = getClientIp(req);
+    const parsedLatency = Number(audioLatencyMs);
+    const safeLatencyMs = Number.isFinite(parsedLatency) && parsedLatency >= 0 ? Math.round(parsedLatency) : 0;
 
-    const node = registerOrUpdateDesktopNode({
+    const node = await registerOrUpdateDesktopNodeAsync({
       nodeId: typeof nodeId === 'string' && nodeId ? nodeId : undefined,
       userId,
       userEmail,
@@ -94,7 +118,7 @@ export async function POST(req: NextRequest) {
       isCapturing: Boolean(isCapturing),
       sttStatus,
       micStatus,
-      audioLatencyMs: Number(audioLatencyMs) || 25,
+      audioLatencyMs: safeLatencyMs,
       ip: clientIp,
     });
 
@@ -123,10 +147,11 @@ export async function POST(req: NextRequest) {
       'POST, OPTIONS'
     );
   } catch (error: unknown) {
+    log.error('Desktop heartbeat failed', undefined, error);
     return withCors(
       req,
       NextResponse.json(
-        { error: (error as { message?: string })?.message || 'Heartbeat failed', code: 'HEARTBEAT_ERROR' },
+        { error: 'Heartbeat failed', code: 'HEARTBEAT_ERROR' },
         { status: 500 }
       ),
       'POST, OPTIONS'

@@ -43,7 +43,7 @@ export default function ProfilePage() {
   const [loading, setLoading] = useState(true);
   const [user, setUser] = useState<UserAccount | null>(null);
   const [candidateProfile, setCandidateProfile] = useState<CandidateProfile | null>(null);
-  const [selectedRoleKey, setSelectedRoleKey] = useState<string>("fullstack_react_node");
+  const [selectedRoleKey, setSelectedRoleKey] = useState<string>("fullstack");
   const [sessionCount, setSessionCount] = useState<number>(0);
   const [totalQuestions, setTotalQuestions] = useState<number>(0);
   const [isLoggingOut, setIsLoggingOut] = useState(false);
@@ -56,12 +56,45 @@ export default function ProfilePage() {
   const [devices, setDevices] = useState<DeviceSession[]>([]);
   const [loadingDevices, setLoadingDevices] = useState(false);
 
-  // Load Resume Context
+  // Load Unified Profile & Resume Context from server and sync to localStorage
   useEffect(() => {
-    fetch("/api/profile/context")
-      .then((res) => res.json())
+    fetch("/api/profile/context", { cache: "no-store" })
+      .then((res) => (res.ok ? res.json() : null))
       .then((data) => {
-        if (data.resumeContext) setResumeContext(data.resumeContext);
+        if (!data) return;
+        const local = getStoredCandidateProfile();
+        const serverProf =
+          data.candidateProfile && typeof data.candidateProfile === "object"
+            ? (data.candidateProfile as Partial<CandidateProfile>)
+            : null;
+
+        if (typeof data.resumeContext === "string" && data.resumeContext) {
+          setResumeContext(data.resumeContext);
+        } else if (serverProf?.cvContext) {
+          setResumeContext(serverProf.cvContext);
+        }
+
+        if (serverProf && (serverProf.role || Array.isArray(serverProf.techStack) || serverProf.cvContext)) {
+          const merged: CandidateProfile = {
+            ...local,
+            ...serverProf,
+            techStack: Array.isArray(serverProf.techStack) ? serverProf.techStack : local.techStack,
+            petProjects: Array.isArray(serverProf.petProjects) ? serverProf.petProjects : local.petProjects,
+            cvContext:
+              serverProf.cvContext ??
+              (typeof data.resumeContext === "string" && data.resumeContext ? data.resumeContext : local.cvContext),
+          };
+          setCandidateProfile(merged);
+          try {
+            localStorage.setItem("ghostboard_candidate_profile", JSON.stringify(merged));
+          } catch {}
+          const matchingKey = Object.keys(ROLE_PRESETS).find(
+            (key) => ROLE_PRESETS[key].role === merged.role
+          );
+          if (matchingKey) {
+            setSelectedRoleKey(matchingKey);
+          }
+        }
       })
       .catch(() => {});
   }, []);
@@ -282,12 +315,23 @@ export default function ProfilePage() {
     });
   };
 
-  const handleSaveProfile = () => {
+  const handleSaveProfile = async () => {
     if (!candidateProfile) return;
     setIsSavingProfile(true);
 
     try {
       localStorage.setItem("ghostboard_candidate_profile", JSON.stringify(candidateProfile));
+      await fetch("/api/profile/context", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          candidateProfile,
+          ...(resumeContext ? { resumeContext } : {}),
+        }),
+      }).catch(() => {});
+      try {
+        window.dispatchEvent(new CustomEvent("ghostboard:profile-updated", { detail: candidateProfile }));
+      } catch {}
       toast.success(t.toastProfileSaved(candidateProfile.role));
     } catch {
       toast.error(t.toastSaveError);
@@ -450,7 +494,16 @@ export default function ProfilePage() {
                 {activeTab === "security_billing" && (
                   <div className="grid grid-cols-1 gap-6 xl:grid-cols-12 items-start">
                     <div className="xl:col-span-5 space-y-6">
-                      <SubscriptionStatusCard plan={user?.plan || "free"} locale={locale} onManageBilling={handleManageBilling} />
+                      <SubscriptionStatusCard
+                        plan={user?.plan || "free"}
+                        locale={locale}
+                        onManageBilling={handleManageBilling}
+                        onStatusChange={(nextPlan) => {
+                          setUser((prev) =>
+                            prev ? { ...prev, plan: nextPlan as UserAccount["plan"] } : prev
+                          );
+                        }}
+                      />
                     </div>
                     <div className="xl:col-span-7 space-y-6">
                       <DeviceManager
@@ -461,7 +514,11 @@ export default function ProfilePage() {
                         onRevokeDevice={handleRevokeDevice}
                         onRevokeAllOthers={handleRevokeAllOthers}
                       />
-                      <SecuritySettings locale={locale} onPasswordChange={handlePasswordChange} />
+                      <SecuritySettings
+                        locale={locale}
+                        userEmail={user?.email}
+                        onPasswordChange={handlePasswordChange}
+                      />
                     </div>
                   </div>
                 )}

@@ -87,6 +87,6 @@ export async function POST(req: NextRequest) {
 
   return NextResponse.json({
     url: `${origin}/pricing?manage=subscription`,
-    provider: summary.provider || 'sandbox',
+    provider: summary.provider || (process.env.NODE_ENV === 'production' ? 'none' : 'sandbox'),
   });
 }

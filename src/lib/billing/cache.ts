@@ -1,6 +1,6 @@
 import { Redis } from '@upstash/redis';
 import type { Plan } from '@/lib/plans';
-import { invalidateSessionUserCache } from '@/lib/serverDb';
+import { invalidateSessionUserCache, invalidateUserAcrossInstances } from '@/lib/serverDb';
 import {
   getCachedUserByEmail,
   getCachedUserById,
@@ -19,6 +19,8 @@ export interface BillingEntitlement {
   provider: BillingProvider | null;
   billingCycle: BillingInterval | null;
   lastPaymentId: string | null;
+  subscriptionId?: string | null;
+  cancelAtPeriodEnd?: boolean;
   cardTokenAvailable?: boolean;
   updatedAt: number;
 }
@@ -176,6 +178,8 @@ export async function invalidateAndRefreshUserL1Caches(params: {
   provider?: BillingProvider | null;
   billingCycle?: BillingInterval | null;
   lastPaymentId?: string | null;
+  subscriptionId?: string | null;
+  cancelAtPeriodEnd?: boolean;
   cardTokenAvailable?: boolean;
 }): Promise<BillingEntitlement> {
   const normalizedEmail = (params.email || '').toLowerCase();
@@ -187,42 +191,51 @@ export async function invalidateAndRefreshUserL1Caches(params: {
     provider: params.provider ?? null,
     billingCycle: params.billingCycle ?? null,
     lastPaymentId: params.lastPaymentId ?? null,
+    subscriptionId: params.subscriptionId ?? null,
+    cancelAtPeriodEnd: params.cancelAtPeriodEnd ?? false,
     cardTokenAvailable: params.cardTokenAvailable ?? false,
     updatedAt: Date.now(),
   };
 
-  // 1. Update L1 billing entitlement cache immediately (<1ms).
+  const cachedById = getCachedUserById(params.userId);
+  const cachedByEmail = normalizedEmail
+    ? getCachedUserByEmail(normalizedEmail)
+    : null;
+
+  // 1. Purge stale L1 sessionUserCache locally AND broadcast Redis invalidation across instances BEFORE re-populating L1 caches
+  invalidateSessionUserCache(undefined, params.userId);
+  await invalidateUserAcrossInstances(params.userId);
+
+  // 2. Update L1 billing entitlement cache immediately (<1ms).
   setL1BillingEntitlement(entitlement);
 
-  // 2. Patch in-memory user caches (both by ID and by email) so `getUserById`/`getUserByEmail`
+  // 3. Patch in-memory user caches (both by ID and by email) so `getUserById`/`getUserByEmail`
   //    never return stale pre-payment `plan` values.
-  const cachedById = getCachedUserById(params.userId);
   if (cachedById) {
     setCachedUser(
       {
         ...cachedById,
         plan: params.plan,
+        ...(params.cancelAtPeriodEnd !== undefined
+          ? { cancelAtPeriodEnd: params.cancelAtPeriodEnd }
+          : {}),
       },
       false,
     );
   }
 
-  if (normalizedEmail) {
-    const cachedByEmail = getCachedUserByEmail(normalizedEmail);
-    if (cachedByEmail) {
-      setCachedUser(
-        {
-          ...cachedByEmail,
-          plan: params.plan,
-        },
-        false,
-      );
-    }
+  if (cachedByEmail) {
+    setCachedUser(
+      {
+        ...cachedByEmail,
+        plan: params.plan,
+        ...(params.cancelAtPeriodEnd !== undefined
+          ? { cancelAtPeriodEnd: params.cancelAtPeriodEnd }
+          : {}),
+      },
+      false,
+    );
   }
-
-  // 3. Purge L1 sessionUserCache (`serverDb.ts`) so active Bearer/cookie sessions
-  //    resolve fresh plan status on the very next request without re-logging in.
-  invalidateSessionUserCache(undefined, params.userId);
 
   // 4. Mirror into Upstash Redis for cross-instance propagation when available.
   const redis = getBillingRedis();

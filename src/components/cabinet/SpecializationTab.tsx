@@ -255,15 +255,12 @@ export function SpecializationTab({
   const hasJd = Boolean(candidateProfile?.jobDescription?.trim());
   const cvChars = resumeContext.trim().length;
 
-  // PDF / DOCX Upload & Extraction Handler
+  // PDF Upload & Extraction Handler (backend enforces PDF magic bytes, max 10MB)
   const processPdfFile = async (file: File) => {
     const lowerName = file.name.toLowerCase();
     const isPdf = lowerName.endsWith(".pdf") || file.type === "application/pdf";
-    const isDocx =
-      lowerName.endsWith(".docx") ||
-      file.type === "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
-    if (!isPdf && !isDocx) {
-      toast.error(isUa ? "Підтримуються лише файли PDF або DOCX (до 10 МБ)" : "Only PDF or DOCX files are supported (up to 10MB)");
+    if (!isPdf) {
+      toast.error(isUa ? "Підтримуються лише файли PDF (до 10 МБ)" : "Only PDF files are supported (up to 10MB)");
       return;
     }
     if (file.size > 10 * 1024 * 1024) {
@@ -278,7 +275,7 @@ export function SpecializationTab({
       setUploadScanStep(isUa ? "Видобування досвіду та контексту..." : "Extracting experience & candidate background...");
     }, 600);
     const t2 = setTimeout(() => {
-      setUploadScanStep(isUa ? "Аналіз стеку технологій та проектів..." : "Detecting tech stack & competencies...");
+      setUploadScanStep(isUa ? "Аналіз стеку технологій та проєктів..." : "Detecting tech stack & competencies...");
     }, 1400);
 
     try {
@@ -295,30 +292,91 @@ export function SpecializationTab({
 
       const data = await res.json();
       if (res.ok && data.success) {
+        const parsed =
+          data.profile && typeof data.profile === "object"
+            ? (data.profile as {
+                role?: string;
+                level?: string;
+                techStack?: string[];
+                summary?: string;
+                petProjects?: Array<{
+                  id?: string;
+                  name?: string;
+                  title?: string;
+                  description?: string;
+                  keyHighlight?: string;
+                  keyAchievement?: string;
+                }>;
+                customContext?: string;
+                cvContext?: string;
+              })
+            : (data as {
+                role?: string;
+                level?: string;
+                techStack?: string[];
+                summary?: string;
+                petProjects?: Array<{
+                  id?: string;
+                  name?: string;
+                  title?: string;
+                  description?: string;
+                  keyHighlight?: string;
+                  keyAchievement?: string;
+                }>;
+                customContext?: string;
+                cvContext?: string;
+              });
+
+        const incomingStack = Array.isArray(parsed.techStack) ? parsed.techStack : [];
         const mergedStack = Array.from(
-          new Set([...(candidateProfile?.techStack || []), ...(data.techStack || [])])
+          new Set([...(candidateProfile?.techStack || []), ...incomingStack])
         );
+        const mappedProjects =
+          Array.isArray(parsed.petProjects) && parsed.petProjects.length > 0
+            ? parsed.petProjects.map((item, idx) => ({
+                id: item.id || `parsed_proj_${Date.now()}_${idx}`,
+                name: item.name || item.title || `Project #${idx + 1}`,
+                description: item.description || "",
+                keyHighlight: item.keyHighlight || item.keyAchievement || "",
+              }))
+            : candidateProfile?.petProjects || [];
+
+        const validLevels = new Set(["junior", "middle", "senior", "lead"]);
+        const normalizedLevel =
+          typeof parsed.level === "string" && validLevels.has(parsed.level.toLowerCase())
+            ? (parsed.level.toLowerCase() as "junior" | "middle" | "senior" | "lead")
+            : candidateProfile?.level || "middle";
+
+        const extractedContext = parsed.cvContext || parsed.summary || data.fullText || parsed.customContext || "";
 
         const updatedProfile: CandidateProfile = {
+          ...(candidateProfile || {
+            role: "Software Engineer",
+            techStack: [],
+            petProjects: [],
+            customContext: "",
+          }),
           age: candidateProfile?.age || 25,
-          level: (data.level as "junior" | "middle" | "senior" | "lead") || candidateProfile?.level || "middle",
-          role: data.role || candidateProfile?.role || "Software Engineer",
+          level: normalizedLevel,
+          role: parsed.role || candidateProfile?.role || "Software Engineer",
           techStack: mergedStack.length > 0 ? mergedStack : (candidateProfile?.techStack || []),
-          petProjects: data.petProjects?.length ? data.petProjects : (candidateProfile?.petProjects || []),
-          customContext: data.customContext || candidateProfile?.customContext || "",
-          cvContext: data.cvContext || candidateProfile?.cvContext || "",
+          petProjects: mappedProjects,
+          customContext: parsed.customContext || candidateProfile?.customContext || "",
+          cvContext: extractedContext || candidateProfile?.cvContext || "",
           jobDescription: candidateProfile?.jobDescription || "",
         };
 
         onProfileChange(updatedProfile);
 
-        const newContext = data.cvContext || data.fullText || data.customContext || "";
-        if (newContext) {
-          onResumeContextChange(newContext);
+        const nextResumeContext = extractedContext || resumeContext;
+        if (extractedContext) {
+          onResumeContextChange(extractedContext);
         }
 
         // Sync both structured CandidateProfile and resumeContext to /api/profile/context
-        syncCandidateProfileToServer(updatedProfile, newContext || undefined);
+        syncCandidateProfileToServer(updatedProfile, extractedContext || undefined);
+        setBaseline(JSON.stringify({ p: updatedProfile, r: nextResumeContext }));
+        savedRef.current = { p: updatedProfile, r: nextResumeContext };
 
         // Auto-save to localStorage
         try {
@@ -327,8 +385,8 @@ export function SpecializationTab({
 
         toast.success(
           isUa
-            ? `Резюме успішно розпізнано! Роль: ${data.role || "Розробник"}, знайдено навичок: ${data.techStack?.length || 0}`
-            : `CV parsed! Role: ${data.role || "Engineer"}, skills: ${data.techStack?.length || 0}`
+            ? `Резюме успішно розпізнано! Роль: ${parsed.role || updatedProfile.role}, знайдено навичок: ${incomingStack.length}`
+            : `CV parsed! Role: ${parsed.role || updatedProfile.role}, skills: ${incomingStack.length}`
         );
       } else {
         toast.error(data.error || (isUa ? "Не вдалося розпізнати PDF" : "Failed to parse PDF"));
@@ -398,7 +456,7 @@ export function SpecializationTab({
         <input
           ref={fileInputRef}
           type="file"
-          accept=".pdf,.docx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+          accept=".pdf,application/pdf"
           className="hidden"
           onChange={(e) => {
             if (e.target.files && e.target.files[0]) processPdfFile(e.target.files[0]);
@@ -437,11 +495,11 @@ export function SpecializationTab({
                         ? `Резюме збережено · ${cvChars.toLocaleString()} символів`
                         : `Resume on file · ${cvChars.toLocaleString()} characters`
                       : isUa
-                      ? "Перетягніть PDF або DOCX сюди"
-                      : "Drop a PDF or DOCX here"}
+                      ? "Перетягніть PDF-резюме сюди"
+                      : "Drop a PDF resume here"}
                   </p>
                   <p className="text-[11px] text-zinc-500">
-                    {isUa ? "До 10 МБ · файл обробляється в пам'яті й не зберігається" : "Up to 10 MB · processed in memory, the file itself is not stored"}
+                    {isUa ? "Лише PDF до 10 МБ · файл обробляється в пам'яті й не зберігається" : "PDF only up to 10 MB · processed in memory, the file itself is not stored"}
                   </p>
                 </div>
               </div>

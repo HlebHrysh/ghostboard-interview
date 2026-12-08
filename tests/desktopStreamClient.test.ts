@@ -1,6 +1,7 @@
 import { describe, it, expect } from 'vitest';
 import {
   DualStreamClient,
+  DesktopApiAuthError,
   parseDualStreamDelimiters,
 } from '../desktop/src/lib/streamClient';
 
@@ -246,33 +247,77 @@ const consumer = kafka.consumer({ groupId: 'order-group' });
       delete (globalThis as any).window;
     });
 
-    it('attaches Authorization Bearer token header in requestStream fetch', async () => {
+    it('attaches Authorization Bearer token header and rejects with DesktopApiAuthError on 401/403 without heuristic fallback', async () => {
       const client = new DualStreamClient('http://localhost:3001');
-      let capturedHeaders: any = null;
+      let capturedHeaders: Record<string, string> | null = null;
 
       const originalFetch = globalThis.fetch;
-      globalThis.fetch = async (_url: any, init: any) => {
-        capturedHeaders = init?.headers;
-        return {
-          ok: false,
-          status: 401,
-        } as any;
-      };
+      globalThis.fetch = (async (_url: string | URL | Request, init?: RequestInit) => {
+        capturedHeaders = (init?.headers as Record<string, string>) || null;
+        return new Response(
+          JSON.stringify({ error: 'Unauthorized session' }),
+          { status: 401, headers: { 'Content-Type': 'application/json' } }
+        );
+      }) as typeof fetch;
+
+      let onCompleteCalled = false;
+      let capturedError: unknown = null;
 
       try {
-        await client.requestStream(
-          {
-            question: 'Explain OAuth 2.0 PKCE',
-            authToken: 'gb_mock_token_123',
+        await expect(
+          client.requestStream(
+            {
+              question: 'Explain OAuth 2.0 PKCE',
+              authToken: 'gb_mock_token_123',
+            },
+            {
+              onComplete: () => {
+                onCompleteCalled = true;
+              },
+              onError: (err) => {
+                capturedError = err;
+              },
+            }
+          )
+        ).rejects.toThrow(DesktopApiAuthError);
+
+        expect(onCompleteCalled).toBe(false);
+        expect(capturedError).toBeInstanceOf(DesktopApiAuthError);
+        expect((capturedError as DesktopApiAuthError).status).toBe(401);
+        expect(capturedHeaders).toBeTruthy();
+        expect(capturedHeaders?.['Authorization']).toBe('Bearer gb_mock_token_123');
+        expect(capturedHeaders?.['x-ghostboard-client']).toBe('desktop-app');
+
+        for (const code of ['TRIAL_LIMIT_REACHED', 'TIER_REQUIRED', 'ACCOUNT_SUSPENDED'] as const) {
+          globalThis.fetch = (async () =>
+            new Response(
+              JSON.stringify({ code, error: `Blocked: ${code}` }),
+              { status: 403, headers: { 'Content-Type': 'application/json' } }
+            )) as typeof fetch;
+
+          let err403: unknown = null;
+          try {
+            await client.requestStream(
+              { question: 'Explain Raft consensus', authToken: 'gb_mock_token_123' },
+              {
+                onComplete: () => {
+                  onCompleteCalled = true;
+                },
+              }
+            );
+          } catch (err) {
+            err403 = err;
           }
-        );
+
+          expect(err403).toBeInstanceOf(DesktopApiAuthError);
+          expect((err403 as DesktopApiAuthError).status).toBe(403);
+          expect((err403 as DesktopApiAuthError).code).toBe(code);
+          expect((err403 as DesktopApiAuthError).upgradeRequired).toBe(code !== 'ACCOUNT_SUSPENDED');
+          expect(onCompleteCalled).toBe(false);
+        }
       } finally {
         globalThis.fetch = originalFetch;
       }
-
-      expect(capturedHeaders).toBeTruthy();
-      expect(capturedHeaders['Authorization']).toBe('Bearer gb_mock_token_123');
-      expect(capturedHeaders['x-ghostboard-client']).toBe('desktop-app');
     });
 
     it('supports aborting active stream', async () => {

@@ -85,6 +85,10 @@
       background: #f59e0b;
       animation: pulse 1s infinite alternate;
     }
+    .status-dot.auth-required {
+      background: #f59e0b;
+      box-shadow: 0 0 8px rgba(245, 158, 11, 0.7);
+    }
     .status-label {
       font-size: 11px;
       font-family: ui-monospace, SFMono-Regular, monospace;
@@ -301,6 +305,10 @@
       <option value="bilingual">Bilingual (EN technical + UA hook)</option>
       <option value="uk">Ukrainian (Українська)</option>
       <option value="en">English (Official terminology)</option>
+      <option value="pl">Polski (Polish)</option>
+      <option value="de">Deutsch (German)</option>
+      <option value="fr">Français (French)</option>
+      <option value="es">Español (Spanish)</option>
     </select>
   </div>
 
@@ -343,7 +351,7 @@
   </div>
 
   <div class="hint-box">
-    Хоткей: <kbd>Alt + Shift + G</kbd> на LeetCode, HackerRank, Codeforces, CodeSignal, Codility або ; на інших сайтах — через іконку розширення або команду браузера (activeTab).
+    Хоткей: <kbd>Alt + Shift + G</kbd> на LeetCode, HackerRank, Codeforces, CodeSignal, Codility або на виділеному тексті; на інших сайтах — через іконку розширення або команду браузера (activeTab).
   </div>
 
   <script src="popup.js"></script>

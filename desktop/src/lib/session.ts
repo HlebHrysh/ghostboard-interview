@@ -47,6 +47,8 @@ export interface AnswerEntry {
   totalMs: number | null;
   modifier: string | null;
   error: string | null;
+  errorCode?: string | null;
+  upgradeRequired?: boolean;
   source: AnswerSource;
   completedPillarIndices?: number[];
   activePillarIndex?: number;
@@ -92,7 +94,7 @@ export type SessionAction =
   | { type: 'question'; id: string; text: string; ts: number }
   | { type: 'chunk'; id: string; token: string; ts: number }
   | { type: 'done'; id: string; full?: string; latencyMs?: number; ts: number }
-  | { type: 'fail'; id?: string; message: string }
+  | { type: 'fail'; id?: string; message: string; errorCode?: string | null; upgradeRequired?: boolean }
   | {
       type: 'ask';
       answerId: string;
@@ -438,7 +440,13 @@ export function sessionReducer(state: SessionState, action: SessionAction): Sess
       const answers = state.answers.map((a) => {
         if (a.status !== 'streaming') return a;
         if (action.id && a.id !== action.id && a.localId !== action.id && state.pendingAsk?.answerId !== a.id) return a;
-        return { ...a, status: 'error' as const, error: action.message };
+        return {
+          ...a,
+          status: 'error' as const,
+          error: action.message,
+          errorCode: action.errorCode ?? null,
+          upgradeRequired: Boolean(action.upgradeRequired),
+        };
       });
       return { ...state, answers, pendingAsk: null };
     }

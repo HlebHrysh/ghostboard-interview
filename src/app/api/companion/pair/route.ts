@@ -2,7 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { getSessionUser, createSession } from '@/lib/serverDb';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
 import { getAppBaseUrl } from '@/lib/oauth';
+import { issueOneTimeCode } from '@/lib/oneTimeCodeStore';
+import { extractSessionToken } from '@/lib/devGuard';
+import { logger } from '@/lib/logger';
 
+const log = logger.child({ component: 'companionPair' });
 export const dynamic = 'force-dynamic';
 
 export async function POST(req: NextRequest) {
@@ -19,9 +23,7 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const token =
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+    const token = extractSessionToken(req);
 
     const user = token ? await getSessionUser(token) : null;
     if (!user) {
@@ -33,23 +35,31 @@ export async function POST(req: NextRequest) {
 
     // Generate a fresh session token specifically for the paired companion phone device
     const deviceSession = await createSession(user.id, 'phone');
+    const { code, expiresAt: codeExpiresAt } = await issueOneTimeCode(
+      'companion_pair',
+      { token: deviceSession.token, userId: user.id },
+      300
+    );
     const baseUrl = getAppBaseUrl(req);
-    const companionUrl = `${baseUrl}/companion/${deviceSession.token}`;
-    const desktopDeepLink = `ghostboard://pair?token=${deviceSession.token}`;
+    const companionUrl = `${baseUrl}/companion?code=${encodeURIComponent(code)}`;
+    const desktopDeepLink = `ghostboard://pair?code=${encodeURIComponent(code)}`;
 
     return NextResponse.json(
       {
         success: true,
+        code,
         token: deviceSession.token,
         userId: user.id,
         email: user.email,
         companionUrl,
         desktopDeepLink,
+        codeExpiresAt,
         expiresAt: deviceSession.expiresAt,
       },
       { headers: { 'Cache-Control': 'private, no-store' } }
     );
   } catch (err: unknown) {
-    return NextResponse.json({ error: (err as { message?: string })?.message || 'Internal error' }, { status: 500 });
+    log.error('Companion pair failed', undefined, err);
+    return NextResponse.json({ error: 'Internal error' }, { status: 500 });
   }
 }

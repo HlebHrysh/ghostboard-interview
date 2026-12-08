@@ -1,7 +1,11 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, checkKeyRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { extractSessionToken, resolveEffectivePlan } from '@/lib/devGuard';
 import { getSessionUser } from '@/lib/serverDb';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'audioTts' });
 
 // In-memory audio cache for instant replays & zero latency (max 100 entries)
 const audioCache = new Map<string, Buffer>();
@@ -43,75 +47,12 @@ const DEEPGRAM_VOICES: Record<string, string> = {
   zeus: 'aura-zeus-en',
 };
 
-function splitTextIntoChunks(text: string, maxLen = 170): string[] {
-  const clean = text.replace(/[\r\n\t]+/g, ' ').trim();
-  if (clean.length <= maxLen) return [clean];
-
-  const chunks: string[] = [];
-  const sentences = clean.split(/(?<=[.?!;:,])\s+/);
-  let current = '';
-
-  for (const sentence of sentences) {
-    if ((current + ' ' + sentence).trim().length <= maxLen) {
-      current = (current + ' ' + sentence).trim();
-    } else {
-      if (current) chunks.push(current);
-      if (sentence.length <= maxLen) {
-        current = sentence;
-      } else {
-        const words = sentence.split(' ');
-        let wordChunk = '';
-        for (const w of words) {
-          if ((wordChunk + ' ' + w).trim().length <= maxLen) {
-            wordChunk = (wordChunk + ' ' + w).trim();
-          } else {
-            if (wordChunk) chunks.push(wordChunk);
-            wordChunk = w;
-          }
-        }
-        current = wordChunk;
-      }
-    }
-  }
-  if (current) chunks.push(current);
-  return chunks.filter(c => c.length > 0);
-}
-
-async function fetchGoogleTTSFallback(text: string, lang: string): Promise<Buffer> {
-  const validLangs = ['uk', 'ua', 'en', 'pl', 'de', 'fr', 'es', 'pt', 'it', 'cs', 'nl'];
-  const targetLang = lang === 'ua' ? 'uk' : (validLangs.includes(lang) ? lang : 'en');
-  const chunks = splitTextIntoChunks(text);
-  const audioBuffers: Buffer[] = [];
-
-  for (const chunk of chunks) {
-    const url = `https://translate.google.com/translate_tts?ie=UTF-8&tl=${targetLang}&client=tw-ob&q=${encodeURIComponent(chunk)}`;
-    const res = await fetch(url, {
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
-        'Referer': 'https://translate.google.com/',
-      },
-      signal: AbortSignal.timeout(8000),
-    });
-
-    if (!res.ok) {
-      throw new Error(`Google TTS error: ${res.status}`);
-    }
-
-    const arrBuf = await res.arrayBuffer();
-    audioBuffers.push(Buffer.from(arrBuf));
-  }
-
-  return Buffer.concat(audioBuffers);
-}
-
 export async function GET(req: NextRequest) {
   if (!validateOrigin(req)) {
     return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
   }
 
-  const token =
-    req.cookies.get('ghostboard_session')?.value ||
-    req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+  const token = extractSessionToken(req);
   const user = token ? await getSessionUser(token) : null;
   if (!user) {
     return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
@@ -120,6 +61,23 @@ export async function GET(req: NextRequest) {
     return NextResponse.json(
       { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
       { status: 403 }
+    );
+  }
+
+  // Restrict paid neural TTS APIs (ElevenLabs & Deepgram Aura) strictly to paid tiers
+  const effectivePlan = resolveEffectivePlan(user);
+  const isPro =
+    effectivePlan === 'pro' ||
+    effectivePlan === 'lifetime' ||
+    effectivePlan === 'emergency';
+  if (!isPro) {
+    return NextResponse.json(
+      {
+        error: 'Neural TTS voices require Pro or Lifetime plan. Use Web Speech API on Free tier.',
+        code: 'PRO_REQUIRED',
+        fallbackToWebSpeech: true,
+      },
+      { status: 402 }
     );
   }
 
@@ -218,10 +176,10 @@ export async function GET(req: NextRequest) {
           },
         });
       } else {
-        console.warn(`ElevenLabs error ${elRes.status}, falling back to Deepgram Aura`);
+        log.warn('ElevenLabs TTS error, falling back to Deepgram Aura', { status: elRes.status });
       }
     } catch (elErr) {
-      console.warn('ElevenLabs request failed, falling back:', elErr);
+      log.warn('ElevenLabs request failed, falling back to Deepgram Aura', undefined, elErr);
     }
   }
 
@@ -251,27 +209,18 @@ export async function GET(req: NextRequest) {
           },
         });
       } else {
-        console.warn(`Deepgram speak error ${dgRes.status}, falling back`);
+        log.warn('Deepgram Aura speak error', { status: dgRes.status });
       }
     } catch (dgErr) {
-      console.warn('Deepgram speak failed, falling back:', dgErr);
+      log.warn('Deepgram speak request failed', undefined, dgErr);
     }
   }
 
-  // 3. Fallback to Google Translate TTS
-  try {
-    const fallbackBuf = await fetchGoogleTTSFallback(text, lang);
-    if (cacheKey) setCachedAudio(cacheKey, fallbackBuf);
-    return new NextResponse(new Uint8Array(fallbackBuf), {
-      status: 200,
-      headers: {
-        'Content-Type': 'audio/mpeg',
-        'Cache-Control': 'private, max-age=3600',
-        'X-TTS-Source': 'google-fallback',
-      },
-    });
-  } catch (error: unknown) {
-    console.error('[TTS API Error]', error);
-    return NextResponse.json({ error: (error as { message?: string })?.message || 'TTS generation failed' }, { status: 500 });
-  }
+  return NextResponse.json(
+    {
+      error: 'Neural TTS provider temporarily unavailable. Falling back to Web Speech API.',
+      fallbackToWebSpeech: true,
+    },
+    { status: 503 }
+  );
 }

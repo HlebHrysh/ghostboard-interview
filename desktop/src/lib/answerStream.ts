@@ -71,6 +71,12 @@ export interface AnswerRequest {
   existingSlots?: StructuredAnswerSlots;
 }
 
+export interface AnswerErrorMeta {
+  status?: number;
+  code?: string;
+  upgradeRequired?: boolean;
+}
+
 export interface AnswerStreamHandlers {
   /** Called for every text delta, with the already cleaned full text so far. */
   onToken: (delta: string, cleanedText: string) => void;
@@ -78,7 +84,7 @@ export interface AnswerStreamHandlers {
   /** Called when a surgical partial patch is merged onto existing slots. */
   onSlotMerge?: (mergedTagged: string, mergedSlots: StructuredAnswerSlots) => void;
   onDone: (info: { text: string; ttftMs: number | null; totalMs: number; model: string | null }) => void;
-  onError: (message: string) => void;
+  onError: (message: string, meta?: AnswerErrorMeta) => void;
 }
 
 export interface AnswerStreamHandle {
@@ -214,18 +220,85 @@ export function cleanStreamText(raw: string): string {
     .replace(/\n{3,}/g, '\n\n');
 }
 
-function describeHttpError(status: number, body: string): string {
+function buildErrorMeta(
+  code?: string | null,
+  status?: number | null,
+  message?: string | null
+): AnswerErrorMeta {
+  const cleanCode = code?.trim() || undefined;
+  const resolvedStatus =
+    status === 401 || status === 403
+      ? status
+      : cleanCode === 'UNAUTHORIZED'
+      ? 401
+      : cleanCode === 'TRIAL_LIMIT_REACHED' || cleanCode === 'TIER_REQUIRED' || cleanCode === 'ACCOUNT_SUSPENDED'
+      ? 403
+      : undefined;
+  const upgradeRequired =
+    cleanCode === 'TRIAL_LIMIT_REACHED' ||
+    cleanCode === 'TIER_REQUIRED' ||
+    (resolvedStatus === 403 && cleanCode !== 'ACCOUNT_SUSPENDED') ||
+    /TRIAL_LIMIT_REACHED|TIER_REQUIRED|\b403\b/i.test(message || '');
+  return {
+    status: resolvedStatus,
+    code: cleanCode,
+    upgradeRequired,
+  };
+}
+
+function isAuthOrLimitMeta(meta: AnswerErrorMeta, message?: string | null): boolean {
+  if (
+    meta.status === 401 ||
+    meta.status === 403 ||
+    meta.upgradeRequired ||
+    meta.code === 'TRIAL_LIMIT_REACHED' ||
+    meta.code === 'TIER_REQUIRED' ||
+    meta.code === 'ACCOUNT_SUSPENDED' ||
+    meta.code === 'UNAUTHORIZED'
+  ) {
+    return true;
+  }
+  return /(TRIAL_LIMIT_REACHED|TIER_REQUIRED|ACCOUNT_SUSPENDED|\bHTTP\s*40[13]\b)/i.test(message || '');
+}
+
+function parseHttpError(status: number, body: string): { message: string; meta: AnswerErrorMeta } {
   let detail = '';
+  let code = '';
   try {
-    const parsed = JSON.parse(body) as { error?: string; message?: string };
+    const parsed = JSON.parse(body) as { error?: string; message?: string; code?: string };
     detail = parsed.error || parsed.message || '';
+    code = parsed.code || '';
   } catch {
     detail = body.slice(0, 160);
   }
-  if (status === 401) return 'Потрібен вхід: сесія Ghostboard недійсна. Увійдіть в Офісі.';
-  if (status === 429) return `Ліміт запитів перевищено${detail ? `: ${detail}` : ''}`;
-  if (status >= 500) return `Сервер ШІ тимчасово недоступний (${status})${detail ? `: ${detail}` : ''}`;
-  return `Помилка запиту (${status})${detail ? `: ${detail}` : ''}`;
+  const meta = buildErrorMeta(code, status, detail);
+  if (code === 'TRIAL_LIMIT_REACHED') {
+    return {
+      message: detail || 'Тріал-ліміт вичерпано. Оновіться до Pro, щоб продовжити.',
+      meta,
+    };
+  }
+  if (code === 'TIER_REQUIRED') {
+    return {
+      message: detail || 'Ця функція доступна на тарифі Pro. Оновіть підписку.',
+      meta,
+    };
+  }
+  if (code === 'ACCOUNT_SUSPENDED') {
+    return {
+      message: detail || 'Доступ до акаунта призупинено. Зверніться до підтримки.',
+      meta,
+    };
+  }
+  if (status === 401) {
+    return { message: detail || 'Потрібен вхід: сесія Ghostboard недійсна. Увійдіть в Офісі.', meta };
+  }
+  if (status === 403) {
+    return { message: detail || 'Доступ обмежено. Перевірте статус підписки Pro.', meta };
+  }
+  if (status === 429) return { message: `Ліміт запитів перевищено${detail ? `: ${detail}` : ''}`, meta };
+  if (status >= 500) return { message: `Сервер ШІ тимчасово недоступний (${status})${detail ? `: ${detail}` : ''}`, meta };
+  return { message: `Помилка запиту (${status})${detail ? `: ${detail}` : ''}`, meta };
 }
 
 interface DualStreamConsumeOptions {
@@ -267,6 +340,7 @@ async function consumeDualStreamResponse({
   let dataLines: string[] = [];
   let finished = false;
   let streamError: string | null = null;
+  let streamErrorMeta: AnswerErrorMeta | null = null;
 
   const pushToken = (token: string) => {
     if (!token) return;
@@ -309,10 +383,12 @@ async function consumeDualStreamResponse({
     }
     if (name === 'error') {
       try {
-        const e = JSON.parse(data) as { error?: string; message?: string };
+        const e = JSON.parse(data) as { error?: string; message?: string; code?: string; status?: number };
         streamError = e.error || e.message || 'Помилка потоку ШІ';
+        streamErrorMeta = buildErrorMeta(e.code, e.status, streamError);
       } catch {
         streamError = data || 'Помилка потоку ШІ';
+        streamErrorMeta = buildErrorMeta(null, null, streamError);
       }
       finished = true;
       return;
@@ -359,6 +435,10 @@ async function consumeDualStreamResponse({
   reader.cancel().catch(() => {});
 
   if (abortSignal.aborted) return true;
+  if (streamError && streamErrorMeta && isAuthOrLimitMeta(streamErrorMeta, streamError)) {
+    handlers.onError(streamError, streamErrorMeta);
+    return true;
+  }
   if (streamError || !cleanStreamText(accumulated).trim()) {
     const fallbackCard = cleanStreamText(buildEmergencyCoachingCard(question, outputLanguage));
     handlers.onToken('', fallbackCard);
@@ -454,6 +534,12 @@ export function streamAnswer(req: AnswerRequest, handlers: AnswerStreamHandlers)
       } else if (event.type === 'error') {
         completed = true;
         unlisten();
+        const payloadErr = event.payload as { code?: string; message?: string };
+        const meta = buildErrorMeta(payloadErr.code, null, payloadErr.message);
+        if (isAuthOrLimitMeta(meta, payloadErr.message)) {
+          handlers.onError(payloadErr.message || 'Потрібна авторизація або оновлення тарифу Pro.', meta);
+          return;
+        }
         const fallbackCard = cleanStreamText(buildEmergencyCoachingCard(payload.question, payload.outputLanguage));
         handlers.onToken('', fallbackCard);
         handlers.onDone({
@@ -502,13 +588,23 @@ export function streamAnswer(req: AnswerRequest, handlers: AnswerStreamHandlers)
           model: 'Gemini 3.8 Flash / Groq',
         });
       })
-      .catch(async () => {
+      .catch(async (invokeErr: unknown) => {
         if (completed || controller.signal.aborted) {
           unlisten();
           return;
         }
 
-        // Automatic failover to local Next.js dual-stream backend
+        const invokeMsg =
+          invokeErr instanceof Error ? invokeErr.message : typeof invokeErr === 'string' ? invokeErr : '';
+        const invokeMeta = buildErrorMeta(null, null, invokeMsg);
+        if (invokeMsg && isAuthOrLimitMeta(invokeMeta, invokeMsg)) {
+          completed = true;
+          unlisten();
+          handlers.onError(invokeMsg, invokeMeta);
+          return;
+        }
+
+        // Automatic failover to Next.js dual-stream backend
         try {
           const [baseUrl, token] = await Promise.all([detectBackendUrl(), getAccessToken()]);
           const headers: Record<string, string> = {
@@ -524,6 +620,15 @@ export function streamAnswer(req: AnswerRequest, handlers: AnswerStreamHandlers)
             body: JSON.stringify(payload),
             signal: controller.signal,
           });
+
+          if (response.status === 401 || response.status === 403) {
+            const body = await response.text().catch(() => '');
+            const { message, meta } = parseHttpError(response.status, body);
+            completed = true;
+            unlisten();
+            handlers.onError(message, meta);
+            return;
+          }
 
           if (response.ok && response.body) {
             completed = true;
@@ -588,7 +693,8 @@ export function streamAnswer(req: AnswerRequest, handlers: AnswerStreamHandlers)
 
       if (!response.ok || !response.body) {
         const body = await response.text().catch(() => '');
-        handlers.onError(describeHttpError(response.status, body));
+        const { message, meta } = parseHttpError(response.status, body);
+        handlers.onError(message, meta);
         return;
       }
 
@@ -682,7 +788,7 @@ export async function requestLineExplanation(params: {
 
   if (!response.ok || !response.body) {
     const body = await response.text().catch(() => '');
-    throw new Error(describeHttpError(response.status, body));
+    throw new Error(parseHttpError(response.status, body).message);
   }
 
   const isSse = (response.headers.get('content-type') || '').includes('text/event-stream');

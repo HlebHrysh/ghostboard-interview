@@ -89,7 +89,8 @@ export async function createMonobankInvoice(
     input.plan.amountsMinor[input.currency] ??
     BILLING_PLANS[input.plan.id].amountsMinor.UAH;
   const ccy = getIso4217CurrencyCode(input.currency);
-  const tokenizationRequested = input.plan.targetPlan === 'pro';
+  const tokenizationRequested =
+    input.plan.targetPlan === 'pro' && input.plan.interval !== 'one_time';
   const walletId = tokenizationRequested
     ? `gb_${crypto.createHash('sha256').update(input.userId).digest('hex').slice(0, 24)}`
     : undefined;

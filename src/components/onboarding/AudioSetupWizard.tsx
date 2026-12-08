@@ -284,6 +284,20 @@ export const AudioSetupWizard: React.FC<AudioSetupWizardProps> = ({
                   </div>
                 </motion.div>
               )}
+              {step < 3 && (
+                <div className="mt-5 pt-4 border-t border-white/10 flex justify-end">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      onComplete();
+                      onClose();
+                    }}
+                    className="gb-apple-pill px-4 py-2 rounded-xl text-xs text-zinc-300 hover:text-white cursor-pointer"
+                  >
+                    {m.skipBtn}
+                  </button>
+                </div>
+              )}
             </AnimatePresence>
           </div>
         </motion.div>

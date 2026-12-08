@@ -1,11 +1,15 @@
-import { getSessionUser, incrementUserTrialQuestions, createUser } from '@/lib/serverDb';
+import { consumeUserTrialQuestion, getSessionUser } from '@/lib/serverDb';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { callGeminiWithFallback, FLASH_MODELS, getCleanGeminiKey } from '@/lib/geminiApi';
 import { normalizeTechnicalSpeech, detectQuestionLanguage, isolateTargetQuestionHeuristics } from '@/lib/techSpeechNormalizer';
 import { validateOrigin, checkRateLimit, getSafeCorsHeaders } from '@/lib/rateLimit';
-import { resolveEffectivePlan } from '@/lib/devGuard';
+import { extractSessionToken, resolveEffectivePlan } from '@/lib/devGuard';
+import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
+import { logger } from '@/lib/logger';
 import { syncStore } from '@/lib/interviewSyncStore';
+
+const log = logger.child({ component: 'interviewCopilot' });
 
 export const CopilotPayloadSchema = z.object({
   question: z.string().trim().min(1, 'Question cannot be empty').max(3000, 'Question exceeds maximum length'),
@@ -67,16 +71,18 @@ export async function POST(req: NextRequest) {
 
     const effectivePlan = resolveEffectivePlan(user);
     const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
-    const trialQuestionsUsed = user.trialQuestionsUsed || 0;
 
-    if (!isPro && trialQuestionsUsed >= 5) {
-      return NextResponse.json(
-        { 
-          error: "Trial limit reached (5 questions). Please upgrade to an Emergency Pass or Pro Plan.",
-          code: "TRIAL_LIMIT_REACHED"
-        },
-        { status: 403 }
-      );
+    if (!isPro) {
+      const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+      if (!trial.allowed) {
+        return NextResponse.json(
+          { 
+            error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Please upgrade to Pro or Lifetime Plan.`,
+            code: "TRIAL_LIMIT_REACHED"
+          },
+          { status: 403 }
+        );
+      }
     }
 
     const rateLimit = await checkRateLimit(req, 25, 60000, 'copilot_ai');
@@ -424,8 +430,9 @@ Return ONLY valid JSON matching this schema:
 
         const result = await callGeminiWithFallback({
           models: FLASH_MODELS,
-          contents: [{ role: 'user', parts: [{ text: systemPrompt }] }],
-          timeoutMs: 3000,
+          systemInstruction: systemPrompt,
+          contents: [{ role: 'user', parts: [{ text: normalizedQuestion }] }],
+          timeoutMs: 4500,
           signal: req.signal,
           generationConfig: {
             responseMimeType: 'application/json',
@@ -448,11 +455,6 @@ Return ONLY valid JSON matching this schema:
             ? undefined
             : sanitizeOptionalField(parsed.codeSnippet);
 
-          // Do not block the response on the DB write
-          incrementUserTrialQuestions(user.id)?.catch?.((e: unknown) =>
-            console.warn('Trial counter update failed:', e)
-          );
-
           const resolvedQA = {
             id: `qa_${Date.now()}`,
             question: parsed.question || heuristic.isolatedQuestion || question,
@@ -469,7 +471,7 @@ Return ONLY valid JSON matching this schema:
 
           // Non-blocking background sync to multi-device room (0ms latency impact)
           void syncStore.addOrUpdateQA(resolvedQA, resolvedQA.id, user.id).catch((syncErr) => {
-            console.warn('Interview background sync failed:', syncErr);
+            log.warn('Interview background sync failed', undefined, syncErr);
           });
 
           return NextResponse.json({
@@ -478,7 +480,7 @@ Return ONLY valid JSON matching this schema:
           });
         }
       } catch (geminiErr) {
-        console.warn('Gemini Copilot generation failed, serving fallback:', geminiErr);
+        log.warn('Gemini Copilot generation failed, serving fallback', undefined, geminiErr);
       }
     }
 
@@ -582,12 +584,6 @@ Return ONLY valid JSON matching this schema:
         : isRu
         ? 'С точки зрения надёжности ключевую роль играет изоляция сбоев и контроль ресурсов.'
         : 'З точки зору надійності ключовим є ізоляція збоїв та контроль ресурсів.';
-    }
-
-    if (!isPro) {
-      incrementUserTrialQuestions(user.id)?.catch?.((e: unknown) =>
-        console.warn('Trial counter update failed in fallback:', e)
-      );
     }
 
     return NextResponse.json({

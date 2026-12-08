@@ -6,12 +6,10 @@ import { motion, AnimatePresence } from 'framer-motion';
 import {
   ChevronDown,
   ChevronRight,
-  ShieldCheck,
   Apple,
   Monitor,
   Terminal,
   Play,
-  Zap,
   Check,
 } from 'lucide-react';
 import type { HomeTranslations } from '@/lib/homeI18n';
@@ -263,7 +261,13 @@ export function LandingHero({ t }: Props) {
                 className="inline-flex items-center gap-1.5 text-zinc-200 hover:text-sky-300 font-mono transition-colors cursor-pointer"
               >
                 <Play className="w-3 h-3 fill-current text-sky-400" />
-                <span>{isUa ? 'Дивитись відео-демо' : 'Watch Walkthrough'}</span>
+                <span>
+                  {isUa
+                    ? 'Дивитись демо-сценарії'
+                    : locale === 'pl'
+                      ? 'Zobacz scenariusze demo'
+                      : 'Watch Walkthrough'}
+                </span>
               </a>
             </div>
 
@@ -288,46 +292,10 @@ export function LandingHero({ t }: Props) {
             </div>
           </div>
 
-          {/* RIGHT COLUMN: Spacious 3D Ghost + Iridescent Halo + Max 2 HUD Pills */}
+          {/* RIGHT COLUMN: Interactive Live Mini-HUD Preview */}
           <div className="lg:col-span-6 flex items-center justify-center">
-            <div
-              title={
-                isUa
-                  ? 'Клікніть по призраку для перемикання аури стелсу'
-                  : 'Click the ghost for stealth pulse'
-              }
-              className="relative w-full max-w-[500px] h-[360px] sm:h-[450px] lg:h-[520px] flex items-center justify-center"
-            >
-              {/* Layered Radial Iridescent Backlight */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-0 rounded-full bg-[radial-gradient(circle_at_center,rgba(48,128,255,0.20)_0%,rgba(141,84,255,0.10)_38%,rgba(0,210,148,0.04)_58%,transparent_74%)]"
-              />
-
-              {/* Outer & Inner Concentric Orbital Hairline Rings */}
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-7 sm:inset-9 rounded-full border border-white/[0.08]"
-              />
-              <div
-                aria-hidden="true"
-                className="pointer-events-none absolute inset-16 sm:inset-20 rounded-full border border-sky-400/[0.16]"
-              />
-
-              <GhostDetective3D className="relative w-full h-full flex items-center justify-center cursor-pointer select-none pointer-events-auto" />
-
-              {/* HUD Pill 1: Active Kernel Stealth Flag (GPU translateY float) */}
-              <div className="gb-float-y pointer-events-none hidden sm:flex items-center gap-2 absolute top-7 left-2 px-3 py-1.5 rounded-full bg-[#09090b]/92 border border-emerald-400/35 shadow-[0_12px_28px_rgba(0,0,0,0.65)] text-[11px] font-mono text-emerald-200">
-                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shrink-0" />
-                <ShieldCheck className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
-                <span>Screen Share Stealth: ON</span>
-              </div>
-
-              {/* HUD Pill 2: Unified Latency Metric (GPU translateY float) */}
-              <div className="gb-float-y-delayed pointer-events-none hidden sm:flex items-center gap-2 absolute bottom-10 right-2 px-3 py-1.5 rounded-full bg-[#09090b]/92 border border-white/[0.14] shadow-[0_12px_28px_rgba(0,0,0,0.65)] text-[11px] font-mono text-zinc-200">
-                <Zap className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                <span>~180ms Edge TTFT</span>
-              </div>
+            <div className="relative w-full max-w-[520px] min-h-[380px] sm:min-h-[430px] flex items-center justify-center">
+              <GhostDetective3D className="relative w-full h-full flex items-center justify-center select-none pointer-events-auto" />
             </div>
           </div>
         </div>

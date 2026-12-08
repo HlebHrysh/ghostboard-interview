@@ -2,7 +2,7 @@
 
 **100% точне та миттєве розпізнавання завдань LeetCode без потреби в OCR.**
 
-Розширення автоматично зчитує заголовок, опис завдання, приклади тестів, обмеження (Constraints) та мову з активної сторінки LeetCode при натисканні гарячої клавіші `Alt + G` і передає безпосередньо у ваш Ghostboard Copilot HUD (`/api/ai/interview-copilot` та `/api/ai/interview-sync`).
+Розширення автоматично зчитує заголовок, опис завдання, приклади тестів, обмеження (Constraints) та мову з активної сторінки LeetCode при натисканні гарячої клавіші `Alt + Shift + G` і передає безпосередньо у ваш Ghostboard Copilot HUD (`/api/ai/interview-copilot` та `/api/ai/interview-sync`).
 
 ---
 
@@ -14,20 +14,17 @@
    * **Edge**: `edge://extensions`
 2. Увімкніть **«Режим розробника»** (Developer mode) у правому верхньому кутку.
 3. Натисніть **«Завантажити розпаковане розширення»** (Load unpacked).
-4. Оберіть папку `extension` у проєкті Ghostboard:
-   ```
-   /mnt/storage_d/ghostboard-interview/extension
-   ```
+4. Оберіть розпаковану папку `extension/` (наприклад, із завантаженого архіву `Ghostboard-Extension-latest.zip` або кореня репозиторію).
 5. Розширення встановлено! Закріпіть іконку ⚡ Ghostboard на панелі браузера.
 
 ---
 
 ## 🎮 Як користуватися
 
-1. Запустіть Ghostboard на `http://localhost:3001` (або відкрийте кабінет `/interview`).
+1. Відкрийте вашу студію Ghostboard на `https://ghostboard.ai` (або локальний dev-сервер `http://localhost:3001`) та перейдіть у `/interview`.
 2. Відкрийте будь-яку задачу на LeetCode, наприклад:
    `https://leetcode.com/problems/two-sum/`
-3. Натисніть **`Alt + G`** (або **`Alt + Shift + G`**).
+3. Натисніть **`Alt + Shift + G`**.
 4. У кутку сторінки з'явиться сповіщення:
    > ⚡ **Ghostboard: Extracting "Two Sum" & sending to Ghostboard HUD...**  
    > ✓ **Solution synced to Ghostboard HUD!**
@@ -42,7 +39,7 @@
 ## ⚙️ Налаштування
 
 Клікніть по іконці розширення на панелі інструментів:
-* **Ghostboard Studio URL**: за замовчуванням `http://localhost:3001` (можна змінити на вашу IP-адресу або продакшен домен).
+* **Ghostboard Studio URL**: за замовчуванням `https://ghostboard.ai` (для локальної розробки можна змінити на `http://localhost:3001`).
 * **Solution Language**: оберіть мову пояснення (Українська, English, Polski, Deutsch тощо).
 * **Кнопка «⚡ Extract & Solve Problem»**: альтернативний запуск без клавіатури.
 

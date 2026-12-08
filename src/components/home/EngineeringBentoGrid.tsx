@@ -56,6 +56,7 @@ const WAVE_DELAYS = [0, 0.14, 0.28, 0.08, 0.36, 0.18, 0.42, 0.1, 0.24, 0.32, 0.0
 export function EngineeringBentoGrid({ t }: Props) {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
+  const isPl = locale === 'pl';
 
   const gridRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Array<HTMLDivElement | null>>([null, null, null, null]);
@@ -224,7 +225,9 @@ export function EngineeringBentoGrid({ t }: Props) {
               <p className="text-sm text-zinc-400 leading-relaxed">
                 {isUa
                   ? 'Суфлер апаратно виключено з відеопотоку Zoom, Google Meet, Teams і Discord — на шарингу екрана видно лише ваш редактор коду.'
-                  : 'Hardware-excluded from Zoom, Google Meet, Teams, and Discord screen captures while staying razor-sharp to your eyes.'}
+                  : isPl
+                    ? 'Sufler jest sprzętowo wykluczony ze strumienia Zoom, Google Meet, Teams i Discord — rozmówcy widzą wyłącznie Twój kod.'
+                    : 'Hardware-excluded from Zoom, Google Meet, Teams, and Discord screen captures while staying razor-sharp to your eyes.'}
               </p>
             </div>
 
@@ -284,17 +287,23 @@ export function EngineeringBentoGrid({ t }: Props) {
                   className="gb-apple-pill px-2.5 py-1 rounded-xl text-xs font-mono gap-1.5"
                 >
                   <RotateCw className="w-3 h-3 text-sky-400" />
-                  <span>{isUa ? 'Повторити тест' : 'Replay Race'}</span>
+                  <span>{isUa ? 'Повторити тест' : isPl ? 'Powtórz test' : 'Replay Race'}</span>
                 </button>
               </div>
 
               <h3 className="font-display text-xl sm:text-2xl font-bold gb-display-heading tracking-tight">
-                {isUa ? 'Реакція за ~180ms без незручних пауз' : '~180ms Edge TTFT Before You Exhale'}
+                {isUa
+                  ? 'Перший токен за ~300ms–1.2s без пауз'
+                  : isPl
+                    ? 'Pierwszy token w ~300ms–1.2s bez pauz'
+                    : '~300ms–1.2s Edge TTFT Before You Exhale'}
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
                 {isUa
                   ? 'Стрімінг Deepgram Nova-3 + Gemini Flash починає друкувати Phase 1 (Hook) доки стандартні інструменти лише чекають кінця фрази.'
-                  : 'Deepgram Nova-3 + Gemini Flash edge streaming displays Phase 1 before traditional tools even finish buffering.'}
+                  : isPl
+                    ? 'Strumień Deepgram Nova-3 + Gemini Flash zaczyna wypisywać Phase 1 (Hook), zanim klasyczne narzędzia skończą buforować.'
+                    : 'Deepgram Nova-3 + Gemini Flash edge streaming displays Phase 1 before traditional tools even finish buffering.'}
               </p>
             </div>
 
@@ -309,27 +318,33 @@ export function EngineeringBentoGrid({ t }: Props) {
                     <span className="w-2 h-2 rounded-full bg-sky-400" />
                     <span>Ghostboard Engine</span>
                   </span>
-                  <span className="text-sky-300 font-bold tabular-nums">~180ms</span>
+                  <span className="text-sky-300 font-bold tabular-nums">~300ms–1.2s</span>
                 </div>
                 <div className="h-2.5 rounded-full bg-white/[0.05] overflow-hidden p-0.5 border border-white/[0.07]">
                   <motion.div
                     initial={{ scaleX: 0 }}
                     animate={{ scaleX: 1 }}
-                    transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+                    transition={{ duration: 0.48, ease: [0.22, 1, 0.36, 1] }}
                     className="h-full w-full origin-left rounded-full bg-gradient-to-r from-sky-400 via-violet-400 to-emerald-400"
                   />
                 </div>
                 <div className="text-xs font-mono text-emerald-300">
                   {isUa
                     ? '✓ Phase 1 (Hook) готовий — читайте вголос'
-                    : '✓ Phase 1 (Hook) ready — speak immediately'}
+                    : isPl
+                      ? '✓ Phase 1 (Hook) gotowy — odpowiadaj naturalnie'
+                      : '✓ Phase 1 (Hook) ready — speak immediately'}
                 </div>
               </div>
 
               <div className="space-y-1.5 pt-2 border-t border-white/[0.07]">
                 <div className="flex items-center justify-between text-xs font-mono">
                   <span className="text-zinc-400">
-                    {isUa ? 'Звичайний ChatGPT / Whisper' : 'Standard ChatGPT / Whisper'}
+                    {isUa
+                      ? 'Звичайний ChatGPT / Whisper'
+                      : isPl
+                        ? 'Zwykły ChatGPT / Whisper'
+                        : 'Standard ChatGPT / Whisper'}
                   </span>
                   <span className="text-zinc-400 tabular-nums">2,400+ ms</span>
                 </div>
@@ -344,7 +359,9 @@ export function EngineeringBentoGrid({ t }: Props) {
                 <div className="text-xs font-mono text-zinc-400">
                   {isUa
                     ? 'Чекає завершення тиші та повної відповіді…'
-                    : 'Waiting for silence & full response…'}
+                    : isPl
+                      ? 'Czeka na ciszę i pełne wygenerowanie odpowiedzi…'
+                      : 'Waiting for silence & full response…'}
                 </div>
               </div>
             </div>
@@ -370,8 +387,8 @@ export function EngineeringBentoGrid({ t }: Props) {
 
                 <div className="inline-flex p-1 rounded-xl bg-[#050507] border border-white/[0.09]">
                   {[
-                    { id: 'loopback' as const, label: isUa ? 'Loopback' : 'Loopback' },
-                    { id: 'dual' as const, label: isUa ? '2 Канали' : 'Dual Ch' },
+                    { id: 'loopback' as const, label: 'Loopback' },
+                    { id: 'dual' as const, label: isUa ? '2 Канали' : isPl ? '2 Kanały' : 'Dual Ch' },
                   ].map((opt) => {
                     const active = audioMode === opt.id;
                     return (
@@ -400,16 +417,22 @@ export function EngineeringBentoGrid({ t }: Props) {
               <h3 className="font-display text-xl sm:text-2xl font-bold gb-display-heading tracking-tight">
                 {isUa
                   ? 'Чує тільки рекрутера — ігнорує ваш голос'
-                  : 'Interviewer-Only Loopback Audio'}
+                  : isPl
+                    ? 'Słucha tylko rekrutera — ignoruje Twój głos'
+                    : 'Interviewer-Only Loopback Audio'}
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
                 {audioMode === 'loopback'
                   ? isUa
                     ? 'Системний loopback забирає потік із навушників/вкладки Zoom, а ваш мікрофон ізольовано — ШІ ніколи не реагує на ваші відповіді.'
-                    : 'Loopback captures the meeting audio stream cleanly while isolating your own mic to prevent self-triggers.'
+                    : isPl
+                      ? 'Systemowy loopback odbiera dźwięk ze słuchawek/karty Zoom, izolując Twój mikrofon — AI nigdy nie reaguje na Twoją wypowiedź.'
+                      : 'Loopback captures the meeting audio stream cleanly while isolating your own mic to prevent self-triggers.'
                   : isUa
-                  ? 'Опціональний режим 2 каналів для запису повного діалогу у ваш особистий Post-Interview скоркард.'
-                  : 'Optional dual-channel stream logs both speakers directly into your Post-Interview scorecard.'}
+                    ? 'Опціональний режим 2 каналів для запису повного діалогу у ваш особистий Post-Interview скоркард.'
+                    : isPl
+                      ? 'Opcjonalny tryb dwukanałowy zapisuje pełny dialog do raportu Post-Interview Scorecard.'
+                      : 'Optional dual-channel stream logs both speakers directly into your Post-Interview scorecard.'}
               </p>
             </div>
 
@@ -502,12 +525,16 @@ export function EngineeringBentoGrid({ t }: Props) {
               <h3 className="font-display text-xl sm:text-2xl font-bold gb-display-heading tracking-tight">
                 {isUa
                   ? 'Смартфон прямо під камерою — 100% зоровий контакт'
-                  : 'Phone Under Your Webcam — Zero Gaze Drift'}
+                  : isPl
+                    ? 'Smartfon tuż pod kamerą — 100% kontaktu wzrokowego'
+                    : 'Phone Under Your Webcam — Zero Gaze Drift'}
               </h3>
               <p className="text-sm text-zinc-400 leading-relaxed">
                 {isUa
                   ? 'Синхронізуйте OLED-суфлер зі смартфоном по QR-коду за 2 секунди: під час важких питань текст підказок пливе прямо біля обʼєктива.'
-                  : 'Pair your phone via QR in 2 seconds: high-contrast OLED true-black phrases mirror instantaneously right beneath your webcam lens.'}
+                  : isPl
+                    ? 'Zeskanuj QR w 2 sekundy i wyświetl czarny sufler OLED na smartfonie bezpośrednio pod obiektywem kamery.'
+                    : 'Pair your phone via QR in 2 seconds: high-contrast OLED true-black phrases mirror instantaneously right beneath your webcam lens.'}
               </p>
             </div>
 
@@ -540,7 +567,9 @@ export function EngineeringBentoGrid({ t }: Props) {
                 >
                   {isUa
                     ? '«Ми використовуємо Redis NX-блокування з TTL + SERIALIZABLE транзакцію в PostgreSQL, щоб гарантувати ідемпотентність.»'
-                    : '“We combine a Redis NX lock with a SERIALIZABLE PostgreSQL transaction to enforce strict idempotency.”'}
+                    : isPl
+                      ? '„Łączymy blokadę Redis NX z TTL oraz transakcję SERIALIZABLE w PostgreSQL dla pełnej idempotentności.”'
+                      : '“We combine a Redis NX lock with a SERIALIZABLE PostgreSQL transaction to enforce strict idempotency.”'}
                 </p>
               </div>
             </div>
@@ -553,7 +582,9 @@ export function EngineeringBentoGrid({ t }: Props) {
                 href="/download"
                 className="gb-apple-pill px-3 py-1.5 rounded-xl text-xs font-mono font-semibold gap-1.5"
               >
-                <span>{isUa ? 'Підключити телефон' : 'Pair Mobile Companion'}</span>
+                <span>
+                  {isUa ? 'Підключити телефон' : isPl ? 'Połącz telefon' : 'Pair Mobile Companion'}
+                </span>
                 <ArrowUpRight className="w-3.5 h-3.5" />
               </Link>
             </div>

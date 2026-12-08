@@ -3,15 +3,18 @@ import { NextRequest, NextResponse } from 'next/server';
 import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
 import {
+  consumeUserTrialQuestion,
   getSessionUser,
-  incrementUserTrialQuestions,
   makeSessionPublic,
   saveInterviewSession,
 } from '@/lib/serverDb';
-import { resolveEffectivePlan } from '@/lib/devGuard';
-import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
+import { extractSessionToken, resolveEffectivePlan } from '@/lib/devGuard';
+import { can, FREE_TRIAL_QUESTIONS } from '@/lib/plans';
 import { getSessionSecret } from '@/lib/server/session';
+import { logger } from '@/lib/logger';
 import { generateArenaEvaluationFallback, normalizeEvaluationResult } from './evaluationHelper';
+
+const log = logger.child({ component: 'arenaAi' });
 
 interface ArenaLedgerRound {
   score: number;
@@ -156,12 +159,18 @@ export async function POST(req: NextRequest) {
     }
 
     const effectivePlan = resolveEffectivePlan(user);
-    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
+    const hasMockAccess = can(effectivePlan, 'mock_interview');
+    if (!hasMockAccess && effectivePlan !== 'free') {
+      return NextResponse.json(
+        { error: 'Pro or Lifetime plan required for Ghostboard Arena.', code: 'TIER_REQUIRED' },
+        { status: 403 }
+      );
+    }
     const trialQuestionsUsed = Number(user.trialQuestionsUsed || 0);
-    if (!isPro && trialQuestionsUsed >= FREE_TRIAL_QUESTIONS) {
+    if (!hasMockAccess && trialQuestionsUsed >= FREE_TRIAL_QUESTIONS) {
       return NextResponse.json(
         {
-          error: 'Trial limit reached (5 questions). Please upgrade to an Emergency Pass or Pro Plan.',
+          error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Please upgrade to Pro or Lifetime Plan.`,
           code: 'TRIAL_LIMIT_REACHED',
         },
         { status: 403 }
@@ -179,8 +188,17 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: 'Текст вакансії порожній.' }, { status: 400 });
       }
 
-      if (!isPro) {
-        await incrementUserTrialQuestions(user.id).catch(() => {});
+      if (!hasMockAccess) {
+        const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+        if (!trial.allowed) {
+          return NextResponse.json(
+            {
+              error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions).`,
+              code: 'TRIAL_LIMIT_REACHED',
+            },
+            { status: 403 }
+          );
+        }
       }
       arenaLedger.set(user.id, []);
 
@@ -263,8 +281,17 @@ Return ONLY a valid JSON object matching this schema:
 
     // ── 1. START ARENA: Generate 5 blitz questions + 1 architectural case ────
     if (action === 'START_ARENA') {
-      if (!isPro) {
-        await incrementUserTrialQuestions(user.id).catch(() => {});
+      if (!hasMockAccess) {
+        const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+        if (!trial.allowed) {
+          return NextResponse.json(
+            {
+              error: `Free trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Upgrade to Pro for unlimited Mock Arena.`,
+              code: 'TRIAL_LIMIT_REACHED',
+            },
+            { status: 403 }
+          );
+        }
       }
       arenaLedger.set(user.id, []);
       const { track = 'frontend', level = 'Senior', candidateName = 'Developer' } = body;
@@ -325,8 +352,17 @@ Return ONLY a valid JSON object matching this schema:
 
     // ── 2. EVALUATE ANSWER: Senior Rubric & Trap Simulator ──────────────────
     if (action === 'EVALUATE_ANSWER') {
-      if (!isPro) {
-        await incrementUserTrialQuestions(user.id).catch(() => {});
+      if (!hasMockAccess) {
+        const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+        if (!trial.allowed) {
+          return NextResponse.json(
+            {
+              error: `Free trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Upgrade to Pro for unlimited Mock Arena.`,
+              code: 'TRIAL_LIMIT_REACHED',
+            },
+            { status: 403 }
+          );
+        }
       }
       const {
         question,
@@ -437,7 +473,7 @@ Return ONLY valid JSON matching this schema:
           evalResult = normalizeEvaluationResult(parsed, fallbackParams);
         }
       } catch (err: unknown) {
-        console.warn('AI evaluation failed, returning senior rubric fallback:', err);
+        log.warn('AI evaluation failed, returning senior rubric fallback', undefined, err);
       }
 
       const clampedScores = {
@@ -469,8 +505,14 @@ Return ONLY valid JSON matching this schema:
 
     // ── 2.5 TRAP DRILL EVALUATE: Instant Pressure Defense Check ─────────────
     if (action === 'TRAP_DRILL_EVALUATE') {
-      if (!isPro) {
-        await incrementUserTrialQuestions(user.id).catch(() => {});
+      if (!hasMockAccess) {
+        const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+        if (!trial.allowed) {
+          return NextResponse.json(
+            { error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions).`, code: 'TRIAL_LIMIT_REACHED' },
+            { status: 403 }
+          );
+        }
       }
       const {
         trapQuestion,
@@ -480,7 +522,6 @@ Return ONLY valid JSON matching this schema:
       } = body;
 
       const hasDefense = candidateDefense.trim().length > 25;
-      const isUa = language === 'uk' || language === 'ua';
 
       const prompt = `You are evaluating a candidate's defense to a high-pressure follow-up trap question in a Staff technical interview.
 Trap Question: "${trapQuestion}"
@@ -505,7 +546,7 @@ Return ONLY valid JSON:
           models: FLASH_MODELS,
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
-          timeoutMs: 3000,
+          timeoutMs: 4500,
         });
 
         if (res.ok && res.text) {
@@ -514,25 +555,17 @@ Return ONLY valid JSON:
           if (jsonStr.endsWith('```')) jsonStr = jsonStr.replace(/\s*```$/, '');
           return NextResponse.json(JSON.parse(jsonStr));
         }
-      } catch {}
+      } catch (trapErr) {
+        log.warn('Trap drill AI evaluation failed', undefined, trapErr);
+      }
 
-      return NextResponse.json({
-        passed: hasDefense,
-        score: hasDefense ? 85 : 55,
-        verdict: isUa
-          ? (hasDefense ? 'Пастку успішно відбито!' : 'Пастка спрацювала: захист потребує більшої чіткості')
-          : (hasDefense ? 'Trap successfully neutralized!' : 'Trap sprung: defense lacked concrete invariant'),
-        feedback: isUa
-          ? (hasDefense
-              ? 'Ви чітко вказали на ідемпотентність та збереження узгодженості при розриві зʼєднання.'
-              : 'Уникайте загальних фраз на кшталт "ми просто перезапустимо"; називайте конкретні механізми (Outbox, Idempotency-Key).')
-          : (hasDefense
-              ? 'You successfully defended the invariant by identifying idempotency and state rollback.'
-              : 'Avoid generic promises like "we will just retry"; name specific fencing tokens or transactional boundaries.'),
-        recommendedCounter: idealDefense || (isUa
-          ? 'Використовувати Idempotency-Key у заголовку запиту з атомарною фіксацією статусу в базі перед викликом стороннього API.'
-          : 'Enforce unique client idempotency keys atomically persisted before triggering upstream mutations.'),
-      });
+      return NextResponse.json(
+        {
+          error: 'Trap evaluation service temporarily unavailable. Please retry.',
+          retryable: true,
+        },
+        { status: 503 }
+      );
     }
 
     // ── 3. FINALIZE ARENA: Build full 3D Hologram Scorecard & generate slug ──
@@ -735,7 +768,7 @@ ${targetDirective}`;
 
     return NextResponse.json({ error: 'Невідома дія (action).' }, { status: 400 });
   } catch (err: unknown) {
-    console.error('Arena API error:', err);
-    return NextResponse.json({ error: (err as { message?: string })?.message || 'Внутрішня помилка сервера' }, { status: 500 });
+    log.error('Arena API error', undefined, err);
+    return NextResponse.json({ error: 'Внутрішня помилка сервера' }, { status: 500 });
   }
 }

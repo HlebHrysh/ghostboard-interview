@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'crypto';
 import { signSessionPayload, verifySessionSignature } from '@/lib/server/session';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'oauth' });
 
 export interface OAuthStatePayload {
   state: string;
@@ -191,7 +194,7 @@ export function validateOAuthState(
       return { valid: true, payload: decoded };
     }
   } catch (err) {
-    console.error('[OAuth State] Failed to parse cookie:', err);
+    log.error('Failed to parse OAuth state cookie', undefined, err);
   }
 
   return { valid: false };

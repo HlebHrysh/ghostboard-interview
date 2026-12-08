@@ -2,7 +2,6 @@
 
 import React, { useState, useEffect, useRef } from 'react';
 import {
-  Volume2,
   Square,
   CheckCircle2,
   Info,
@@ -11,7 +10,6 @@ import {
   MonitorPlay,
   Sparkles,
   X,
-  Zap,
   Globe,
   Radio,
   Mic,
@@ -87,6 +85,8 @@ export const SoundCheckModal: React.FC<SoundCheckModalProps> = ({
   const [currentSelectedSource, setCurrentSelectedSource] = useState<'tab' | 'mic'>(audioSource);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const synthCtxRef = useRef<AudioContext | null>(null);
+  const prevIsOpenRef = useRef<boolean>(false);
   const dropdownRef = useRef<HTMLDivElement>(null);
 
   // Synchronize active voice language with locale if not manually overridden
@@ -117,15 +117,35 @@ export const SoundCheckModal: React.FC<SoundCheckModalProps> = ({
     }
   }, [liveVolume, liveTranscript, isCapturing]);
 
-  // Reset state when modal opens
+  const handleStopVoice = () => {
+    if (audioRef.current) {
+      audioRef.current.pause();
+      audioRef.current.currentTime = 0;
+      audioRef.current = null;
+    }
+    if (synthCtxRef.current) {
+      try {
+        void synthCtxRef.current.close();
+      } catch {}
+      synthCtxRef.current = null;
+    }
+    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
+      window.speechSynthesis.cancel();
+    }
+    setIsPlayingVoice(false);
+  };
+
+  // Reset state ONLY on modal open transition (never erase detection badges when pausing capture)
   useEffect(() => {
-    if (isOpen) {
+    const wasOpen = prevIsOpenRef.current;
+    prevIsOpenRef.current = isOpen;
+    if (isOpen && !wasOpen) {
       if (!isCapturing) {
         setHasDetectedAudio(false);
         setHasDetectedSpeech(false);
       }
       setIsPlayingVoice(false);
-    } else {
+    } else if (!isOpen && wasOpen) {
       handleStopVoice();
     }
   }, [isOpen, isCapturing]);
@@ -137,16 +157,37 @@ export const SoundCheckModal: React.FC<SoundCheckModalProps> = ({
     };
   }, []);
 
-  const handleStopVoice = () => {
-    if (audioRef.current) {
-      audioRef.current.pause();
-      audioRef.current.currentTime = 0;
-      audioRef.current = null;
-    }
-    if (typeof window !== 'undefined' && 'speechSynthesis' in window) {
-      window.speechSynthesis.cancel();
-    }
-    setIsPlayingVoice(false);
+  const playSynthesizedTonePulse = () => {
+    if (typeof window === 'undefined') return;
+    const Ctx =
+      window.AudioContext ||
+      (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
+    if (!Ctx) return;
+    try {
+      const ctx = new Ctx();
+      synthCtxRef.current = ctx;
+      const now = ctx.currentTime;
+      const freqs = [220, 330, 440];
+      freqs.forEach((freq, idx) => {
+        const osc = ctx.createOscillator();
+        const gain = ctx.createGain();
+        osc.type = 'sine';
+        osc.frequency.setValueAtTime(freq, now + idx * 0.22);
+        gain.gain.setValueAtTime(0.001, now + idx * 0.22);
+        gain.gain.exponentialRampToValueAtTime(0.12, now + idx * 0.22 + 0.04);
+        gain.gain.exponentialRampToValueAtTime(0.001, now + idx * 0.22 + 0.2);
+        osc.connect(gain);
+        gain.connect(ctx.destination);
+        osc.start(now + idx * 0.22);
+        osc.stop(now + idx * 0.22 + 0.22);
+      });
+      setTimeout(() => {
+        if (synthCtxRef.current === ctx) {
+          void ctx.close().catch(() => {});
+          synthCtxRef.current = null;
+        }
+      }, 900);
+    } catch {}
   };
 
   const handlePlayVoice = (targetLang?: SupportedLocale) => {
@@ -203,10 +244,9 @@ export const SoundCheckModal: React.FC<SoundCheckModalProps> = ({
     onStartCapture(src);
   };
 
-  const handleAutomatedYoutubeTest = () => {
-    setCurrentSelectedSource('tab');
-    window.open('https://www.youtube.com/watch?v=J0n1R8Q-9X0', '_blank', 'width=800,height=600');
-    onStartCapture('tab');
+  const handleSelfTestAudioSample = () => {
+    playSynthesizedTonePulse();
+    handlePlayVoice(activeVoiceLang);
   };
 
   const handleLanguageChange = (lang: SupportedLocale) => {
@@ -392,20 +432,24 @@ export const SoundCheckModal: React.FC<SoundCheckModalProps> = ({
                 </div>
               </button>
 
-              {/* YouTube Demo Test */}
+              {/* In-App Synthesized Test Voice */}
               <button
                 type="button"
-                onClick={handleAutomatedYoutubeTest}
+                onClick={handleSelfTestAudioSample}
                 className="p-3 rounded-xl border border-white/10 bg-black/40 hover:bg-white/5 hover:border-white/[0.12] text-left transition-all cursor-pointer flex flex-col justify-between gap-2 active:scale-98"
               >
                 <div className="flex items-center justify-between w-full">
                   <div className="flex items-center gap-2">
                     <MonitorPlay className="w-4 h-4 text-zinc-200" />
-                    <span className="font-mono text-xs font-bold text-white">{m.btnYt}</span>
+                    <span className="font-mono text-xs font-bold text-white">
+                      {locale === 'ua' ? 'Тестовий голос' : 'Test Voice Sample'}
+                    </span>
                   </div>
                 </div>
                 <div className="text-xs text-zinc-400">
-                  {m.btnYtSub}
+                  {locale === 'ua'
+                    ? 'Вбудований синтезований семпл мовлення'
+                    : 'Built-in synthesized voice calibration'}
                 </div>
               </button>
             </div>

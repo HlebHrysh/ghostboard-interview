@@ -95,12 +95,27 @@ export function AdminDashboard() {
     return () => clearTimeout(handler);
   }, [search]);
 
+  // ── In-flight AbortControllers ──
+  const metricsAbortRef = useRef<AbortController | null>(null);
+  const usersAbortRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    return () => {
+      metricsAbortRef.current?.abort();
+      usersAbortRef.current?.abort();
+    };
+  }, []);
+
   // ── Fetch Metrics ──
   const fetchMetrics = useCallback(async (force = false) => {
+    metricsAbortRef.current?.abort();
+    const controller = new AbortController();
+    metricsAbortRef.current = controller;
+
     try {
       setMetricsLoading(true);
       const url = `/api/admin/metrics?range=${range}${force ? "&refresh=true" : ""}`;
-      const res = await fetch(url);
+      const res = await fetch(url, { signal: controller.signal });
       if (res.status === 401) {
         window.location.href = "/admin/login?from=/admin";
         return;
@@ -109,15 +124,22 @@ export function AdminDashboard() {
       const data = await res.json();
       setMetrics(data);
     } catch (err: unknown) {
+      if ((err as { name?: string })?.name === "AbortError") return;
       toast.error((err as { message?: string })?.message || "Failed to load telemetry");
     } finally {
-      setMetricsLoading(false);
-      setCountdown(30);
+      if (metricsAbortRef.current === controller) {
+        setMetricsLoading(false);
+        setCountdown(30);
+      }
     }
   }, [range]);
 
   // ── Fetch Users ──
   const fetchUsers = useCallback(async () => {
+    usersAbortRef.current?.abort();
+    const controller = new AbortController();
+    usersAbortRef.current = controller;
+
     try {
       setUsersLoading(true);
       const params = new URLSearchParams({
@@ -130,7 +152,9 @@ export function AdminDashboard() {
         sortOrder,
       });
 
-      const res = await fetch(`/api/admin/users?${params.toString()}`);
+      const res = await fetch(`/api/admin/users?${params.toString()}`, {
+        signal: controller.signal,
+      });
       if (res.status === 401) {
         window.location.href = "/admin/login?from=/admin";
         return;
@@ -147,10 +171,13 @@ export function AdminDashboard() {
         setTotalPages(1);
         setTotalUsersCount(data.length);
       }
-    } catch {
+    } catch (err: unknown) {
+      if ((err as { name?: string })?.name === "AbortError") return;
       setUsers([]);
     } finally {
-      setUsersLoading(false);
+      if (usersAbortRef.current === controller) {
+        setUsersLoading(false);
+      }
     }
   }, [page, debouncedSearch, planFilter, statusFilter, sortBy, sortOrder]);
 
@@ -194,20 +221,45 @@ export function AdminDashboard() {
     };
   }, [activeActionMenuId]);
 
-  // ── Auto-refresh Interval Timer ──
+  // ── Auto-refresh Interval Timer (pauses while tab is hidden) ──
   useEffect(() => {
     if (!autoRefresh) return;
-    const interval = setInterval(() => {
+    let interval: ReturnType<typeof setInterval> | null = null;
+
+    const tick = () => {
+      if (typeof document !== "undefined" && document.hidden) return;
       setCountdown((prev) => {
         if (prev <= 1) {
-          fetchMetrics(true);
-          fetchUsers();
+          void fetchMetrics(true);
+          void fetchUsers();
           return 30;
         }
         return prev - 1;
       });
-    }, 1000);
-    return () => clearInterval(interval);
+    };
+
+    const syncInterval = () => {
+      if (typeof document !== "undefined" && document.hidden) {
+        if (interval) {
+          clearInterval(interval);
+          interval = null;
+        }
+      } else if (!interval) {
+        interval = setInterval(tick, 1000);
+      }
+    };
+
+    syncInterval();
+    if (typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", syncInterval);
+    }
+
+    return () => {
+      if (interval) clearInterval(interval);
+      if (typeof document !== "undefined") {
+        document.removeEventListener("visibilitychange", syncInterval);
+      }
+    };
   }, [autoRefresh, fetchMetrics, fetchUsers]);
 
   // ── User Action Execution ──
@@ -284,6 +336,7 @@ export function AdminDashboard() {
       document.body.appendChild(link);
       link.click();
       document.body.removeChild(link);
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
       toast.success("CSV export downloaded");
     } catch {
       toast.error("CSV export failed");

@@ -2,11 +2,10 @@ import type { Metadata, Viewport } from "next";
 import { Inter, Manrope, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
 import { ThemedToaster } from '@/components/ui/ThemedToaster';
-import { BlackHoleCanvas } from '@/components/singularity/BlackHoleCanvas';
 import { FloatingThemeToggle } from '@/components/singularity/FloatingThemeToggle';
 import { CommandPalette } from '@/components/singularity/CommandPalette';
 import { GhostFx } from '@/components/ui/GhostFx';
-import { LocaleProvider } from '@/contexts/LocaleContext';
+import { ServerLocaleProvider } from '@/components/ui/ServerLocaleProvider';
 import { ServiceWorkerRegister } from '@/components/pwa/ServiceWorkerRegister';
 import { DeveloperDockLoader } from '@/components/dev/DeveloperDockLoader';
 import dynamic from 'next/dynamic';
@@ -45,21 +44,40 @@ const jetbrainsMono = JetBrains_Mono({
   display: "swap",
 });
 
+const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://ghostboard.ai').replace(/\/$/, '');
+
 export const metadata: Metadata = {
-  title: 'Ghostboard — AI Real-Time Teleprompter & Live Performance Coach',
-  description: 'AI-Powered Real-Time Teleprompter & Live Performance Coach for Technical Interviews & Daily Standups. Overcome language barriers, reduce interview anxiety, and structure your responses with low-latency STT and smart recall prompts.',
+  metadataBase: new URL(SITE_URL),
+  alternates: {
+    canonical: '/',
+  },
+  title: {
+    default: 'Ghostboard — Stealth AI Teleprompter & Live Interview Copilot',
+    template: '%s | Ghostboard',
+  },
+  description: 'AI-Powered Real-Time Teleprompter & Live Performance Coach for Technical Interviews & Daily Standups. Overcome language barriers, reduce interview anxiety, and structure responses with low-latency STT and hardware screen-share exclusion.',
   manifest: '/manifest.json',
   openGraph: {
-    title: 'Ghostboard — AI Real-Time Teleprompter & Live Performance Coach',
-    description: 'AI-Powered Real-Time Teleprompter & Live Performance Coach for Technical Interviews & Daily Standups. Overcome language barriers, reduce anxiety, and excel with live speech transcription and teleprompter HUD.',
+    title: 'Ghostboard — Stealth AI Teleprompter & Live Interview Copilot',
+    description: 'AI-Powered Real-Time Teleprompter & Live Performance Coach for Technical Interviews & Daily Standups. Low-latency STT, structured recall prompts, and hardware screen-share stealth.',
+    url: '/',
     type: 'website',
     locale: 'en_US',
     siteName: 'Ghostboard',
+    images: [
+      {
+        url: '/opengraph-image',
+        width: 1200,
+        height: 630,
+        alt: 'Ghostboard — Stealth AI Teleprompter & Live Interview Copilot',
+      },
+    ],
   },
   twitter: {
     card: 'summary_large_image',
-    title: 'Ghostboard — AI Real-Time Teleprompter & Live Performance Coach',
+    title: 'Ghostboard — Stealth AI Teleprompter & Live Interview Copilot',
     description: 'AI-Powered Real-Time Teleprompter & Live Performance Coach for Technical Interviews & Daily Standups. Low-latency STT, structured recall prompts, and multi-device teleprompter HUD.',
+    images: ['/opengraph-image'],
   },
   keywords: ['AI teleprompter', 'interview coach', 'technical interview', 'speech anxiety', 'language barrier', 'Deepgram STT', 'real-time AI', 'live teleprompter'],
   icons: {
@@ -85,18 +103,17 @@ export default function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var t=localStorage.getItem("gb-theme");if(t!=="light"&&t!=="dark"){t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"}var d=document.documentElement;d.dataset.theme=t;d.classList.toggle("dark",t!=="light");var sync=function(){var cur=d.dataset.theme==="light"?"light":"dark";var c=cur==="light"?"#f5f5f7":"#000000";var csVal=cur==="light"?"light dark":"dark light";document.querySelectorAll('meta[name="theme-color"]').forEach(function(m){if(m.getAttribute("content")!==c)m.setAttribute("content",c)});document.querySelectorAll('meta[name="color-scheme"]').forEach(function(m){if(m.getAttribute("content")!==csVal)m.setAttribute("content",csVal)})};sync();if(typeof MutationObserver!=="undefined"&&document.head&&!window.__gbHeadThemeObs){window.__gbHeadThemeObs=true;new MutationObserver(sync).observe(document.head,{childList:true,subtree:true,attributes:true,attributeFilter:["content"]})}}catch(e){}})()`,
+            __html: `(function(){try{var d=document.documentElement;var m=document.cookie.match(/(?:^|; )gb_locale=([^;]+)/);var loc=m&&decodeURIComponent(m[1]);if(!loc){try{loc=localStorage.getItem("ghostboard_lang")}catch(e){}}if(loc==="ua"||loc==="uk"){d.lang="uk"}else if(loc==="en"||loc==="pl"||loc==="de"||loc==="fr"||loc==="es"||loc==="pt"||loc==="it"||loc==="cs"||loc==="nl"){d.lang=loc}var t=localStorage.getItem("gb-theme");if(t!=="light"&&t!=="dark"){t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"}d.dataset.theme=t;d.classList.toggle("dark",t!=="light");var sync=function(){var cur=d.dataset.theme==="light"?"light":"dark";var c=cur==="light"?"#f5f5f7":"#000000";var csVal=cur==="light"?"light dark":"dark light";document.querySelectorAll('meta[name="theme-color"]').forEach(function(meta){if(meta.getAttribute("content")!==c)meta.setAttribute("content",c)});document.querySelectorAll('meta[name="color-scheme"]').forEach(function(meta){if(meta.getAttribute("content")!==csVal)meta.setAttribute("content",csVal)})};sync();if(typeof MutationObserver!=="undefined"&&document.head&&!window.__gbHeadThemeObs){window.__gbHeadThemeObs=true;new MutationObserver(sync).observe(document.head,{childList:true,subtree:true,attributes:true,attributeFilter:["content"]})}}catch(e){}})()`,
           }}
         />
       </head>
       <body className="gb-void-theme min-h-screen w-full overflow-x-clip antialiased bg-black text-[#FAFAFA] font-sans">
-        <LocaleProvider>
-          <BlackHoleCanvas />
+        <ServerLocaleProvider>
           <CommandPalette />
           <FloatingThemeToggle />
           <GhostFx />
           {children}
-        </LocaleProvider>
+        </ServerLocaleProvider>
         <ServiceWorkerRegister />
         <ThemedToaster />
         <DeveloperDockLoader />

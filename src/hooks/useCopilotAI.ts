@@ -448,7 +448,6 @@ export function useCopilotAI({
   const pendingFragmentsRef = useRef<string[]>([]);
   const interviewerStoryBufferRef = useRef<string>('');
   const interviewerStoryClausesRef = useRef<Array<{ text: string; timestamp: number }>>([]);
-  const lastInterviewerChunkTimeRef = useRef<number>(0);
   const lastInterviewerSpeechTimeRef = useRef<number>(0);
   const lastAutoVoiceTriggerTimeRef = useRef<number>(0);
   const debounceTimerRef = useRef<NodeJS.Timeout | null>(null);
@@ -1317,6 +1316,9 @@ export function useCopilotAI({
     }
   };
 
+  const processAggregatedQuestionRef = useRef(processAggregatedQuestion);
+  processAggregatedQuestionRef.current = processAggregatedQuestion;
+
   const handleIncomingTranscript = useCallback((
     text: string,
     isFinal: boolean,
@@ -1479,7 +1481,7 @@ export function useCopilotAI({
     }
 
     return { decision: 'TRIGGER_NOW' as const, evaluation };
-  }, [abortInFlight, abortSpeculativePrefetch, clearSpeculativeDebounce, listenModeRef, micStreamRef, startSpeculativeHookPrefetch, triggerModeRef, userPlanRef]);
+  }, [abortInFlight, abortSpeculativePrefetch, clearSpeculativeDebounce, hudBroadcastRef, listenModeRef, micStreamRef, startSpeculativeHookPrefetch, triggerModeRef, userPlanRef]);
 
   handleTurnQuestionReadyRef.current = (targetQuestion: string, srcMsgId?: string) => {
     const now = Date.now();
@@ -1564,8 +1566,8 @@ export function useCopilotAI({
 
     interviewerStoryClausesRef.current = [];
     interviewerStoryBufferRef.current = '';
-    processAggregatedQuestion(combinedText, true);
-  }, []);
+    processAggregatedQuestionRef.current(combinedText, true);
+  }, [outputLanguageRef]);
 
   const handleRefineQA = async (
     qaId: string,
@@ -1890,7 +1892,7 @@ export function useCopilotAI({
         return updated;
       })
     );
-  }, []);
+  }, [hudBroadcastRef]);
 
   const handleExplainLine = useCallback(
     async (qaId: string, lineIndex: number, lineText: string) => {

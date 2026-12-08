@@ -1,15 +1,25 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { requireAdmin } from '@/lib/adminGuard';
-import { getDesktopFleetStats, listDesktopNodes, removeDesktopNode, getDesktopNode } from '@/lib/desktopFleetStore';
+import {
+  getDesktopFleetStatsAsync,
+  listDesktopNodesAsync,
+  removeDesktopNodeAsync,
+  getDesktopNodeAsync,
+} from '@/lib/desktopFleetStore';
+import { validateOrigin } from '@/lib/rateLimit';
+import { logger } from '@/lib/logger';
 
+const log = logger.child({ component: 'adminDesktop' });
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
   const authError = await requireAdmin(req);
   if (authError) return authError;
 
-  const stats = getDesktopFleetStats();
-  const nodes = listDesktopNodes();
+  const [stats, nodes] = await Promise.all([
+    getDesktopFleetStatsAsync(),
+    listDesktopNodesAsync(),
+  ]);
 
   return NextResponse.json(
     {
@@ -22,6 +32,10 @@ export async function GET(req: NextRequest) {
 }
 
 export async function POST(req: NextRequest) {
+  if (!validateOrigin(req)) {
+    return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+  }
+
   const authError = await requireAdmin(req);
   if (authError) return authError;
 
@@ -34,12 +48,12 @@ export async function POST(req: NextRequest) {
     }
 
     if (action === 'REVOKE' || action === 'DISCONNECT') {
-      const removed = removeDesktopNode(nodeId);
+      const removed = await removeDesktopNodeAsync(nodeId);
       return NextResponse.json({ success: true, removed, message: `Node ${nodeId} revoked` });
     }
 
     if (action === 'PING') {
-      const node = getDesktopNode(nodeId);
+      const node = await getDesktopNodeAsync(nodeId);
       if (!node) {
         return NextResponse.json({ error: 'Node not found', code: 'NODE_NOT_FOUND' }, { status: 404 });
       }
@@ -53,6 +67,7 @@ export async function POST(req: NextRequest) {
 
     return NextResponse.json({ error: 'Unsupported action', code: 'INVALID_ACTION' }, { status: 400 });
   } catch (err: unknown) {
-    return NextResponse.json({ error: (err as { message?: string })?.message || 'Server error' }, { status: 500 });
+    log.error('Admin desktop action failed', undefined, err);
+    return NextResponse.json({ error: 'Server error' }, { status: 500 });
   }
 }

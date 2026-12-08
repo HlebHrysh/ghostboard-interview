@@ -10,7 +10,7 @@
 Ghostboard LeetCode Copilot bridges your technical interview workspace with your live coding sessions.
 
 ### Features:
-- **Instant Hotkey Capture**: Press Alt+G on any LeetCode problem to parse title, description, constraints, and test cases.
+- **Instant Hotkey Capture**: Press Alt+Shift+G on any LeetCode problem to parse title, description, constraints, and test cases.
 - **Direct HUD Sync**: Bypasses slow screen capture and OCR, streaming staff-engineer algorithmic explanations directly to your Ghostboard Teleprompter.
 - **Multilingual Support**: Supports code and reasoning in Ukrainian, English, Polish, German, French, and Spanish.
 - **Manifest V3 Compliant**: Lightweight, RAM-efficient background service worker with zero telemetry tracking.

@@ -29,9 +29,7 @@ export default async function InterviewPage() {
   if (effectivePlan === 'free' && trialUsed >= FREE_TRIAL_QUESTIONS) {
     return (
       <PaywallCard
-        title="Бесплатный лимит сессий исчерпан"
-        description="Вы использовали все бесплатные вопросы AI-телесуфлера. Перейдите на Pro или Lifetime для безлимитных интервью, Panic Shield и OCR-анализа экрана."
-        badge="TRIAL LIMIT REACHED"
+        variant="trial"
         isAuthenticated={true}
         usedCount={trialUsed}
         limitCount={FREE_TRIAL_QUESTIONS}

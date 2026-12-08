@@ -662,11 +662,11 @@ export const DesktopAuthGate: React.FC<DesktopAuthGateProps> = ({
           <div className="flex items-center justify-between gap-2 mb-2">
             <div className="text-[11px] text-zinc-300 font-medium">
               {backendStatus === 'offline'
-                ? 'Локальний сервер зараз не запущено'
-                : 'Автономна робота через Rust Core'}
+                ? 'Сервер Ghostboard зараз недоступний'
+                : 'Ознайомчий режим без авторизації'}
             </div>
             <span className="rounded border border-white/[0.08] bg-[#141418] px-1.5 py-0.5 text-[9.5px] font-mono uppercase text-zinc-400">
-              .env keys
+              Free Demo
             </span>
           </div>
           <motion.button
@@ -678,7 +678,7 @@ export const DesktopAuthGate: React.FC<DesktopAuthGateProps> = ({
             className="w-full flex items-center justify-center gap-2 rounded-lg border border-white/12 bg-[#141418] px-3 py-2 text-xs font-medium text-zinc-100 shadow-[inset_0_1px_0_0_rgba(255,255,255,0.08)] transition-colors hover:border-white/25 hover:bg-[#1a1a20] cursor-pointer"
           >
             <FlaskConical className="h-3.5 w-3.5 text-emerald-400" />
-            <span>Продовжити в Автономному / Демо-режимі</span>
+            <span>Переглянути в Демо-режимі</span>
           </motion.button>
         </div>
       </motion.div>

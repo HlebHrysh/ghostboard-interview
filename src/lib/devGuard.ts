@@ -3,7 +3,7 @@ import { cookies } from 'next/headers';
 import { getSessionUser, type DbUser } from './serverDb';
 import { signSessionPayload, verifySessionSignature } from './server/session';
 import { can, normalizePlan, type Feature, type Plan } from './plans';
-import { checkRateLimit, validateOrigin } from './rateLimit';
+import { checkRateLimit, validateStrictSameOrigin } from './rateLimit';
 import { getL1BillingEntitlement } from './billing/cache';
 import { hydrateDesktopFleetFromRedis } from './desktopFleetStore';
 import {
@@ -269,57 +269,29 @@ export function getEffectiveEntitlements(
   };
 }
 
+export function extractBearerToken(req: NextRequest): string | null {
+  const authHeader = req.headers.get('authorization');
+  if (!authHeader) return null;
+  const match = authHeader.match(/^Bearer\s+(.+)$/i);
+  const bearerToken = match?.[1]?.trim();
+  return bearerToken || null;
+}
+
 /**
  * Extracts session token exclusively from the trusted HttpOnly session cookie or Bearer header.
  */
 export function extractSessionToken(req: NextRequest): string | null {
   const cookieToken = req.cookies.get('ghostboard_session')?.value?.trim();
   if (cookieToken) return cookieToken;
-
-  const authHeader = req.headers.get('authorization');
-  if (authHeader) {
-    const match = authHeader.match(/^Bearer\s+(.+)$/i);
-    const bearerToken = match?.[1]?.trim();
-    if (bearerToken) return bearerToken;
-  }
-
-  return null;
+  return extractBearerToken(req);
 }
 
 /**
  * Strict same-origin check for /api/dev/** endpoints.
- * Rejects cross-site requests and third-party origins (e.g. external web tabs).
+ * Rejects cross-site requests and third-party origins (e.g. external web tabs, chrome extensions, leetcode).
  */
 export function validateDevOrigin(req: NextRequest): boolean {
-  const secFetchSite = req.headers.get('sec-fetch-site')?.toLowerCase();
-  if (secFetchSite === 'cross-site') {
-    return false;
-  }
-
-  if (!validateOrigin(req)) {
-    return false;
-  }
-
-  const origin = req.headers.get('origin');
-  if (origin) {
-    try {
-      const originHost = new URL(origin).host;
-      const expectedHost = req.headers.get('host') || req.nextUrl.host;
-      const isLocalOrigin =
-        originHost.startsWith('localhost') || originHost.startsWith('127.0.0.1');
-      if (expectedHost && originHost === expectedHost) {
-        return true;
-      }
-      if (process.env.NODE_ENV !== 'production' && isLocalOrigin) {
-        return true;
-      }
-      return false;
-    } catch {
-      return false;
-    }
-  }
-
-  return true;
+  return validateStrictSameOrigin(req);
 }
 
 export type RequireDeveloperResult =

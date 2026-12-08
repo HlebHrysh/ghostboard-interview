@@ -7,8 +7,7 @@
  *     { severity: 'INFO' | 'WARNING' | 'ERROR' | 'DEBUG', message, timestamp, context, error }
  * - Development: Human-friendly formatted output.
  * - Test: Silent by default (or governed by LOG_LEVEL) to prevent test runner pollution.
- * - Automatic redaction of sensitive metadata keys:
- *     password, token, secret, apiKey, authorization, cookie, credential.
+ * - Automatic recursive redaction of sensitive metadata keys, inline key patterns, and Error objects.
  */
 
 export type LogLevel = 'debug' | 'info' | 'warn' | 'error';
@@ -22,8 +21,31 @@ export interface LogEntry {
   error?: Record<string, unknown> | string;
 }
 
-const SENSITIVE_KEY_REGEX = /(?:password|token|secret|api[_-]?key|authorization|cookie|credential)/i;
+const SENSITIVE_KEY_REGEX =
+  /(?:password|passwd|pwd|token|secret|api[_-]?key|authorization|cookie|credential|private[_-]?key|cardtoken|reset[_-]?token|session[_-]?token|access[_-]?key|refresh[_-]?token|webhook[_-]?secret|client[_-]?secret|x-goog-api-key|x-elevenlabs-key|x-token|x-sign)/i;
 const REDACTED = '[REDACTED]';
+
+const INLINE_SECRET_PATTERNS: Array<{ regex: RegExp; replacement: string }> = [
+  { regex: /\bBearer\s+[A-Za-z0-9._~+/=-]{8,}/gi, replacement: 'Bearer [REDACTED]' },
+  { regex: /\bToken\s+[A-Za-z0-9._~+/=-]{8,}/gi, replacement: 'Token [REDACTED]' },
+  { regex: /\bsk_(?:live|test)_[A-Za-z0-9]{10,}/g, replacement: 'sk_[REDACTED]' },
+  { regex: /\bpk_(?:live|test)_[A-Za-z0-9]{10,}/g, replacement: 'pk_[REDACTED]' },
+  { regex: /\bwhsec_[A-Za-z0-9]{10,}/g, replacement: 'whsec_[REDACTED]' },
+  { regex: /\bAIza[0-9A-Za-z\-_]{20,}/g, replacement: 'AIza[REDACTED]' },
+  { regex: /\bre_[A-Za-z0-9_]{16,}/g, replacement: 're_[REDACTED]' },
+  { regex: /\bgsk_[A-Za-z0-9_]{16,}/g, replacement: 'gsk_[REDACTED]' },
+  { regex: /(postgres(?:ql)?:\/\/[^:\s]+:)[^@\s]+(@)/gi, replacement: '$1[REDACTED]$2' },
+  { regex: /(rediss?:\/\/[^:\s]*:)[^@\s]+(@)/gi, replacement: '$1[REDACTED]$2' },
+  { regex: /(x-goog-api-key['":\s=]+)[^\s"',}]+/gi, replacement: '$1[REDACTED]' },
+];
+
+export function redactStringSecrets(input: string): string {
+  let out = input;
+  for (const { regex, replacement } of INLINE_SECRET_PATTERNS) {
+    out = out.replace(regex, replacement);
+  }
+  return out;
+}
 
 const LEVEL_WEIGHT: Record<LogLevel, number> = {
   debug: 10,
@@ -39,63 +61,105 @@ const GCP_SEVERITY_MAP: Record<LogLevel, GcpSeverity> = {
   error: 'ERROR',
 };
 
+function safeJsonStringify(value: unknown): string {
+  return JSON.stringify(value, (_key, val) => (typeof val === 'bigint' ? val.toString() : val));
+}
+
 /**
- * Safely deep-redacts sensitive keys in objects, maps, and arrays without cyclic reference crashes.
+ * Safely deep-redacts sensitive keys and inline token patterns in objects, Errors, maps, and arrays
+ * without cyclic reference crashes while preserving shared non-circular references.
  */
-export function redactSecrets<T>(data: T, seen = new WeakSet<object>()): T {
+export function redactSecrets<T>(data: T, activeStack = new Set<object>()): T {
   if (data === null || data === undefined) {
     return data;
+  }
+
+  if (typeof data === 'string') {
+    return redactStringSecrets(data) as unknown as T;
+  }
+
+  if (typeof data === 'bigint') {
+    return data.toString() as unknown as T;
   }
 
   if (typeof data !== 'object') {
     return data;
   }
 
-  if (seen.has(data as object)) {
+  if (data instanceof Date) {
+    return data.toISOString() as unknown as T;
+  }
+
+  if (data instanceof RegExp) {
+    return data.toString() as unknown as T;
+  }
+
+  if (activeStack.has(data as object)) {
     return '[Circular]' as unknown as T;
   }
-  seen.add(data as object);
 
-  if (Array.isArray(data)) {
-    return data.map((item) => redactSecrets(item, seen)) as unknown as T;
-  }
-
-  if (data instanceof Error) {
-    return {
-      name: data.name,
-      message: data.message,
-      stack: data.stack,
-      ...(data as unknown as Record<string, unknown>),
-    } as unknown as T;
-  }
-
-  const redactedObj: Record<string, unknown> = {};
-  for (const [key, val] of Object.entries(data as Record<string, unknown>)) {
-    if (SENSITIVE_KEY_REGEX.test(key)) {
-      redactedObj[key] = REDACTED;
-    } else if (typeof val === 'object' && val !== null) {
-      redactedObj[key] = redactSecrets(val, seen);
-    } else {
-      redactedObj[key] = val;
+  activeStack.add(data as object);
+  try {
+    if (Array.isArray(data)) {
+      return data.map((item) => redactSecrets(item, activeStack)) as unknown as T;
     }
-  }
 
-  return redactedObj as T;
+    if (data instanceof Map) {
+      const entries: Record<string, unknown> = {};
+      for (const [k, v] of data.entries()) {
+        const keyStr = String(k);
+        entries[keyStr] = SENSITIVE_KEY_REGEX.test(keyStr)
+          ? REDACTED
+          : redactSecrets(v, activeStack);
+      }
+      return entries as unknown as T;
+    }
+
+    if (data instanceof Set) {
+      return Array.from(data.values()).map((v) => redactSecrets(v, activeStack)) as unknown as T;
+    }
+
+    if (data instanceof Error) {
+      const redactedError: Record<string, unknown> = {
+        name: data.name,
+        message: redactStringSecrets(data.message || ''),
+      };
+      if (data.stack) {
+        redactedError.stack = redactStringSecrets(data.stack);
+      }
+      const errWithCause = data as Error & { cause?: unknown };
+      if (errWithCause.cause !== undefined) {
+        redactedError.cause = redactSecrets(errWithCause.cause, activeStack);
+      }
+      for (const [key, val] of Object.entries(data as unknown as Record<string, unknown>)) {
+        if (key === 'name' || key === 'message' || key === 'stack' || key === 'cause') continue;
+        redactedError[key] = SENSITIVE_KEY_REGEX.test(key)
+          ? REDACTED
+          : redactSecrets(val, activeStack);
+      }
+      return redactedError as unknown as T;
+    }
+
+    const redactedObj: Record<string, unknown> = {};
+    for (const [key, val] of Object.entries(data as Record<string, unknown>)) {
+      if (SENSITIVE_KEY_REGEX.test(key)) {
+        redactedObj[key] = REDACTED;
+      } else {
+        redactedObj[key] = redactSecrets(val, activeStack);
+      }
+    }
+
+    return redactedObj as T;
+  } finally {
+    activeStack.delete(data as object);
+  }
 }
 
 function serializeError(err: unknown): Record<string, unknown> | string {
-  if (err instanceof Error) {
-    return {
-      name: err.name,
-      message: err.message,
-      stack: err.stack,
-      ...redactSecrets(err as unknown as Record<string, unknown>),
-    };
+  if (err instanceof Error || (typeof err === 'object' && err !== null)) {
+    return redactSecrets(err) as Record<string, unknown>;
   }
-  if (typeof err === 'object' && err !== null) {
-    return redactSecrets(err as Record<string, unknown>);
-  }
-  return String(err);
+  return redactStringSecrets(String(err));
 }
 
 export class Logger {
@@ -157,6 +221,7 @@ export class Logger {
     const isProd = process.env.NODE_ENV === 'production';
     const timestamp = new Date().toISOString();
     const severity = GCP_SEVERITY_MAP[level];
+    const safeMessage = redactStringSecrets(message);
 
     const mergedContext = {
       ...this.baseContext,
@@ -170,12 +235,12 @@ export class Logger {
     if (isProd) {
       const entry: LogEntry = {
         severity,
-        message,
+        message: safeMessage,
         timestamp,
         ...(sanitizedContext ? { context: sanitizedContext } : {}),
         ...(sanitizedError !== undefined ? { error: sanitizedError } : {}),
       };
-      const jsonLine = JSON.stringify(entry);
+      const jsonLine = safeJsonStringify(entry);
       if (level === 'error') {
         console.error(jsonLine);
       } else if (level === 'warn') {
@@ -185,8 +250,8 @@ export class Logger {
       }
     } else {
       const prefix = `[${timestamp}] [${severity}]`;
-      const contextStr = sanitizedContext ? ` ${JSON.stringify(sanitizedContext)}` : '';
-      const fullMsg = `${prefix} ${message}${contextStr}`;
+      const contextStr = sanitizedContext ? ` ${safeJsonStringify(sanitizedContext)}` : '';
+      const fullMsg = `${prefix} ${safeMessage}${contextStr}`;
 
       if (level === 'error') {
         if (sanitizedError !== undefined) {
@@ -200,6 +265,8 @@ export class Logger {
         } else {
           console.warn(fullMsg);
         }
+      } else if (sanitizedError !== undefined) {
+        console.log(fullMsg, sanitizedError);
       } else {
         console.log(fullMsg);
       }

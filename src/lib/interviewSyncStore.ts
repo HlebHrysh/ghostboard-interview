@@ -67,6 +67,7 @@ export function getItemTimestamp(q: SyncQAItem): number {
 }
 
 import fs from 'fs';
+import crypto from 'crypto';
 import { Redis } from '@upstash/redis';
 import { EnvConfigError, isProduction } from './envGuard';
 import { logger } from './logger';
@@ -274,14 +275,11 @@ const mutations = {
       persist: true,
       apply(state) {
         if (Array.isArray(qas)) {
-          const existingMap = new Map(state.qas.map((q) => [q.id, q]));
-          qas.forEach((q) => {
-            const ts = getItemTimestamp(q) || Date.now();
-            existingMap.set(q.id, { ...q, timestamp: ts });
-          });
-          state.qas = Array.from(existingMap.values()).sort(
-            (a, b) => getItemTimestamp(b) - getItemTimestamp(a)
-          );
+          const normalizedIncoming = qas.map((q) => ({
+            ...q,
+            timestamp: getItemTimestamp(q) || Date.now(),
+          }));
+          state.qas = mergeQAsMonotonic(state.qas, normalizedIncoming);
           if (state.qas.length > 50) state.qas = state.qas.slice(0, 50);
         }
         if (activeId) {
@@ -439,7 +437,7 @@ async function acquireSyncLock(userId?: string): Promise<{
   release: () => Promise<void>;
 }> {
   const lockKey = REDIS_LOCK_PREFIX + normalizeUserId(userId);
-  const lockToken = `${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+  const lockToken = `${Date.now()}_${crypto.randomBytes(12).toString('hex')}`;
   const redis = getRedis();
 
   for (let attempt = 0; attempt < SYNC_LOCK_MAX_ATTEMPTS; attempt++) {
@@ -536,11 +534,20 @@ async function applyRedis(m: Mutation, userId?: string): Promise<InterviewSyncSt
       if (remoteTs > 0) {
         mergeRemoteIntoLocal(working, remote);
       }
-    } catch {
-      // Proceed with local working copy if pre-read fails
+    } catch (err: unknown) {
+      if (isProduction()) {
+        const msg = err instanceof Error ? err.message : String(err);
+        throw new EnvConfigError(
+          `[interviewSyncStore] Failed to read state from Redis in production: ${msg}`,
+          { cause: err }
+        );
+      }
+      // Outside production, proceed with local working copy if pre-read fails
     }
 
-    const preMutationTs = Math.max(working.updatedAt || 0, working.lastUpdated || 0);
+    expireZombieCapture(working);
+    const preWorking = cloneSyncState(working);
+    const preMutationTs = Math.max(preWorking.updatedAt || 0, preWorking.lastUpdated || 0);
     m.apply(working);
 
     // CAS fallback if lock acquisition timed out under contention
@@ -549,25 +556,20 @@ async function applyRedis(m: Mutation, userId?: string): Promise<InterviewSyncSt
         const latestRemote = await loadRedisState(userId);
         const latestRemoteTs = Math.max(latestRemote.updatedAt || 0, latestRemote.lastUpdated || 0);
         if (latestRemoteTs > preMutationTs) {
-          const remoteClearedAt = latestRemote.clearedAt || 0;
-          const workingClearedAt = working.clearedAt || 0;
-          const baseQas =
-            remoteClearedAt > workingClearedAt
-              ? working.qas.filter((q) => getItemTimestamp(q) > remoteClearedAt)
-              : working.qas;
-          latestRemote.qas =
-            latestRemote.qas.length === 0 && latestRemoteTs > (working.updatedAt || 0)
-              ? []
-              : mergeQAsMonotonic(baseQas, latestRemote.qas);
-          latestRemote.clearedAt = Math.max(workingClearedAt, remoteClearedAt);
-          latestRemote.connectedDevices = latestRemote.connectedDevices
-            ? { ...latestRemote.connectedDevices }
-            : { desktop: false, web: false, phone: false };
-          Object.assign(working, latestRemote);
-          m.apply(working);
+          const freshBaseline = cloneSyncState(preWorking);
+          mergeRemoteIntoLocal(freshBaseline, latestRemote);
+          expireZombieCapture(freshBaseline);
+          m.apply(freshBaseline);
+          Object.assign(working, freshBaseline);
         }
-      } catch {
-        // Proceed to saveRedisState so production throws EnvConfigError if Redis is unavailable
+      } catch (err: unknown) {
+        if (isProduction()) {
+          const msg = err instanceof Error ? err.message : String(err);
+          throw new EnvConfigError(
+            `[interviewSyncStore] Failed to re-read state from Redis during CAS in production: ${msg}`,
+            { cause: err }
+          );
+        }
       }
     }
 
@@ -645,12 +647,12 @@ export const syncStore = {
       userId = undefined;
     }
     const qaItem: SyncQAItem = {
-      id: partialItem.id || `qa_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      question: partialItem.question || 'Interview Question',
-      startHook: partialItem.startHook || partialItem.quickAnswer || '',
-      quickAnswer: partialItem.quickAnswer || '',
-      hints: partialItem.hints || [],
       ...partialItem,
+      id: partialItem.id || `qa_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      question: partialItem.question || 'Interview Question',
+      startHook: partialItem.startHook ?? partialItem.quickAnswer ?? '',
+      quickAnswer: partialItem.quickAnswer ?? '',
+      hints: Array.isArray(partialItem.hints) ? partialItem.hints : [],
       timestamp: partialItem.timestamp || Date.now(),
       createdAt: partialItem.createdAt || Date.now(),
     };
@@ -702,12 +704,12 @@ export const interviewSyncStore = {
       userId = undefined;
     }
     const qaItem: SyncQAItem = {
-      id: partialItem.id || `qa_${Date.now()}_${Math.random().toString(36).substring(2, 7)}`,
-      question: partialItem.question || 'Interview Question',
-      startHook: partialItem.startHook || partialItem.quickAnswer || '',
-      quickAnswer: partialItem.quickAnswer || '',
-      hints: partialItem.hints || [],
       ...partialItem,
+      id: partialItem.id || `qa_${Date.now()}_${crypto.randomBytes(3).toString('hex')}`,
+      question: partialItem.question || 'Interview Question',
+      startHook: partialItem.startHook ?? partialItem.quickAnswer ?? '',
+      quickAnswer: partialItem.quickAnswer ?? '',
+      hints: Array.isArray(partialItem.hints) ? partialItem.hints : [],
       timestamp: partialItem.timestamp || Date.now(),
       createdAt: partialItem.createdAt || Date.now(),
     };

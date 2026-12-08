@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getAllUsers, getAllSessions, getAllPayments } from '@/lib/serverDb';
 import { requireAdmin } from '@/lib/adminGuard';
+import { calculateVerifiedRevenueMetrics } from '@/lib/adminMetrics';
+import { convertMinorToUsdCents } from '@/lib/billing/plans';
 
 export const dynamic = 'force-dynamic';
 
@@ -17,13 +19,7 @@ export async function GET(req: NextRequest) {
   const lifetimeUsers = users.filter((u) => u.plan === 'lifetime').length;
   const totalSessions = sessions.length;
 
-  const totalRevenueCents = payments.reduce((sum, p) => sum + (p.amountCents || 0), 0);
-
-  // MRR estimation: Pro subscriptions ($15-$25/mo)
-  const proPayments = payments.filter((p) => p.plan && p.plan.includes('pro'));
-  const mrrCents = proPayments.length > 0
-    ? Math.round(proPayments.reduce((s, p) => s + (p.amountCents || 1500), 0) / proPayments.length) * proUsers
-    : proUsers * 1500;
+  const { totalRevenueCents, mrrCents } = calculateVerifiedRevenueMetrics(payments);
 
   // Paid users conversion rate
   const paidUsers = proUsers + lifetimeUsers;
@@ -99,14 +95,15 @@ export async function GET(req: NextRequest) {
 
   // Recent payments
   payments.slice(0, 5).forEach((p) => {
+    const usdCents = convertMinorToUsdCents(p.amountCents || 0, p.currency || 'USD');
     activities.push({
       id: `act_p_${p.id}`,
       type: 'payment',
       title: `Оплата тарифу ${p.plan.toUpperCase()}`,
-      subtitle: `${p.email} • $${(p.amountCents / 100).toFixed(2)}`,
+      subtitle: `${p.email} • $${(usdCents / 100).toFixed(2)}`,
       timestamp: p.timestamp,
       badge: p.status.toUpperCase(),
-      amountCents: p.amountCents,
+      amountCents: usdCents,
     });
   });
 

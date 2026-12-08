@@ -101,7 +101,8 @@ export async function applyCompanionModifier(params: {
       const res = await callGeminiWithFallback({
         apiKey,
         models: FLASH_MODELS,
-        prompt: `${systemPrompt}\n\n${userPrompt}`,
+        systemInstruction: systemPrompt,
+        prompt: userPrompt,
         generationConfig: {
           temperature: 0.3,
           maxOutputTokens: 750,

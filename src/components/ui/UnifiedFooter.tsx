@@ -3,7 +3,7 @@
 import React from 'react';
 import Link from 'next/link';
 import { GhostDetectiveLogo } from './GhostDetectiveLogo';
-import { ShieldCheck, Terminal } from 'lucide-react';
+import { ShieldCheck, Terminal, Mail } from 'lucide-react';
 import { useLocale } from '@/contexts/LocaleContext';
 import { getModalsTranslations } from '@/lib/modalsI18n';
 
@@ -12,12 +12,37 @@ export const UnifiedFooter: React.FC = () => {
   const m = getModalsTranslations(locale);
   const f = m.footer;
 
+  const extra =
+    locale === 'ua'
+      ? {
+          download: 'Завантажити додаток',
+          profile: 'Профіль і резюме',
+          refunds: 'Повернення коштів',
+          support: 'Підтримка (support@ghostboard.ai)',
+          telegram: 'Telegram-підтримка',
+        }
+      : locale === 'pl'
+        ? {
+            download: 'Pobierz aplikację',
+            profile: 'Profil i CV',
+            refunds: 'Polityka zwrotów',
+            support: 'Wsparcie (support@ghostboard.ai)',
+            telegram: 'Wsparcie Telegram',
+          }
+        : {
+            download: 'Download App',
+            profile: 'Profile & CV',
+            refunds: 'Refund Policy',
+            support: 'Support (support@ghostboard.ai)',
+            telegram: 'Telegram Support',
+          };
+
   return (
     <footer className="relative w-full bg-[#000000] border-t border-[var(--gb-border-subtle)] text-zinc-400 py-14 px-4 sm:px-8 select-none">
       {/* Subtle Top Iridescent Hairline */}
       <div
         aria-hidden="true"
-        className="pointer-events-none absolute inset-x-0 top-0 h-px bg-gradient-to-r from-transparent via-[#3080ff]/35 via-[#00d294]/35 via-[#8d54ff]/35 to-transparent"
+        className="pointer-events-none absolute inset-x-0 top-0 h-px gb-prism-hairline opacity-75"
       />
       <div className="max-w-7xl mx-auto">
         <div className="grid grid-cols-1 md:grid-cols-4 gap-10 pb-12 border-b border-[var(--gb-border-subtle)]">
@@ -39,7 +64,7 @@ export const UnifiedFooter: React.FC = () => {
             </p>
 
             <div className="inline-flex items-center gap-2 px-3 py-1.5 rounded-lg bg-white/[0.04] border border-[var(--gb-border-subtle)] text-zinc-200 text-xs font-mono">
-              <ShieldCheck className="w-3.5 h-3.5 text-[#00d294]" aria-hidden="true" />
+              <ShieldCheck className="w-3.5 h-3.5 text-[#00d294] shrink-0" aria-hidden="true" />
               <span>{f.ramBadge}</span>
             </div>
           </div>
@@ -57,7 +82,7 @@ export const UnifiedFooter: React.FC = () => {
               </li>
               <li>
                 <Link href="/download" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
-                  {locale === 'ua' ? 'Завантажити додаток' : 'Download App'}
+                  {extra.download}
                 </Link>
               </li>
               <li>
@@ -78,7 +103,7 @@ export const UnifiedFooter: React.FC = () => {
               </li>
               <li>
                 <Link href="/profile" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
-                  {locale === 'ua' ? 'Профіль і резюме' : 'Profile & CV'}
+                  {extra.profile}
                 </Link>
               </li>
               <li>
@@ -107,6 +132,11 @@ export const UnifiedFooter: React.FC = () => {
                 </Link>
               </li>
               <li>
+                <Link href="/terms#refunds" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
+                  {extra.refunds}
+                </Link>
+              </li>
+              <li>
                 <Link href="/privacy" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
                   {f.privacyLink}
                 </Link>
@@ -115,6 +145,25 @@ export const UnifiedFooter: React.FC = () => {
                 <Link href="/settings" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
                   {f.settingsLink}
                 </Link>
+              </li>
+              <li>
+                <a
+                  href="mailto:support@ghostboard.ai"
+                  className="inline-flex items-center gap-1.5 py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                >
+                  <Mail className="w-3 h-3 text-sky-400 shrink-0" aria-hidden="true" />
+                  <span>{extra.support}</span>
+                </a>
+              </li>
+              <li>
+                <a
+                  href="https://t.me/ghostboard_support"
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer"
+                >
+                  {extra.telegram} ↗
+                </a>
               </li>
               <li className="pt-2">
                 <span className="inline-flex items-center gap-1.5 text-[11px] text-zinc-400 font-mono">

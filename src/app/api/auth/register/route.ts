@@ -1,6 +1,17 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { getUserByEmail, createUser, createSession, setUserPassword, MIN_PASSWORD_LENGTH } from '@/lib/serverDb';
+import {
+  getUserByEmail,
+  createUserWithPassword,
+  createSession,
+  MIN_PASSWORD_LENGTH,
+  UserAlreadyExistsError,
+} from '@/lib/serverDb';
 import { validateOrigin, checkRateLimit, checkKeyRateLimit } from '@/lib/rateLimit';
+import { issueOneTimeCode } from '@/lib/oneTimeCodeStore';
+import { sendWelcomeEmail } from '@/lib/mail';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'authRegister' });
 
 /**
  * POST /api/auth/register
@@ -20,7 +31,7 @@ export async function POST(req: NextRequest) {
     }
 
     const body = await req.json().catch(() => ({}));
-    const { email, password, name, role } = body;
+    const { email, password, name, role, level, locale } = body;
     const client = body?.client === 'desktop' ? 'desktop' : 'web';
 
     // Anti-spam: max 5 registrations per minute per IP
@@ -58,24 +69,44 @@ export async function POST(req: NextRequest) {
     }
 
     const cleanName = typeof name === 'string' && name.trim() ? name.trim().slice(0, 80) : cleanEmail.split('@')[0];
-    const cleanRole = typeof role === 'string' && role.trim() ? role.trim().slice(0, 80) : 'Python Backend Developer';
+    const cleanRole = typeof role === 'string' && role.trim() ? role.trim().slice(0, 80) : 'Software Engineer';
+    const cleanLevel = typeof level === 'string' && level.trim() ? level.trim().slice(0, 40) : undefined;
 
-    const user = await createUser(cleanEmail, cleanName, 'free', cleanRole);
-    await setUserPassword(user.id, password);
+    let user;
+    try {
+      user = await createUserWithPassword({
+        email: cleanEmail,
+        password,
+        name: cleanName,
+        plan: 'free',
+        candidateProfile: {
+          role: cleanRole,
+          ...(cleanLevel ? { level: cleanLevel } : {}),
+        },
+      });
+    } catch (createErr) {
+      if (createErr instanceof UserAlreadyExistsError) {
+        return NextResponse.json({ error: 'Email already registered', code: 'EMAIL_TAKEN' }, { status: 409 });
+      }
+      throw createErr;
+    }
+
     const session = await createSession(user.id, client === 'desktop' ? 'desktop' : 'web');
+    void sendWelcomeEmail(cleanEmail, cleanName, typeof locale === 'string' ? locale : undefined).catch(() => {});
 
     const publicUser = { id: user.id, email: user.email, name: user.name, plan: user.plan, role: user.role };
-    if (client === 'desktop') {
-      return NextResponse.json({
-        success: true,
-        user: publicUser,
-        token: session.token,
-      });
-    }
+    const desktopExtras =
+      client === 'desktop'
+        ? {
+            token: session.token,
+            exchangeCode: (await issueOneTimeCode('desktop_auth', { token: session.token })).code,
+          }
+        : {};
 
     const response = NextResponse.json({
       success: true,
       user: publicUser,
+      ...desktopExtras,
     });
 
     response.cookies.set('ghostboard_session', session.token, {
@@ -88,7 +119,7 @@ export async function POST(req: NextRequest) {
 
     return response;
   } catch (err: unknown) {
-    console.error('Error during register:', err);
+    log.error('Registration failed', undefined, err);
     return NextResponse.json({ error: 'Registration failed', code: 'SERVER_ERROR' }, { status: 500 });
   }
 }

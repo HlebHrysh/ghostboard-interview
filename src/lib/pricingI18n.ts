@@ -21,9 +21,31 @@ export interface PricingFaqItemI18n {
   a: string;
 }
 
+export interface PricingGuaranteeI18n {
+  badge: string;
+  title: string;
+  subtitle: string;
+  items: { title: string; desc: string }[];
+  refundLinkLabel: string;
+}
+
+export interface PricingManageI18n {
+  badge: string;
+  title: string;
+  currentPlanLabel: string;
+  expiresLabel: string;
+  providerLabel: string;
+  openPortalBtn: string;
+  cancelBtn: string;
+  cancelConfirmToast: string;
+  settingsLinkLabel: string;
+  supportHint: string;
+}
+
 export interface PricingPageI18n {
   plans: {
     free: PricingPlanI18n;
+    sprint: PricingPlanI18n;
     pro: PricingPlanI18n;
     life: PricingPlanI18n;
   };
@@ -41,6 +63,8 @@ export interface PricingPageI18n {
     title: string;
     items: PricingFaqItemI18n[];
   };
+  guarantee: PricingGuaranteeI18n;
+  manage: PricingManageI18n;
   ctaBottom: {
     title: string;
     desc: string;
@@ -87,9 +111,21 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         "features": [
           "✓ Пожиттєвий доступ до v2, v3, v4 без підписок",
           "✓ VIP Клуб (Discord/Telegram) з розборами FAANG оферів",
-          "✓ Виділений канал ШІ (0.8–1.2с затримка)",
+          "✓ Виділений канал ШІ (~300ms–1.2s TTFT)",
           "✓ Персональний глибокий AI-аудит резюме та GitHub",
           "✓ Early Access до нових голосових ШІ моделей"
+        ]
+      },
+      "sprint": {
+        "badge": "7 ДНІВ",
+        "name": "7-Day Interview Sprint",
+        "subtitle": "РАЗОВИЙ ПРІОРИТЕТНИЙ СПРИНТ",
+        "period": "/ 7 днів без автоподовження",
+        "features": [
+          "✓ Повний безліміт AI-копілота на 7 днів",
+          "✓ Deepgram Nova-3 STT (~300ms–1.2s TTFT)",
+          "✓ Screen & Code OCR [F9] + суфлер на смартфон",
+          "✓ Жодних автосписань після завершення"
         ]
       }
     },
@@ -173,7 +209,7 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         },
         {
           "q": "Чи можу я скасувати підписку?",
-          "a": "Так, у будь-який момент в один клік у розділі Налаштування вашого акаунту або через особистий кабінет Stripe. Жодних прихованих комісій."
+          "a": "Так, скасування працює в 1 клік у Налаштуваннях або через портал Stripe / Lemon Squeezy. Оплата проходить через Stripe, Lemon Squeezy або Monobank (для UAH) без прихованих комісій, і діє 7-денна гарантія повернення."
         }
       ]
     },
@@ -181,6 +217,38 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
       "title": "Готові впевнено пройти наступне інтерв'ю?",
       "desc": "Почніть з безкоштовного 15-хвилинного тріалу без прив'язки карти.",
       "btn": "Зареєструватися безкоштовно →"
+    },
+    "guarantee": {
+      "badge": "БЕЗ РИЗИКІВ",
+      "title": "7 днів гарантії повернення & Скасування в 1 клік",
+      "subtitle": "Підключайтеся лише на цикл співбесід. Скасування в 1 клік у налаштуваннях, зашифрований чекаут Stripe / Lemon Squeezy / Monobank і чесний манібек за 7 днів.",
+      "items": [
+        {
+          "title": "7 днів на повернення",
+          "desc": "Якщо сервіс не підійшов — напишіть на support@ghostboard.ai і ми повернемо оплату."
+        },
+        {
+          "title": "Скасування в 1 клік",
+          "desc": "Жодних листів менеджеру чи прихованих подовжень у Stripe або Monobank."
+        },
+        {
+          "title": "PCI-DSS Level 1",
+          "desc": "Дані картки обробляються виключно сертифікованими платіжними провайдерами."
+        }
+      ],
+      "refundLinkLabel": "Читати повну Політику повернення коштів →"
+    },
+    "manage": {
+      "badge": "КЕРУВАННЯ ПІДПИСКОЮ",
+      "title": "Ваш активний тариф та платіжний портал",
+      "currentPlanLabel": "Поточний план",
+      "expiresLabel": "Діє до",
+      "providerLabel": "Платіжний шлюз",
+      "openPortalBtn": "Відкрити платіжний портал",
+      "cancelBtn": "Керувати / Скасувати в Налаштуваннях",
+      "cancelConfirmToast": "Перейдіть у налаштування або платіжний портал для керування підпискою.",
+      "settingsLinkLabel": "Налаштування акаунту →",
+      "supportHint": "Потрібен рефанд або зміна плану? Напишіть на support@ghostboard.ai"
     }
   },
   "en": {
@@ -221,9 +289,21 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         "features": [
           "✓ Lifetime access to v2, v3, v4 without subscriptions",
           "✓ VIP Club (Discord/Telegram) with FAANG offer debriefs",
-          "✓ Dedicated ultra-low latency AI lane (0.8–1.2s)",
+          "✓ Dedicated ultra-low latency AI lane (~300ms–1.2s TTFT)",
           "✓ Personalized deep AI audit of CV and GitHub",
           "✓ Early access to next-gen voice AI models"
+        ]
+      },
+      "sprint": {
+        "badge": "7-DAY PASS",
+        "name": "7-Day Interview Sprint",
+        "subtitle": "ONE-TIME SPRINT ACCESS",
+        "period": "/ 7 days · no renewal",
+        "features": [
+          "✓ 7 days of unlimited live copilot sessions",
+          "✓ Deepgram Nova-3 STT (~300ms–1.2s TTFT)",
+          "✓ Screen & Code OCR [F9] + mobile eyeline sync",
+          "✓ One-time pass with zero recurring charges"
         ]
       }
     },
@@ -307,7 +387,7 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         },
         {
           "q": "Can I cancel my subscription anytime?",
-          "a": "Yes, cancel anytime with a single click in your Account Settings or via the Stripe customer portal. Zero hidden fees."
+          "a": "Yes — cancel anytime with 1 click in Account Settings or via Stripe / Lemon Squeezy. Checkout supports Stripe, Lemon Squeezy, Apple Pay / Google Pay, and Monobank (for UAH), with a 7-day refund guarantee."
         }
       ]
     },
@@ -315,6 +395,38 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
       "title": "Ready to Ace Your Next Interview?",
       "desc": "Start with a free 15-minute trial. No credit card required.",
       "btn": "Sign Up Free →"
+    },
+    "guarantee": {
+      "badge": "RISK-FREE GUARANTEE",
+      "title": "Risk-Free Guarantee & Cancel Anytime",
+      "subtitle": "Built for intense hiring loops without subscription traps. Cancel in 1 click, backed by encrypted checkout and a straightforward 7-day refund window.",
+      "items": [
+        {
+          "title": "7-Day Refund Window",
+          "desc": "Not satisfied or hit an audio edge case? Email support@ghostboard.ai within 7 days (14 days EU)."
+        },
+        {
+          "title": "1-Click Cancel Anytime",
+          "desc": "Pause or cancel directly from Account Settings or the Stripe / Lemon Squeezy billing portal."
+        },
+        {
+          "title": "Zero Hidden Keys or Lock-in",
+          "desc": "Card details stay strictly inside PCI-DSS Level 1 gateways — never stored on our servers."
+        }
+      ],
+      "refundLinkLabel": "Read full Refund Policy →"
+    },
+    "manage": {
+      "badge": "SUBSCRIPTION MANAGEMENT",
+      "title": "Your Active Plan & Billing Controls",
+      "currentPlanLabel": "Current Plan",
+      "expiresLabel": "Active Until",
+      "providerLabel": "Payment Provider",
+      "openPortalBtn": "Open Billing Portal",
+      "cancelBtn": "Cancel or Adjust Plan",
+      "cancelConfirmToast": "Opening subscription controls…",
+      "settingsLinkLabel": "Account Settings →",
+      "supportHint": "Need a refund or invoice? Contact support@ghostboard.ai or @ghostboard_support."
     }
   },
   "pl": {
@@ -339,11 +451,11 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         "popular": "MOST POPULAR",
         "subtitle": "PRO BEZ LIMITU",
         "features": [
-          "✓ Unlimited interview sessions",
-          "✓ Deepgram Nova-3 STT (ultra-fast)",
+          "✓ Nielimitowane sesje rozmów technicznych",
+          "✓ Deepgram Nova-3 STT (~300ms–1.2s TTFT)",
           "✓ Screen & Code OCR [F9]",
-          "✓ Eye-Line webcam teleprompter",
-          "✓ HUD teleprompter for iPad / phone",
+          "✓ Sufler Eye-Line pod kamerą internetową",
+          "✓ Teleprompter HUD na iPad / smartfon",
           "✓ AI Voice Mock Interviewer"
         ]
       },
@@ -353,11 +465,23 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         "popular": "Founder Pass",
         "subtitle": "DOŻYWOTNIO",
         "features": [
-          "✓ Lifetime access to v2, v3, v4 without subscriptions",
-          "✓ VIP Club (Discord/Telegram) with FAANG offer debriefs",
-          "✓ Dedicated ultra-low latency AI lane (0.8–1.2s)",
-          "✓ Personalized deep AI audit of CV and GitHub",
-          "✓ Early access to next-gen voice AI models"
+          "✓ Dożywotni dostęp do kolejnych wydań bez abonamentu",
+          "✓ Priorytetowa ścieżka AI (~300ms–1.2s TTFT)",
+          "✓ Nielimitowana historia sesji i raporty 3D Scorecard",
+          "✓ Głęboka analiza CV i projektów z GitHuba",
+          "✓ Wczesny dostęp do nowych modeli głosowych"
+        ]
+      },
+      "sprint": {
+        "badge": "7 DNI",
+        "name": "7-Day Interview Sprint",
+        "subtitle": "JEDNORAZOWY SPRINT",
+        "period": "/ 7 dni · bez odnawiania",
+        "features": [
+          "✓ 7 dni nielimitowanych sesji AI Copilot",
+          "✓ Deepgram Nova-3 STT (~300ms–1.2s TTFT)",
+          "✓ Screen & Code OCR [F9] + sufler na telefon",
+          "✓ Płatność jednorazowa bez auto-odnowienia"
         ]
       }
     },
@@ -428,20 +552,20 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
           "a": "Ghostboard działa jako osobisty teleprompter AI i trener w czasie rzeczywistym. Transkrybuje mowę na żywo i wyświetla ustrukturyzowane wskazówki, pomagając utrzymać kontakt wzrokowy, płynną komunikację techniczną i spokój podczas rozmów rekrutacyjnych oraz standupów."
         },
         {
-          "q": "Do I need to purchase or provide my own API keys?",
-          "a": "No! All quotas and licenses for Deepgram Nova-3 and Gemini 3.8 Flash are included out of the box."
+          "q": "Czy muszę podawać własne klucze API?",
+          "a": "Nie! Wszystkie limity dla Deepgram Nova-3 oraz Google Gemini są zawarte w planie bez dodatkowej konfiguracji."
         },
         {
-          "q": "Are technical interviews in English supported?",
-          "a": "Yes. Ghostboard automatically detects interviewer speech and crafts natural, technical responses at B2/C1 fluency."
+          "q": "Czy obsługiwane są rozmowy po angielsku?",
+          "a": "Tak. Ghostboard automatycznie rozpoznaje język rekrutera i tworzy naturalne odpowiedzi techniczne na poziomie B2/C1."
         },
         {
-          "q": "How does Freeze Mode work?",
-          "a": "Pressing [Space] locks the current response bullets on screen for relaxed reading while the AI continues listening in the background."
+          "q": "Jak działa tryb Freeze Mode?",
+          "a": "Naciśnięcie [Spacja] blokuje bieżące tezy na ekranie do spokojnego przeczytania, podczas gdy AI słucha dalej w tle."
         },
         {
           "q": "Can I cancel my subscription anytime?",
-          "a": "Yes, cancel anytime with a single click in your Account Settings or via the Stripe customer portal. Zero hidden fees."
+          "a": "Tak, możesz anulować w dowolnym momencie 1 kliknięciem w Ustawieniach konta lub w portalu Stripe / Lemon Squeezy. Płatności obsługują Stripe, Lemon Squeezy oraz Monobank (dla UAH), z 7-dniową gwarancją zwrotu."
         }
       ]
     },
@@ -449,6 +573,38 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
       "title": "Gotowy, aby pewnie przejść kolejną rozmowę?",
       "desc": "Rozpocznij od darmowego 15-minutowego testu bez podawania karty.",
       "btn": "Zarejestruj się za darmo →"
+    },
+    "guarantee": {
+      "badge": "BEZ RYZYKA",
+      "title": "Gwarancja zwrotu & Anulowanie w 1 kliknięciu",
+      "subtitle": "Zaprojektowane na czas rekrutacji bez pułapek abonamentowych. Anuluj w 1 kliknięciu lub skorzystaj z 7-dniowej gwarancji zwrotu (14 dni w UE).",
+      "items": [
+        {
+          "title": "7 dni na zwrot (14 dni UE)",
+          "desc": "Jeśli coś nie zadziałało zgodnie z oczekiwaniami, napisz na support@ghostboard.ai."
+        },
+        {
+          "title": "Anuluj w 1 kliknięciu",
+          "desc": "Zarządzaj subskrypcją w Ustawieniach lub bezpośrednio w portalu Stripe / Lemon Squeezy."
+        },
+        {
+          "title": "Szyfrowane płatności",
+          "desc": "Stripe, Lemon Squeezy oraz Apple Pay / Google Pay w standardzie PCI-DSS Level 1."
+        }
+      ],
+      "refundLinkLabel": "Przeczytaj Politykę zwrotów →"
+    },
+    "manage": {
+      "badge": "ZARZĄDZANIE SUBSKRYPCJĄ",
+      "title": "Twój aktywny plan i portal płatności",
+      "currentPlanLabel": "Aktualny plan",
+      "expiresLabel": "Ważny do",
+      "providerLabel": "Dostawca płatności",
+      "openPortalBtn": "Otwórz portal płatności",
+      "cancelBtn": "Zarządzaj / Anuluj w Ustawieniach",
+      "cancelConfirmToast": "Otwieranie ustawień subskrypcji…",
+      "settingsLinkLabel": "Ustawienia konta →",
+      "supportHint": "Potrzebujesz zwrotu lub faktury? Napisz na support@ghostboard.ai."
     }
   },
   "de": {
@@ -489,9 +645,21 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         "features": [
           "✓ Lifetime access to v2, v3, v4 without subscriptions",
           "✓ VIP Club (Discord/Telegram) with FAANG offer debriefs",
-          "✓ Dedicated ultra-low latency AI lane (0.8–1.2s)",
+          "✓ Dedicated ultra-low latency AI lane (~300ms–1.2s TTFT)",
           "✓ Personalized deep AI audit of CV and GitHub",
           "✓ Early access to next-gen voice AI models"
+        ]
+      },
+      "sprint": {
+        "badge": "7-DAY PASS",
+        "name": "7-Day Interview Sprint",
+        "subtitle": "ONE-TIME SPRINT ACCESS",
+        "period": "/ 7 days · no renewal",
+        "features": [
+          "✓ 7 days of unlimited live copilot sessions",
+          "✓ Deepgram Nova-3 STT (~300ms–1.2s TTFT)",
+          "✓ Screen & Code OCR [F9] + mobile eyeline sync",
+          "✓ One-time pass with zero recurring charges"
         ]
       }
     },
@@ -575,7 +743,7 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         },
         {
           "q": "Can I cancel my subscription anytime?",
-          "a": "Yes, cancel anytime with a single click in your Account Settings or via the Stripe customer portal. Zero hidden fees."
+          "a": "Yes — cancel anytime with 1 click in Account Settings or via Stripe / Lemon Squeezy. Checkout supports Stripe, Lemon Squeezy, Apple Pay / Google Pay, and Monobank (for UAH), with a 7-day refund guarantee."
         }
       ]
     },
@@ -583,6 +751,38 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
       "title": "Bereit für Ihr nächstes Vorstellungsgespräch?",
       "desc": "Starten Sie mit einem kostenlosen 15-minütigen Test ohne Kreditkarte.",
       "btn": "Kostenlos registrieren →"
+    },
+    "guarantee": {
+      "badge": "RISK-FREE GUARANTEE",
+      "title": "Risk-Free Guarantee & Cancel Anytime",
+      "subtitle": "Built for intense hiring loops without subscription traps. Cancel in 1 click, backed by encrypted checkout and a straightforward 7-day refund window.",
+      "items": [
+        {
+          "title": "7-Day Refund Window",
+          "desc": "Not satisfied or hit an audio edge case? Email support@ghostboard.ai within 7 days (14 days EU)."
+        },
+        {
+          "title": "1-Click Cancel Anytime",
+          "desc": "Pause or cancel directly from Account Settings or the Stripe / Lemon Squeezy billing portal."
+        },
+        {
+          "title": "Zero Hidden Keys or Lock-in",
+          "desc": "Card details stay strictly inside PCI-DSS Level 1 gateways — never stored on our servers."
+        }
+      ],
+      "refundLinkLabel": "Read full Refund Policy →"
+    },
+    "manage": {
+      "badge": "SUBSCRIPTION MANAGEMENT",
+      "title": "Your Active Plan & Billing Controls",
+      "currentPlanLabel": "Current Plan",
+      "expiresLabel": "Active Until",
+      "providerLabel": "Payment Provider",
+      "openPortalBtn": "Open Billing Portal",
+      "cancelBtn": "Cancel or Adjust Plan",
+      "cancelConfirmToast": "Opening subscription controls…",
+      "settingsLinkLabel": "Account Settings →",
+      "supportHint": "Need a refund or invoice? Contact support@ghostboard.ai or @ghostboard_support."
     }
   },
   "fr": {
@@ -623,9 +823,21 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         "features": [
           "✓ Lifetime access to v2, v3, v4 without subscriptions",
           "✓ VIP Club (Discord/Telegram) with FAANG offer debriefs",
-          "✓ Dedicated ultra-low latency AI lane (0.8–1.2s)",
+          "✓ Dedicated ultra-low latency AI lane (~300ms–1.2s TTFT)",
           "✓ Personalized deep AI audit of CV and GitHub",
           "✓ Early access to next-gen voice AI models"
+        ]
+      },
+      "sprint": {
+        "badge": "7-DAY PASS",
+        "name": "7-Day Interview Sprint",
+        "subtitle": "ONE-TIME SPRINT ACCESS",
+        "period": "/ 7 days · no renewal",
+        "features": [
+          "✓ 7 days of unlimited live copilot sessions",
+          "✓ Deepgram Nova-3 STT (~300ms–1.2s TTFT)",
+          "✓ Screen & Code OCR [F9] + mobile eyeline sync",
+          "✓ One-time pass with zero recurring charges"
         ]
       }
     },
@@ -709,7 +921,7 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         },
         {
           "q": "Can I cancel my subscription anytime?",
-          "a": "Yes, cancel anytime with a single click in your Account Settings or via the Stripe customer portal. Zero hidden fees."
+          "a": "Yes — cancel anytime with 1 click in Account Settings or via Stripe / Lemon Squeezy. Checkout supports Stripe, Lemon Squeezy, Apple Pay / Google Pay, and Monobank (for UAH), with a 7-day refund guarantee."
         }
       ]
     },
@@ -717,6 +929,38 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
       "title": "Prêt à réussir votre prochain entretien technique ?",
       "desc": "Commencez par un essai gratuit de 15 minutes sans carte bancaire.",
       "btn": "S'inscrire gratuitement →"
+    },
+    "guarantee": {
+      "badge": "RISK-FREE GUARANTEE",
+      "title": "Risk-Free Guarantee & Cancel Anytime",
+      "subtitle": "Built for intense hiring loops without subscription traps. Cancel in 1 click, backed by encrypted checkout and a straightforward 7-day refund window.",
+      "items": [
+        {
+          "title": "7-Day Refund Window",
+          "desc": "Not satisfied or hit an audio edge case? Email support@ghostboard.ai within 7 days (14 days EU)."
+        },
+        {
+          "title": "1-Click Cancel Anytime",
+          "desc": "Pause or cancel directly from Account Settings or the Stripe / Lemon Squeezy billing portal."
+        },
+        {
+          "title": "Zero Hidden Keys or Lock-in",
+          "desc": "Card details stay strictly inside PCI-DSS Level 1 gateways — never stored on our servers."
+        }
+      ],
+      "refundLinkLabel": "Read full Refund Policy →"
+    },
+    "manage": {
+      "badge": "SUBSCRIPTION MANAGEMENT",
+      "title": "Your Active Plan & Billing Controls",
+      "currentPlanLabel": "Current Plan",
+      "expiresLabel": "Active Until",
+      "providerLabel": "Payment Provider",
+      "openPortalBtn": "Open Billing Portal",
+      "cancelBtn": "Cancel or Adjust Plan",
+      "cancelConfirmToast": "Opening subscription controls…",
+      "settingsLinkLabel": "Account Settings →",
+      "supportHint": "Need a refund or invoice? Contact support@ghostboard.ai or @ghostboard_support."
     }
   },
   "es": {
@@ -757,9 +1001,21 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         "features": [
           "✓ Lifetime access to v2, v3, v4 without subscriptions",
           "✓ VIP Club (Discord/Telegram) with FAANG offer debriefs",
-          "✓ Dedicated ultra-low latency AI lane (0.8–1.2s)",
+          "✓ Dedicated ultra-low latency AI lane (~300ms–1.2s TTFT)",
           "✓ Personalized deep AI audit of CV and GitHub",
           "✓ Early access to next-gen voice AI models"
+        ]
+      },
+      "sprint": {
+        "badge": "7-DAY PASS",
+        "name": "7-Day Interview Sprint",
+        "subtitle": "ONE-TIME SPRINT ACCESS",
+        "period": "/ 7 days · no renewal",
+        "features": [
+          "✓ 7 days of unlimited live copilot sessions",
+          "✓ Deepgram Nova-3 STT (~300ms–1.2s TTFT)",
+          "✓ Screen & Code OCR [F9] + mobile eyeline sync",
+          "✓ One-time pass with zero recurring charges"
         ]
       }
     },
@@ -843,7 +1099,7 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         },
         {
           "q": "Can I cancel my subscription anytime?",
-          "a": "Yes, cancel anytime with a single click in your Account Settings or via the Stripe customer portal. Zero hidden fees."
+          "a": "Yes — cancel anytime with 1 click in Account Settings or via Stripe / Lemon Squeezy. Checkout supports Stripe, Lemon Squeezy, Apple Pay / Google Pay, and Monobank (for UAH), with a 7-day refund guarantee."
         }
       ]
     },
@@ -851,6 +1107,38 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
       "title": "¿Listo para superar tu próxima entrevista técnica?",
       "desc": "Comienza con una prueba gratuita de 15 minutos sin tarjeta de crédito.",
       "btn": "Registrarse gratis →"
+    },
+    "guarantee": {
+      "badge": "RISK-FREE GUARANTEE",
+      "title": "Risk-Free Guarantee & Cancel Anytime",
+      "subtitle": "Built for intense hiring loops without subscription traps. Cancel in 1 click, backed by encrypted checkout and a straightforward 7-day refund window.",
+      "items": [
+        {
+          "title": "7-Day Refund Window",
+          "desc": "Not satisfied or hit an audio edge case? Email support@ghostboard.ai within 7 days (14 days EU)."
+        },
+        {
+          "title": "1-Click Cancel Anytime",
+          "desc": "Pause or cancel directly from Account Settings or the Stripe / Lemon Squeezy billing portal."
+        },
+        {
+          "title": "Zero Hidden Keys or Lock-in",
+          "desc": "Card details stay strictly inside PCI-DSS Level 1 gateways — never stored on our servers."
+        }
+      ],
+      "refundLinkLabel": "Read full Refund Policy →"
+    },
+    "manage": {
+      "badge": "SUBSCRIPTION MANAGEMENT",
+      "title": "Your Active Plan & Billing Controls",
+      "currentPlanLabel": "Current Plan",
+      "expiresLabel": "Active Until",
+      "providerLabel": "Payment Provider",
+      "openPortalBtn": "Open Billing Portal",
+      "cancelBtn": "Cancel or Adjust Plan",
+      "cancelConfirmToast": "Opening subscription controls…",
+      "settingsLinkLabel": "Account Settings →",
+      "supportHint": "Need a refund or invoice? Contact support@ghostboard.ai or @ghostboard_support."
     }
   },
   "pt": {
@@ -891,9 +1179,21 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         "features": [
           "✓ Lifetime access to v2, v3, v4 without subscriptions",
           "✓ VIP Club (Discord/Telegram) with FAANG offer debriefs",
-          "✓ Dedicated ultra-low latency AI lane (0.8–1.2s)",
+          "✓ Dedicated ultra-low latency AI lane (~300ms–1.2s TTFT)",
           "✓ Personalized deep AI audit of CV and GitHub",
           "✓ Early access to next-gen voice AI models"
+        ]
+      },
+      "sprint": {
+        "badge": "7-DAY PASS",
+        "name": "7-Day Interview Sprint",
+        "subtitle": "ONE-TIME SPRINT ACCESS",
+        "period": "/ 7 days · no renewal",
+        "features": [
+          "✓ 7 days of unlimited live copilot sessions",
+          "✓ Deepgram Nova-3 STT (~300ms–1.2s TTFT)",
+          "✓ Screen & Code OCR [F9] + mobile eyeline sync",
+          "✓ One-time pass with zero recurring charges"
         ]
       }
     },
@@ -977,7 +1277,7 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         },
         {
           "q": "Can I cancel my subscription anytime?",
-          "a": "Yes, cancel anytime with a single click in your Account Settings or via the Stripe customer portal. Zero hidden fees."
+          "a": "Yes — cancel anytime with 1 click in Account Settings or via Stripe / Lemon Squeezy. Checkout supports Stripe, Lemon Squeezy, Apple Pay / Google Pay, and Monobank (for UAH), with a 7-day refund guarantee."
         }
       ]
     },
@@ -985,6 +1285,38 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
       "title": "Pronto para conquistar sua próxima vaga?",
       "desc": "Comece com um teste grátis de 15 minutos sem necessidade de cartão.",
       "btn": "Cadastre-se gratuitamente →"
+    },
+    "guarantee": {
+      "badge": "RISK-FREE GUARANTEE",
+      "title": "Risk-Free Guarantee & Cancel Anytime",
+      "subtitle": "Built for intense hiring loops without subscription traps. Cancel in 1 click, backed by encrypted checkout and a straightforward 7-day refund window.",
+      "items": [
+        {
+          "title": "7-Day Refund Window",
+          "desc": "Not satisfied or hit an audio edge case? Email support@ghostboard.ai within 7 days (14 days EU)."
+        },
+        {
+          "title": "1-Click Cancel Anytime",
+          "desc": "Pause or cancel directly from Account Settings or the Stripe / Lemon Squeezy billing portal."
+        },
+        {
+          "title": "Zero Hidden Keys or Lock-in",
+          "desc": "Card details stay strictly inside PCI-DSS Level 1 gateways — never stored on our servers."
+        }
+      ],
+      "refundLinkLabel": "Read full Refund Policy →"
+    },
+    "manage": {
+      "badge": "SUBSCRIPTION MANAGEMENT",
+      "title": "Your Active Plan & Billing Controls",
+      "currentPlanLabel": "Current Plan",
+      "expiresLabel": "Active Until",
+      "providerLabel": "Payment Provider",
+      "openPortalBtn": "Open Billing Portal",
+      "cancelBtn": "Cancel or Adjust Plan",
+      "cancelConfirmToast": "Opening subscription controls…",
+      "settingsLinkLabel": "Account Settings →",
+      "supportHint": "Need a refund or invoice? Contact support@ghostboard.ai or @ghostboard_support."
     }
   },
   "it": {
@@ -1025,9 +1357,21 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         "features": [
           "✓ Lifetime access to v2, v3, v4 without subscriptions",
           "✓ VIP Club (Discord/Telegram) with FAANG offer debriefs",
-          "✓ Dedicated ultra-low latency AI lane (0.8–1.2s)",
+          "✓ Dedicated ultra-low latency AI lane (~300ms–1.2s TTFT)",
           "✓ Personalized deep AI audit of CV and GitHub",
           "✓ Early access to next-gen voice AI models"
+        ]
+      },
+      "sprint": {
+        "badge": "7-DAY PASS",
+        "name": "7-Day Interview Sprint",
+        "subtitle": "ONE-TIME SPRINT ACCESS",
+        "period": "/ 7 days · no renewal",
+        "features": [
+          "✓ 7 days of unlimited live copilot sessions",
+          "✓ Deepgram Nova-3 STT (~300ms–1.2s TTFT)",
+          "✓ Screen & Code OCR [F9] + mobile eyeline sync",
+          "✓ One-time pass with zero recurring charges"
         ]
       }
     },
@@ -1111,7 +1455,7 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         },
         {
           "q": "Can I cancel my subscription anytime?",
-          "a": "Yes, cancel anytime with a single click in your Account Settings or via the Stripe customer portal. Zero hidden fees."
+          "a": "Yes — cancel anytime with 1 click in Account Settings or via Stripe / Lemon Squeezy. Checkout supports Stripe, Lemon Squeezy, Apple Pay / Google Pay, and Monobank (for UAH), with a 7-day refund guarantee."
         }
       ]
     },
@@ -1119,6 +1463,38 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
       "title": "Pronto a superare il tuo prossimo colloquio?",
       "desc": "Inizia con una prova gratuita di 15 minuti senza carta di credito.",
       "btn": "Registrati gratis →"
+    },
+    "guarantee": {
+      "badge": "RISK-FREE GUARANTEE",
+      "title": "Risk-Free Guarantee & Cancel Anytime",
+      "subtitle": "Built for intense hiring loops without subscription traps. Cancel in 1 click, backed by encrypted checkout and a straightforward 7-day refund window.",
+      "items": [
+        {
+          "title": "7-Day Refund Window",
+          "desc": "Not satisfied or hit an audio edge case? Email support@ghostboard.ai within 7 days (14 days EU)."
+        },
+        {
+          "title": "1-Click Cancel Anytime",
+          "desc": "Pause or cancel directly from Account Settings or the Stripe / Lemon Squeezy billing portal."
+        },
+        {
+          "title": "Zero Hidden Keys or Lock-in",
+          "desc": "Card details stay strictly inside PCI-DSS Level 1 gateways — never stored on our servers."
+        }
+      ],
+      "refundLinkLabel": "Read full Refund Policy →"
+    },
+    "manage": {
+      "badge": "SUBSCRIPTION MANAGEMENT",
+      "title": "Your Active Plan & Billing Controls",
+      "currentPlanLabel": "Current Plan",
+      "expiresLabel": "Active Until",
+      "providerLabel": "Payment Provider",
+      "openPortalBtn": "Open Billing Portal",
+      "cancelBtn": "Cancel or Adjust Plan",
+      "cancelConfirmToast": "Opening subscription controls…",
+      "settingsLinkLabel": "Account Settings →",
+      "supportHint": "Need a refund or invoice? Contact support@ghostboard.ai or @ghostboard_support."
     }
   },
   "cs": {
@@ -1159,9 +1535,21 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         "features": [
           "✓ Lifetime access to v2, v3, v4 without subscriptions",
           "✓ VIP Club (Discord/Telegram) with FAANG offer debriefs",
-          "✓ Dedicated ultra-low latency AI lane (0.8–1.2s)",
+          "✓ Dedicated ultra-low latency AI lane (~300ms–1.2s TTFT)",
           "✓ Personalized deep AI audit of CV and GitHub",
           "✓ Early access to next-gen voice AI models"
+        ]
+      },
+      "sprint": {
+        "badge": "7-DAY PASS",
+        "name": "7-Day Interview Sprint",
+        "subtitle": "ONE-TIME SPRINT ACCESS",
+        "period": "/ 7 days · no renewal",
+        "features": [
+          "✓ 7 days of unlimited live copilot sessions",
+          "✓ Deepgram Nova-3 STT (~300ms–1.2s TTFT)",
+          "✓ Screen & Code OCR [F9] + mobile eyeline sync",
+          "✓ One-time pass with zero recurring charges"
         ]
       }
     },
@@ -1245,7 +1633,7 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         },
         {
           "q": "Can I cancel my subscription anytime?",
-          "a": "Yes, cancel anytime with a single click in your Account Settings or via the Stripe customer portal. Zero hidden fees."
+          "a": "Yes — cancel anytime with 1 click in Account Settings or via Stripe / Lemon Squeezy. Checkout supports Stripe, Lemon Squeezy, Apple Pay / Google Pay, and Monobank (for UAH), with a 7-day refund guarantee."
         }
       ]
     },
@@ -1253,6 +1641,38 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
       "title": "Jste připraveni úspěšně zvládnout další pohovor?",
       "desc": "Začněte bezplatnou 15minutovou zkušební verzí bez nutnosti zadávat kartu.",
       "btn": "Zaregistrovat se zdarma →"
+    },
+    "guarantee": {
+      "badge": "RISK-FREE GUARANTEE",
+      "title": "Risk-Free Guarantee & Cancel Anytime",
+      "subtitle": "Built for intense hiring loops without subscription traps. Cancel in 1 click, backed by encrypted checkout and a straightforward 7-day refund window.",
+      "items": [
+        {
+          "title": "7-Day Refund Window",
+          "desc": "Not satisfied or hit an audio edge case? Email support@ghostboard.ai within 7 days (14 days EU)."
+        },
+        {
+          "title": "1-Click Cancel Anytime",
+          "desc": "Pause or cancel directly from Account Settings or the Stripe / Lemon Squeezy billing portal."
+        },
+        {
+          "title": "Zero Hidden Keys or Lock-in",
+          "desc": "Card details stay strictly inside PCI-DSS Level 1 gateways — never stored on our servers."
+        }
+      ],
+      "refundLinkLabel": "Read full Refund Policy →"
+    },
+    "manage": {
+      "badge": "SUBSCRIPTION MANAGEMENT",
+      "title": "Your Active Plan & Billing Controls",
+      "currentPlanLabel": "Current Plan",
+      "expiresLabel": "Active Until",
+      "providerLabel": "Payment Provider",
+      "openPortalBtn": "Open Billing Portal",
+      "cancelBtn": "Cancel or Adjust Plan",
+      "cancelConfirmToast": "Opening subscription controls…",
+      "settingsLinkLabel": "Account Settings →",
+      "supportHint": "Need a refund or invoice? Contact support@ghostboard.ai or @ghostboard_support."
     }
   },
   "nl": {
@@ -1293,9 +1713,21 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         "features": [
           "✓ Lifetime access to v2, v3, v4 without subscriptions",
           "✓ VIP Club (Discord/Telegram) with FAANG offer debriefs",
-          "✓ Dedicated ultra-low latency AI lane (0.8–1.2s)",
+          "✓ Dedicated ultra-low latency AI lane (~300ms–1.2s TTFT)",
           "✓ Personalized deep AI audit of CV and GitHub",
           "✓ Early access to next-gen voice AI models"
+        ]
+      },
+      "sprint": {
+        "badge": "7-DAY PASS",
+        "name": "7-Day Interview Sprint",
+        "subtitle": "ONE-TIME SPRINT ACCESS",
+        "period": "/ 7 days · no renewal",
+        "features": [
+          "✓ 7 days of unlimited live copilot sessions",
+          "✓ Deepgram Nova-3 STT (~300ms–1.2s TTFT)",
+          "✓ Screen & Code OCR [F9] + mobile eyeline sync",
+          "✓ One-time pass with zero recurring charges"
         ]
       }
     },
@@ -1379,7 +1811,7 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
         },
         {
           "q": "Can I cancel my subscription anytime?",
-          "a": "Yes, cancel anytime with a single click in your Account Settings or via the Stripe customer portal. Zero hidden fees."
+          "a": "Yes — cancel anytime with 1 click in Account Settings or via Stripe / Lemon Squeezy. Checkout supports Stripe, Lemon Squeezy, Apple Pay / Google Pay, and Monobank (for UAH), with a 7-day refund guarantee."
         }
       ]
     },
@@ -1387,11 +1819,41 @@ export const PRICING_I18N: Record<SupportedLocale, PricingPageI18n> = {
       "title": "Klaar om je volgende interview te halen?",
       "desc": "Begin met een gratis proefperiode van 15 minuten zonder creditcard.",
       "btn": "Gratis aanmelden →"
+    },
+    "guarantee": {
+      "badge": "RISK-FREE GUARANTEE",
+      "title": "Risk-Free Guarantee & Cancel Anytime",
+      "subtitle": "Built for intense hiring loops without subscription traps. Cancel in 1 click, backed by encrypted checkout and a straightforward 7-day refund window.",
+      "items": [
+        {
+          "title": "7-Day Refund Window",
+          "desc": "Not satisfied or hit an audio edge case? Email support@ghostboard.ai within 7 days (14 days EU)."
+        },
+        {
+          "title": "1-Click Cancel Anytime",
+          "desc": "Pause or cancel directly from Account Settings or the Stripe / Lemon Squeezy billing portal."
+        },
+        {
+          "title": "Zero Hidden Keys or Lock-in",
+          "desc": "Card details stay strictly inside PCI-DSS Level 1 gateways — never stored on our servers."
+        }
+      ],
+      "refundLinkLabel": "Read full Refund Policy →"
+    },
+    "manage": {
+      "badge": "SUBSCRIPTION MANAGEMENT",
+      "title": "Your Active Plan & Billing Controls",
+      "currentPlanLabel": "Current Plan",
+      "expiresLabel": "Active Until",
+      "providerLabel": "Payment Provider",
+      "openPortalBtn": "Open Billing Portal",
+      "cancelBtn": "Cancel or Adjust Plan",
+      "cancelConfirmToast": "Opening subscription controls…",
+      "settingsLinkLabel": "Account Settings →",
+      "supportHint": "Need a refund or invoice? Contact support@ghostboard.ai or @ghostboard_support."
     }
   }
 };
-;
-
 export function getPricingTranslations(locale: SupportedLocale): PricingPageI18n {
   return PRICING_I18N[locale] || PRICING_I18N.en;
 }

@@ -1,11 +1,22 @@
 import { NextRequest, NextResponse } from 'next/server';
 import {
+  consumeUserTrialQuestion,
   getPublicScorecard,
   getSessionUser,
   getUserInterviewSessions,
 } from '@/lib/serverDb';
-import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { checkKeyRateLimit, checkRateLimit, validateOrigin } from '@/lib/rateLimit';
 import { callGeminiWithFallback, FLASH_MODELS, getCleanGeminiKey } from '@/lib/geminiApi';
+import { resolveEffectivePlan, extractSessionToken } from '@/lib/devGuard';
+import { FREE_TRIAL_QUESTIONS } from '@/lib/billing/plans';
+import { BoundedCache } from '@/lib/boundedCache';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'scorecardCheatSheet' });
+const publicCheatSheetCache = new BoundedCache<string, PostInterviewCheatSheetData>({
+  maxEntries: 500,
+  ttlMs: 24 * 60 * 60 * 1000,
+});
 
 export const dynamic = 'force-dynamic';
 
@@ -137,7 +148,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
     }
 
-    const rateLimit = await checkRateLimit(req, 20, 60000, 'scorecard_cheat_sheet');
+    const rateLimit = await checkRateLimit(req, 10, 60000, 'scorecard_cheat_sheet');
     if (!rateLimit.allowed) {
       return NextResponse.json(
         { error: 'Rate limit exceeded' },
@@ -145,32 +156,63 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    const token = extractSessionToken(req);
+    const user = token ? await getSessionUser(token).catch(() => null) : null;
+    if (user?.isBanned) {
+      return NextResponse.json(
+        { error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403 }
+      );
+    }
+
     const body = await req.json().catch(() => ({}));
-    const slug = String(body.slug || body.sessionId || 'session').trim().slice(0, 128);
+    const rawSlug = String(body.slug || body.sessionId || '').trim().slice(0, 128);
+    const slug = rawSlug || 'session';
     const isUa = body.locale === 'ua' || !body.locale;
+
+    // Allow read-only cached access for already-generated valid public scorecards by slug
+    if (rawSlug && !Array.isArray(body.items)) {
+      const cached = publicCheatSheetCache.get(`${rawSlug}:${isUa ? 'ua' : 'en'}`);
+      if (cached) {
+        return NextResponse.json({ success: true, cheatSheet: cached });
+      }
+    }
+
+    // Any live AI generation requires an authenticated user session & quota enforcement
+    if (!user) {
+      return NextResponse.json(
+        { error: 'Authentication required to generate AI cheat-sheets', code: 'AUTH_REQUIRED' },
+        { status: 401 }
+      );
+    }
+
+    const userRate = await checkKeyRateLimit(user.id, 10, 60000, 'scorecard_cheat_sheet_user');
+    if (!userRate.allowed) {
+      return NextResponse.json(
+        { error: 'Rate limit exceeded' },
+        { status: 429, headers: { 'Retry-After': String(userRate.retryAfterSec) } }
+      );
+    }
+
+    const effectivePlan = resolveEffectivePlan(user);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
 
     let items: RawQuestionInput[] = Array.isArray(body.items) ? body.items.slice(0, 20) : [];
     const overallScore = typeof body.overallScore === 'number' ? body.overallScore : 0;
 
     // Fetch session details from public scorecard or authenticated user's session history
-    if (items.length === 0 && slug) {
-      const publicSession = await getPublicScorecard(slug).catch(() => null);
+    if (items.length === 0 && rawSlug) {
+      const publicSession = await getPublicScorecard(rawSlug).catch(() => null);
       if (publicSession && Array.isArray(publicSession.items)) {
         items = (publicSession.items as RawQuestionInput[]).slice(0, 20);
       }
     }
 
-    if (items.length === 0 && slug) {
-      const token =
-        req.cookies.get('ghostboard_session')?.value ||
-        req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-      const user = token ? await getSessionUser(token).catch(() => null) : null;
-      if (user) {
-        const sessions = await getUserInterviewSessions(user.id).catch(() => []);
-        const matched = sessions.find((s) => s.id === slug || s.publicSlug === slug);
-        if (matched && Array.isArray(matched.items)) {
-          items = (matched.items as RawQuestionInput[]).slice(0, 20);
-        }
+    if (items.length === 0 && rawSlug) {
+      const sessions = await getUserInterviewSessions(user.id).catch(() => []);
+      const matched = sessions.find((s) => s.id === rawSlug || s.publicSlug === rawSlug);
+      if (matched && Array.isArray(matched.items)) {
+        items = (matched.items as RawQuestionInput[]).slice(0, 20);
       }
     }
 
@@ -188,6 +230,20 @@ export async function POST(req: NextRequest) {
         },
         { status: 400 }
       );
+    }
+
+    if (!isPro) {
+      const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+      if (!trial.allowed) {
+        return NextResponse.json(
+          {
+            success: false,
+            error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Upgrade to Pro for unlimited cheat sheets.`,
+            code: 'TRIAL_LIMIT_REACHED',
+          },
+          { status: 402 }
+        );
+      }
     }
 
     const apiKey = getCleanGeminiKey();
@@ -309,6 +365,9 @@ export async function POST(req: NextRequest) {
             : remediations.slice(0, 3).map((r) => r.takeaway),
       };
 
+      if (rawSlug) {
+        publicCheatSheetCache.set(`${rawSlug}:${isUa ? 'ua' : 'en'}`, result);
+      }
       return NextResponse.json({ success: true, cheatSheet: result });
     }
 
@@ -333,9 +392,9 @@ export async function POST(req: NextRequest) {
       }),
     });
   } catch (err: unknown) {
-    console.error('Scorecard cheat-sheet error:', err);
+    log.error('Scorecard cheat-sheet error', undefined, err);
     return NextResponse.json(
-      { success: false, error: (err as { message?: string })?.message || 'Error generating scorecard cheat-sheet' },
+      { success: false, error: 'Error generating scorecard cheat-sheet' },
       { status: 500 }
     );
   }

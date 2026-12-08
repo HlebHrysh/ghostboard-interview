@@ -1,8 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { callGeminiWithFallback } from '@/lib/geminiApi';
+import { callGeminiWithFallback, FLASH_MODELS } from '@/lib/geminiApi';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { extractSessionToken } from '@/lib/devGuard';
 import { getSessionUser } from '@/lib/serverDb';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'resumeParse' });
 
 // Local heuristic fallback tech stack scanner if AI is offline
 const KNOWN_TECH_KEYWORDS: { pattern: RegExp; name: string }[] = [
@@ -102,7 +106,7 @@ async function extractTextFromPdfBuffer(buffer: Buffer): Promise<string> {
     await parser.destroy();
     return result.text || '';
   } catch (err) {
-    console.warn('[PDFParse] Local buffer extraction warning:', err);
+    log.warn('[PDFParse] Local buffer extraction warning', undefined, err);
     return '';
   }
 }
@@ -136,6 +140,19 @@ export async function POST(req: NextRequest) {
       );
     }
 
+    // Enforce authentication BEFORE reading or decoding up to 10MB of request body / PDF bytes
+    const token = extractSessionToken(req);
+    const user = token ? await getSessionUser(token) : null;
+    if (!user) {
+      return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
+    }
+    if (user.isBanned) {
+      return NextResponse.json(
+        { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
+        { status: 403 }
+      );
+    }
+
     let buffer: Buffer | null = null;
     let base64Pdf: string | null = null;
     let rawTextContent = '';
@@ -160,7 +177,7 @@ export async function POST(req: NextRequest) {
       base64Pdf = buffer.toString('base64');
     } else {
       const body = await req.json().catch(() => ({}));
-      if (body.fileBase64) {
+      if (body.fileBase64 && typeof body.fileBase64 === 'string') {
         const clean = body.fileBase64.includes(',') ? body.fileBase64.split(',')[1] : body.fileBase64;
         if (clean.length > MAX_FILE_SIZE * 1.37) {
           return NextResponse.json({ error: 'File size exceeds maximum limit of 10MB.' }, { status: 413 });
@@ -189,20 +206,6 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-    }
-
-    const token =
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-    const user = token ? await getSessionUser(token) : null;
-    if (!user) {
-      return NextResponse.json({ error: 'Authentication required' }, { status: 401 });
-    }
-    if (user.isBanned) {
-      return NextResponse.json(
-        { error: 'Your account has been suspended.', code: 'ACCOUNT_SUSPENDED' },
-        { status: 403 }
-      );
     }
 
     if (buffer && !rawTextContent) {
@@ -244,17 +247,15 @@ Read the provided resume and return structured data strictly matching this JSON 
 
     parts.push({ text: systemPrompt });
 
-    const preferredModels = [
-      'gemini-3.8-flash',
-      'gemini-3.1-flash-lite',
-      'gemini-3-flash-preview',
-      'gemini-flash-lite-latest',
-      'gemini-flash-latest',
-    ];
-
     const result = await callGeminiWithFallback({
-      models: preferredModels,
-      contents: [{ role: 'user', parts }],
+      models: FLASH_MODELS,
+      systemInstruction: systemPrompt,
+      contents: [
+        {
+          role: 'user',
+          parts: parts.length > 1 ? parts.slice(0, -1) : parts,
+        },
+      ],
       generationConfig: {
         responseMimeType: 'application/json',
         temperature: 0.15,
@@ -295,7 +296,7 @@ Read the provided resume and return structured data strictly matching this JSON 
           modelUsed: result.modelUsed,
         });
       } catch (parseErr) {
-        console.warn('[API resume/parse] JSON validation error:', parseErr);
+        log.warn('[API resume/parse] JSON validation error', undefined, parseErr);
       }
     }
 
@@ -314,9 +315,9 @@ Read the provided resume and return structured data strictly matching this JSON 
       { status: 500 }
     );
   } catch (error: unknown) {
-    console.error('[API resume/parse] Unexpected error:', error);
+    log.error('[API resume/parse] Unexpected error', undefined, error);
     return NextResponse.json(
-      { error: (error as { message?: string })?.message || 'Internal server error processing resume.' },
+      { error: 'Internal server error processing resume.' },
       { status: 500 }
     );
   }

@@ -1,28 +1,28 @@
-"use client";
+'use client';
 
-import React, { useState } from "react";
-import Link from "next/link";
-import { useRouter } from "next/navigation";
+import React, { useEffect, useState } from 'react';
+import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import {
   ArrowRight,
   ShieldCheck,
-  Zap,
-  Sparkles,
-  Check,
-  Lock,
   Eye,
   EyeOff,
   UserPlus,
   AlertTriangle,
   Laptop,
-} from "lucide-react";
-import { toast } from "sonner";
-import { GhostDetectiveLogo } from "@/components/ui/GhostDetectiveLogo";
-import { LangDropdown } from "@/components/ui/LangDropdown";
-import { MonochromeStripesCanvas } from "@/components/ui/MonochromeStripesCanvas";
-import { useLocale } from "@/contexts/LocaleContext";
-import { getAuthTranslations } from "@/lib/authI18n";
-import { sanitizeRelativePath, sanitizeDesktopRedirectUri, buildDesktopRedirect } from "@/lib/redirectSafety";
+} from 'lucide-react';
+import { toast } from 'sonner';
+import { GhostDetectiveLogo } from '@/components/ui/GhostDetectiveLogo';
+import { LangDropdown } from '@/components/ui/LangDropdown';
+import { MonochromeStripesCanvas } from '@/components/ui/MonochromeStripesCanvas';
+import { useLocale } from '@/contexts/LocaleContext';
+import { getAuthTranslations } from '@/lib/authI18n';
+import {
+  sanitizeRelativePath,
+  sanitizeDesktopRedirectUri,
+  buildDesktopRedirect,
+} from '@/lib/redirectSafety';
 
 /**
  * Binds a desktop handshake to the current browser session ONLY after explicit user
@@ -30,29 +30,38 @@ import { sanitizeRelativePath, sanitizeDesktopRedirectUri, buildDesktopRedirect 
  * attacker's own handshake ID and harvest the victim's desktop session token.
  */
 function promptDesktopHandshakeBind(handshake: string, locale: string) {
+  const isUa = locale === 'ua';
+  const isPl = locale === 'pl';
   toast(
-    locale === "ua" ? "Авторизувати десктоп-застосунок Ghostboard?" : "Authorize the Ghostboard desktop app?",
+    isUa
+      ? 'Авторизувати десктоп-застосунок Ghostboard?'
+      : isPl
+        ? 'Autoryzować aplikację desktopową Ghostboard?'
+        : 'Authorize the Ghostboard desktop app?',
     {
-      description:
-        locale === "ua"
-          ? "Підтверджуйте лише якщо ви щойно відкрили вхід із власного десктоп-застосунку."
-          : "Only confirm if you just started sign-in from your own desktop app.",
+      description: isUa
+        ? 'Підтверджуйте лише якщо ви щойно відкрили вхід із власного десктоп-застосунку.'
+        : isPl
+          ? 'Potwierdź tylko, jeśli właśnie rozpoczęto logowanie z własnej aplikacji desktopowej.'
+          : 'Only confirm if you just started sign-in from your own desktop app.',
       duration: 60000,
       action: {
-        label: locale === "ua" ? "Авторизувати" : "Authorize",
+        label: isUa ? 'Авторизувати' : isPl ? 'Autoryzuj' : 'Authorize',
         onClick: () => {
-          fetch("/api/auth/desktop-bind", {
-            method: "POST",
-            headers: { "Content-Type": "application/json" },
+          fetch('/api/auth/desktop-bind', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify({ handshakeId: handshake }),
           })
             .then((r) => r.json())
             .then((bindData) => {
               if (bindData?.success && bindData?.token) {
                 toast.success(
-                  locale === "ua"
-                    ? "Десктоп успішно авторизовано! Можете повернутися до застосунку."
-                    : "Desktop app authorized! You can return to the application."
+                  isUa
+                    ? 'Десктоп успішно авторизовано! Можете повернутися до застосунку.'
+                    : isPl
+                      ? 'Aplikacja desktopowa autoryzowana! Możesz wrócić do aplikacji.'
+                      : 'Desktop app authorized! You can return to the application.'
                 );
                 setTimeout(() => {
                   window.location.href = `ghostboard://auth?token=${encodeURIComponent(bindData.token)}&handshake=${encodeURIComponent(handshake)}`;
@@ -69,10 +78,10 @@ function promptDesktopHandshakeBind(handshake: string, locale: string) {
 /** Requests a single-use exchange code for the desktop app (never put raw tokens in URLs). */
 async function fetchDesktopExchangeCode(): Promise<string | null> {
   try {
-    const res = await fetch("/api/auth/desktop-token?mode=code", { method: "POST" });
+    const res = await fetch('/api/auth/desktop-token?mode=code', { method: 'POST' });
     if (!res.ok) return null;
     const data = await res.json();
-    return typeof data?.code === "string" ? data.code : null;
+    return typeof data?.code === 'string' ? data.code : null;
   } catch {
     return null;
   }
@@ -82,42 +91,51 @@ export default function LoginPage() {
   const router = useRouter();
   const { locale } = useLocale();
   const t = getAuthTranslations(locale).login;
+  const isUa = locale === 'ua';
+  const isPl = locale === 'pl';
 
-  const [email, setEmail] = useState("");
-  const [password, setPassword] = useState("");
+  const [email, setEmail] = useState('');
+  const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [userNotFound, setUserNotFound] = useState(false);
-  const [notFoundEmail, setNotFoundEmail] = useState("");
+  const [notFoundEmail, setNotFoundEmail] = useState('');
   const [isDesktopClient, setIsDesktopClient] = useState(false);
+  const [preservedQuerySuffix, setPreservedQuerySuffix] = useState('');
 
   const getDestination = () => {
-    if (typeof window !== "undefined") {
-      // Only same-origin relative paths are accepted (blocks //evil.com, /\\evil.com, https://…)
-      return sanitizeRelativePath(new URLSearchParams(window.location.search).get("from"));
+    if (typeof window !== 'undefined') {
+      return sanitizeRelativePath(new URLSearchParams(window.location.search).get('from'));
     }
-    return "/profile";
+    return '/profile';
   };
 
-  React.useEffect(() => {
-    if (typeof window !== "undefined") {
+  useEffect(() => {
+    if (typeof window !== 'undefined') {
       const search = new URLSearchParams(window.location.search);
-      const from = search.get("from");
-      const error = search.get("error");
-      const provider = search.get("provider") || "OAuth";
-      const client = search.get("client");
-      // Strict allow-list: loopback (127.0.0.1/localhost with port) or ghostboard:// / copilot:// only
-      const redirectUri = sanitizeDesktopRedirectUri(search.get("redirect_uri"));
-      const stateParam = search.get("state");
-      const handshake = search.get("handshake");
+      const keepKeys = ['from', 'client', 'handshake', 'redirect_uri', 'state'] as const;
+      const forward = new URLSearchParams();
+      for (const key of keepKeys) {
+        const val = search.get(key);
+        if (val) forward.set(key, val);
+      }
+      const qs = forward.toString();
+      if (qs) setPreservedQuerySuffix(`?${qs}`);
 
-      if (client === "desktop" || handshake) {
+      const from = search.get('from');
+      const error = search.get('error');
+      const provider = search.get('provider') || 'OAuth';
+      const client = search.get('client');
+      const redirectUri = sanitizeDesktopRedirectUri(search.get('redirect_uri'));
+      const stateParam = search.get('state');
+      const handshake = search.get('handshake');
+
+      if (client === 'desktop' || handshake) {
         setIsDesktopClient(true);
       }
 
-      // Auto-bind handshake if user is already authenticated in browser
       if (handshake) {
-        fetch("/api/auth/me")
+        fetch('/api/auth/me')
           .then((r) => r.json())
           .then((meData) => {
             if (meData?.authenticated && meData.user) {
@@ -127,49 +145,44 @@ export default function LoginPage() {
           .catch(() => {});
       }
 
-      // Auto-redirect if already authenticated and requested by desktop OAuth
-      if (client === "desktop" && redirectUri && stateParam) {
-        // Single-use exchange code instead of a raw session token in the redirect URL.
-        // (Returns null when the browser is not authenticated → login form is shown.)
+      if (client === 'desktop' && redirectUri && stateParam) {
         fetchDesktopExchangeCode().then((code) => {
-          const target = code ? buildDesktopRedirect(redirectUri, { code, state: stateParam }) : null;
+          const target = code
+            ? buildDesktopRedirect(redirectUri, { code, state: stateParam })
+            : null;
           if (target) window.location.href = target;
         });
       }
 
-      if (error === "missing_credentials") {
+      if (error === 'missing_credentials') {
         toast.error(t.oauthConfigError(provider), { duration: 6000 });
-      } else if (error === "access_denied") {
-        toast.info(locale === "ua" ? "Авторизацію скасовано" : "Authentication cancelled");
+      } else if (error === 'access_denied') {
+        toast.info(t.authCancelled);
       } else if (error) {
-        toast.error(locale === "ua" ? "Помилка входу через " + provider : "Authentication error with " + provider);
-      } else if (from && from.includes("interview")) {
-        toast.info(
-          locale === "ua"
-            ? "Будь ласка, авторизуйтесь для доступу до тренажера інтерв'ю"
-            : "Please sign in to access the Interview Copilot"
-        );
+        toast.error(t.authError(provider));
+      } else if (from && from.includes('interview')) {
+        toast.info(t.copilotSignInPrompt);
       }
     }
   }, [locale, t]);
 
-  const handleOAuthLogin = (provider: "google" | "github") => {
+  const handleOAuthLogin = (provider: 'google' | 'github') => {
     setLoading(true);
-    toast.success(provider === "google" ? t.authorizingGoogle : t.authorizingGithub);
+    toast.success(provider === 'google' ? t.authorizingGoogle : t.authorizingGithub);
     const destination = getDestination();
     const search = new URLSearchParams(window.location.search);
-    const client = search.get("client");
-    const redirectUri = sanitizeDesktopRedirectUri(search.get("redirect_uri"));
-    const stateParam = search.get("state");
-    const handshake = search.get("handshake");
+    const client = search.get('client');
+    const redirectUri = sanitizeDesktopRedirectUri(search.get('redirect_uri'));
+    const stateParam = search.get('state');
+    const handshake = search.get('handshake');
 
     const oauthUrl = new URL(`/api/auth/oauth/${provider}`, window.location.origin);
-    oauthUrl.searchParams.set("from", destination);
-    if (client === "desktop" || handshake) {
-      oauthUrl.searchParams.set("client", "desktop");
-      if (redirectUri) oauthUrl.searchParams.set("redirect_uri", redirectUri);
-      if (stateParam) oauthUrl.searchParams.set("state", stateParam);
-      if (handshake) oauthUrl.searchParams.set("handshake", handshake);
+    oauthUrl.searchParams.set('from', destination);
+    if (client === 'desktop' || handshake) {
+      oauthUrl.searchParams.set('client', 'desktop');
+      if (redirectUri) oauthUrl.searchParams.set('redirect_uri', redirectUri);
+      if (stateParam) oauthUrl.searchParams.set('state', stateParam);
+      if (handshake) oauthUrl.searchParams.set('handshake', handshake);
     }
     window.location.href = oauthUrl.toString();
   };
@@ -178,7 +191,7 @@ export default function LoginPage() {
     e.preventDefault();
     setUserNotFound(false);
 
-    if (!email || !email.includes("@")) {
+    if (!email || !email.includes('@')) {
       toast.error(t.invalidEmail);
       return;
     }
@@ -190,82 +203,86 @@ export default function LoginPage() {
     setLoading(true);
     try {
       const search = new URLSearchParams(window.location.search);
-      const client = search.get("client") === "desktop" ? "desktop" : "web";
+      const client = search.get('client') === 'desktop' ? 'desktop' : 'web';
 
-      const res = await fetch("/api/auth/login", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const res = await fetch('/api/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ email: email.trim().toLowerCase(), password, client }),
       });
       const data = await res.json();
 
-      if (res.status === 404 || data?.code === "USER_NOT_FOUND") {
+      if (res.status === 404 || data?.code === 'USER_NOT_FOUND') {
         setUserNotFound(true);
         setNotFoundEmail(email.trim().toLowerCase());
         toast.error(t.userNotFoundTitle);
         return;
       }
 
-      if (res.status === 401 || data?.code === "INVALID_CREDENTIALS") {
-        // Uniform message — the API no longer reveals whether the account exists.
-        toast.error(locale === "ua" ? "Невірний email або пароль" : "Invalid email or password");
+      if (res.status === 401 || data?.code === 'INVALID_CREDENTIALS') {
+        toast.error(
+          isUa
+            ? 'Невірний email або пароль'
+            : isPl
+              ? 'Nieprawidłowy e-mail lub hasło'
+              : 'Invalid email or password'
+        );
         return;
       }
 
-      if (data?.code === "WRONG_PASSWORD") {
+      if (data?.code === 'WRONG_PASSWORD') {
         toast.error(t.wrongPassword);
         return;
       }
 
-      if (data?.code === "PASSWORD_NOT_SET") {
+      if (data?.code === 'PASSWORD_NOT_SET') {
         toast.error(t.passwordNotSet);
         return;
       }
 
-      if (data?.code === "RATE_LIMITED") {
+      if (data?.code === 'RATE_LIMITED') {
         toast.error(t.rateLimited);
         return;
       }
 
       if (!res.ok || !data?.success) {
-        toast.error(data?.error || "Login failed");
+        toast.error(data?.error || 'Login failed');
         return;
       }
 
       if (data?.user) {
-        localStorage.setItem("ghostboard_auth_user", JSON.stringify(data.user));
+        localStorage.setItem('ghostboard_auth_user', JSON.stringify(data.user));
       }
-      const handshake = search.get("handshake");
+      const handshake = search.get('handshake');
       if (handshake) {
-        // Explicit consent: the user just typed their credentials on this handshake page.
-        await fetch("/api/auth/desktop-bind", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
+        await fetch('/api/auth/desktop-bind', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ handshakeId: handshake, token: data.token }),
         }).catch(() => {});
         toast.success(
-          locale === "ua"
-            ? "Десктоп авторизовано! Можете повернутися до програми."
-            : "Desktop authorized! You can return to the app."
+          isUa
+            ? 'Десктоп авторизовано! Можете повернутися до програми.'
+            : isPl
+              ? 'Aplikacja desktopowa autoryzowana! Możesz wrócić do programu.'
+              : 'Desktop authorized! You can return to the app.'
         );
-        // Also trigger deep link fast path
         setTimeout(() => {
-          // Token-free deep link: the desktop app redeems the handshake via one-time poll.
           window.location.href = `ghostboard://auth?handshake=${encodeURIComponent(handshake)}`;
         }, 500);
       }
 
-      if (search.get("client") === "desktop" && data?.token) {
+      if (search.get('client') === 'desktop' && data?.token) {
         const code = await fetchDesktopExchangeCode();
         const target = code
-          ? buildDesktopRedirect(search.get("redirect_uri"), { code, state: search.get("state") })
+          ? buildDesktopRedirect(search.get('redirect_uri'), { code, state: search.get('state') })
           : null;
         if (target) {
           window.location.href = target;
           return;
         }
       }
-      
+
       router.push(getDestination());
     } catch {
       toast.error(t.wrongPassword);
@@ -274,92 +291,89 @@ export default function LoginPage() {
     }
   };
 
+  const forgotPasswordHref = email.trim()
+    ? `/auth/forgot-password?email=${encodeURIComponent(email.trim())}`
+    : '/auth/forgot-password';
+
   return (
-    <div className="min-h-screen bg-[#050507] text-[#F7EFF1] flex flex-col md:flex-row selection:bg-red-500/30 selection:text-white">
-      {/* ── Left Showcase Panel ── */}
-      <div className="md:w-7/12 bg-gradient-to-b from-[#0A0A0D] via-[#050507] to-[#050507] p-8 md:p-14 flex flex-col justify-between relative overflow-hidden border-b md:border-b-0 md:border-r border-white/[0.08]">
-        {/* Crimson Silk ambient light cones */}
+    <div className="min-h-screen bg-[#050507] text-[#FAFAFA] flex flex-col md:flex-row selection:bg-sky-500/25 selection:text-white">
+      {/* ── Left Showcase Panel (Obsidian + Iridescent Prism) ── */}
+      <div className="md:w-7/12 bg-gradient-to-b from-[#0A0C10] via-[#050507] to-[#050507] p-8 md:p-14 flex flex-col justify-between relative overflow-hidden border-b md:border-b-0 md:border-r border-white/[0.08]">
         <div
           className="absolute -top-40 -left-40 w-[560px] h-[560px] rounded-full pointer-events-none"
           style={{
             background:
-              "radial-gradient(circle, rgba(220, 38, 38, 0.09) 0%, rgba(220, 38, 38, 0.03) 38%, transparent 72%)",
+              'radial-gradient(circle, rgba(56, 189, 248, 0.12) 0%, rgba(141, 84, 255, 0.06) 40%, transparent 72%)',
           }}
         />
         <div
           className="absolute bottom-0 right-0 w-[480px] h-[480px] rounded-full pointer-events-none"
           style={{
-            background:
-              "radial-gradient(circle, rgba(255, 255, 255, 0.03) 0%, transparent 70%)",
+            background: 'radial-gradient(circle, rgba(0, 210, 148, 0.06) 0%, transparent 70%)',
           }}
         />
 
-        {/* Blueprint background grid lines */}
+        {/* Blueprint background grid */}
         <div
           className="pointer-events-none absolute inset-0 opacity-[0.03]"
           style={{
             backgroundImage:
-              "linear-gradient(to right, #ffffff 1px, transparent 1px), linear-gradient(to bottom, #ffffff 1px, transparent 1px)",
-            backgroundSize: "48px 48px",
+              'linear-gradient(to right, #ffffff 1px, transparent 1px), linear-gradient(to bottom, #ffffff 1px, transparent 1px)',
+            backgroundSize: '48px 48px',
           }}
         />
 
-        {/* Brand */}
-        <div className="relative z-10 flex items-center justify-between">
+        {/* Brand Header */}
+        <div className="relative z-10 flex items-center justify-between gap-4">
           <Link href="/" className="inline-flex items-center gap-3 group">
             <GhostDetectiveLogo size="md" className="group-hover:scale-105 transition-transform" />
             <div className="flex flex-col">
-              <span className="text-lg font-black font-mono tracking-widest gb-crimson-display">
+              <span className="text-lg font-black font-mono tracking-widest gb-display-heading">
                 GHOSTBOARD
               </span>
-              <span className="text-xs font-mono text-zinc-400 tracking-wider">
-                DETECTIVE CLEARANCE PORTAL
+              <span className="text-[11px] font-mono text-zinc-400 tracking-wider">
+                STEALTH INTERVIEW TELEPROMPTER
               </span>
             </div>
           </Link>
-          <div className="flex items-center gap-3">
-            <LangDropdown />
-            <span className="hidden sm:inline-flex text-xs px-2.5 py-1 rounded-full bg-white/10 text-white font-mono border border-white/20 uppercase tracking-widest">
-              SECURE v2.5
-            </span>
-          </div>
+          <LangDropdown />
         </div>
 
-        {/* Hero Quote + Floating Mascot Badge */}
+        {/* Hero Quote */}
         <div className="my-12 md:my-auto max-w-xl relative z-10">
           <div className="mb-6 inline-flex items-center gap-3 p-2.5 pr-4 rounded-2xl spatial-glass border border-white/[0.12]">
-            <img
-              src="/hero-ghost-stealth-monolith.jpg"
-              alt="Ghostboard Mascot"
-              className="w-10 h-10 rounded-xl object-cover border border-white/10 gb-mascot-float"
-            />
+            <GhostDetectiveLogo size="sm" />
             <div className="text-left">
               <div className="text-xs font-mono text-white font-semibold flex items-center gap-1.5">
-                <span className="w-1.5 h-1.5 rounded-full bg-red-500 shadow-[0_0_8px_rgba(239,68,68,0.85)] animate-pulse" />
+                <span className="w-1.5 h-1.5 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(0,210,148,0.85)] animate-pulse" />
                 <span>{t.statEngineers}</span>
               </div>
-              <div className="text-xs text-zinc-400">Zero-Latency Eyeline HUD</div>
+              <div className="text-xs text-zinc-400">Obsidian Eyeline HUD · 16kHz PCM</div>
             </div>
           </div>
-          <h2 className="display-xl gb-crimson-display mb-6 leading-tight font-display">
+          <h2 className="display-xl gb-display-heading mb-6 leading-tight font-display">
             {t.heroQuote} <br />
             <span className="italic text-zinc-300">{t.heroAccent}</span>
           </h2>
-          <p className="text-zinc-400 text-sm md:text-base leading-relaxed">
-            {t.heroDesc}
-          </p>
+          <p className="text-zinc-400 text-sm md:text-base leading-relaxed">{t.heroDesc}</p>
 
           <div className="grid grid-cols-3 gap-4 mt-8 pt-8 border-t border-white/10">
             <div>
-              <div className="text-2xl font-mono font-black text-white">{t.statLatency}</div>
+              <div className="text-xl sm:text-2xl font-mono font-black text-sky-200">
+                {t.statLatency}
+              </div>
               <div className="text-xs text-zinc-500 mt-0.5 font-mono">{t.statLatencyLabel}</div>
             </div>
             <div>
-              <div className="text-2xl font-mono font-black text-white">{t.statShield}</div>
+              <div className="text-xl sm:text-2xl font-mono font-black text-emerald-300">
+                {t.statShield}
+              </div>
               <div className="text-xs text-zinc-500 mt-0.5 font-mono">{t.statShieldLabel}</div>
             </div>
             <div>
-              <div className="text-2xl font-mono font-black text-white">{t.statKeys}</div>
+              <div className="text-xl sm:text-2xl font-mono font-black text-white">
+                {t.statKeys}
+              </div>
               <div className="text-xs text-zinc-500 mt-0.5 font-mono">{t.statKeysLabel}</div>
             </div>
           </div>
@@ -369,13 +383,17 @@ export default function LoginPage() {
         <div className="text-xs text-zinc-600 font-mono relative z-10 flex items-center justify-between">
           <span>© 2026 Ghostboard Studio</span>
           <div className="flex gap-4">
-            <Link href="/privacy" className="hover:text-zinc-400 transition-colors">Privacy</Link>
-            <Link href="/terms" className="hover:text-zinc-400 transition-colors">Terms</Link>
+            <Link href="/privacy" className="hover:text-zinc-400 transition-colors">
+              Privacy
+            </Link>
+            <Link href="/terms" className="hover:text-zinc-400 transition-colors">
+              Terms
+            </Link>
           </div>
         </div>
       </div>
 
-      {/* ── Right Auth Form with Biometric Shutter Striped Canvas ── */}
+      {/* ── Right Auth Form ── */}
       <MonochromeStripesCanvas
         direction="horizontal"
         density="tight"
@@ -386,36 +404,38 @@ export default function LoginPage() {
           <div>
             <div className="flex items-center gap-2 mb-2">
               <span className="status-dot !w-1.5 !h-1.5" />
-              <span className="text-xs font-mono tracking-widest text-zinc-400 uppercase">
+              <span className="text-xs font-mono tracking-widest text-sky-300 uppercase">
                 {t.badge}
               </span>
             </div>
-            <h1 className="text-2xl md:text-3xl font-semibold tracking-tight gb-crimson-display">
+            <h1 className="text-2xl md:text-3xl font-semibold tracking-tight gb-display-heading">
               {t.portalTitle}
             </h1>
-            <p className="text-xs md:text-sm text-zinc-400 mt-2">
-              {t.portalDesc}
-            </p>
+            <p className="text-xs md:text-sm text-zinc-400 mt-2">{t.portalDesc}</p>
           </div>
 
-          {/* Desktop App Auth Indicator Banner */}
           {isDesktopClient && (
-            <div className="p-3.5 rounded-2xl bg-red-500/10 border border-red-500/25 text-xs font-mono space-y-1 text-red-200">
+            <div className="p-3.5 rounded-2xl bg-sky-500/10 border border-sky-400/25 text-xs font-mono space-y-1 text-sky-200">
               <div className="flex items-center gap-2 font-bold text-white">
-                <Laptop className="w-4 h-4 text-red-400" />
-                <span>{locale === 'ua' ? 'Вхід для Ghostboard Desktop' : 'Sign In for Ghostboard Desktop'}</span>
+                <Laptop className="w-4 h-4 text-sky-400" />
+                <span>
+                  {isUa
+                    ? 'Вхід для Ghostboard Desktop'
+                    : isPl
+                      ? 'Logowanie do Ghostboard Desktop'
+                      : 'Sign In for Ghostboard Desktop'}
+                </span>
               </div>
               <p className="text-[11px] text-zinc-300 font-sans leading-relaxed">
-                {locale === 'ua'
+                {isUa
                   ? 'Після авторизації токен автоматично передасться в десктопний додаток.'
-                  : 'After signing in, your session token will automatically transfer to the desktop app.'}
+                  : isPl
+                    ? 'Po zalogowaniu sesja zostanie bezpiecznie przekazana do aplikacji desktopowej.'
+                    : 'After signing in, your session token will automatically transfer to the desktop app.'}
               </p>
             </div>
           )}
 
-
-
-          {/* USER NOT FOUND ALERT / MODAL PROMPT */}
           {userNotFound && (
             <div className="p-4 rounded-2xl bg-amber-500/10 border border-amber-500/30 text-xs font-mono space-y-3 animate-in fade-in slide-in-from-top-2 duration-300">
               <div className="flex items-start gap-2.5 text-amber-300">
@@ -451,7 +471,7 @@ export default function LoginPage() {
             <button
               type="button"
               disabled={loading}
-              onClick={() => handleOAuthLogin("google")}
+              onClick={() => handleOAuthLogin('google')}
               className="gb-apple-pill w-full py-3 px-4 rounded-xl gap-3 font-medium text-xs md:text-sm text-white"
             >
               <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24">
@@ -478,7 +498,7 @@ export default function LoginPage() {
             <button
               type="button"
               disabled={loading}
-              onClick={() => handleOAuthLogin("github")}
+              onClick={() => handleOAuthLogin('github')}
               className="gb-apple-pill w-full py-3 px-4 rounded-xl gap-3 font-medium text-xs md:text-sm text-white"
             >
               <svg className="w-4 h-4 shrink-0 fill-white" viewBox="0 0 24 24">
@@ -492,21 +512,27 @@ export default function LoginPage() {
             </button>
           </div>
 
-          {/* Divider with text */}
+          {/* Divider */}
           <div className="flex items-center gap-3">
             <div className="flex-1 h-[1px] bg-white/[0.08]" />
-            <span className="text-xs font-mono text-zinc-400 uppercase tracking-widest">{t.orEmail}</span>
+            <span className="text-xs font-mono text-zinc-400 uppercase tracking-widest">
+              {t.orEmail}
+            </span>
             <div className="flex-1 h-[1px] bg-white/[0.08]" />
           </div>
 
           {/* Email + Password form */}
           <form onSubmit={handleEmailLogin} className="space-y-4">
             <div>
-              <label className="block text-xs font-mono text-zinc-400 mb-2">
+              <label htmlFor="login-email" className="block text-xs font-mono text-zinc-400 mb-2">
                 {t.emailLabel}
               </label>
               <input
+                id="login-email"
+                name="email"
                 type="email"
+                autoComplete="username"
+                spellCheck={false}
                 required
                 value={email}
                 onChange={(e) => {
@@ -519,12 +545,23 @@ export default function LoginPage() {
             </div>
 
             <div>
-              <label className="block text-xs font-mono text-zinc-400 mb-2">
-                {t.passwordLabel}
-              </label>
+              <div className="flex items-center justify-between gap-2 mb-2">
+                <label htmlFor="login-password" className="block text-xs font-mono text-zinc-400">
+                  {t.passwordLabel}
+                </label>
+                <Link
+                  href={forgotPasswordHref}
+                  className="text-xs font-mono text-sky-300 hover:text-white underline underline-offset-4 decoration-sky-400/40 transition-colors"
+                >
+                  {t.forgotPasswordLink}
+                </Link>
+              </div>
               <div className="relative">
                 <input
-                  type={showPassword ? "text" : "password"}
+                  id="login-password"
+                  name="password"
+                  type={showPassword ? 'text' : 'password'}
+                  autoComplete="current-password"
                   required
                   value={password}
                   onChange={(e) => setPassword(e.target.value)}
@@ -534,8 +571,7 @@ export default function LoginPage() {
                 <button
                   type="button"
                   onClick={() => setShowPassword(!showPassword)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-500 hover:text-zinc-300 transition-colors p-1"
-                  tabIndex={-1}
+                  className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-zinc-200 transition-colors p-1 cursor-pointer"
                   aria-label="Toggle password visibility"
                 >
                   {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
@@ -553,19 +589,20 @@ export default function LoginPage() {
             </button>
           </form>
 
-          <div className="p-4 rounded-2xl bg-red-500/[0.03] border border-red-500/15 text-xs text-zinc-400 space-y-1 font-mono">
+          <div className="p-4 rounded-2xl bg-emerald-500/[0.04] border border-emerald-400/20 text-xs text-zinc-400 space-y-1 font-mono">
             <div className="flex items-center gap-2 text-white font-bold">
-              <ShieldCheck className="w-4 h-4 text-red-400" />
+              <ShieldCheck className="w-4 h-4 text-emerald-400" />
               <span>{t.privacyTitle}</span>
             </div>
-            <p className="text-[11px] text-zinc-400">
-              {t.privacyDesc}
-            </p>
+            <p className="text-[11px] text-zinc-400">{t.privacyDesc}</p>
           </div>
 
-          <p className="text-center text-xs text-zinc-500 font-mono">
-            {t.noAccount}{" "}
-            <Link href="/auth/signup" className="text-red-300 hover:text-white underline font-bold transition-colors">
+          <p className="text-center text-xs text-zinc-400 font-mono">
+            {t.noAccount}{' '}
+            <Link
+              href={`/auth/signup${preservedQuerySuffix}`}
+              className="text-sky-300 hover:text-white underline font-bold transition-colors"
+            >
               {t.signUpLink}
             </Link>
           </p>

@@ -1,5 +1,5 @@
 import crypto from 'node:crypto';
-import { isProdSimulatorAllowed, isProduction } from '@/lib/envGuard';
+import { isProduction } from '@/lib/envGuard';
 import { getOrCreateGlobalBoundedCache } from '@/lib/boundedCache';
 import { getBillingRedis, setBoundedMapEntry } from './cache';
 import type {
@@ -50,10 +50,8 @@ function getSandboxStore(): Map<string, SandboxSessionRecord> {
 }
 
 export function isSandboxAllowed(): boolean {
-  if (process.env.BILLING_PROVIDER?.trim().toLowerCase() === 'sandbox') {
-    return true;
-  }
-  return !isProduction() || isProdSimulatorAllowed();
+  // Sandbox checkout & webhooks are strictly disabled in production.
+  return !isProduction();
 }
 
 export function getSandboxSigningSecret(): string {

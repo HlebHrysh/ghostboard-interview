@@ -70,9 +70,24 @@ export const StealthHistoryDrawer: React.FC<StealthHistoryDrawerProps> = ({
               questionsCount: h.questionsCount || (h.items ? h.items.length : 0),
               items: Array.isArray(h.items) ? h.items : [],
             }));
-            const map = new Map<string, SavedPastSession>();
-            [...apiSessions, ...loaded].forEach((s) => map.set(s.id || String(s.timestamp), s));
-            loaded = Array.from(map.values());
+            const merged: SavedPastSession[] = [];
+            const seenIds = new Set<string>();
+            const isNearDuplicate = (a: SavedPastSession, b: SavedPastSession) => {
+              const titleMatch = (a.title || '').trim() === (b.title || '').trim();
+              const countA = a.items?.length ?? a.questionsCount ?? 0;
+              const countB = b.items?.length ?? b.questionsCount ?? 0;
+              const tsA = Number(a.timestamp) || 0;
+              const tsB = Number(b.timestamp) || 0;
+              return titleMatch && countA === countB && Math.abs(tsA - tsB) <= 15_000;
+            };
+            [...apiSessions, ...loaded].forEach((s) => {
+              const key = s.id || String(s.timestamp);
+              if (seenIds.has(key)) return;
+              if (merged.some((existing) => isNearDuplicate(existing, s))) return;
+              seenIds.add(key);
+              merged.push(s);
+            });
+            loaded = merged;
           }
         }
       } catch {}
@@ -82,7 +97,7 @@ export const StealthHistoryDrawer: React.FC<StealthHistoryDrawerProps> = ({
     };
 
     loadPast();
-  }, [isOpen, locale]);
+  }, [isOpen, locale, t.tabCurrent]);
 
   const handleExportMarkdown = (itemsToExport: InterviewQAItem[] = questions, title = 'Current Session') => {
     if (itemsToExport.length === 0) return;

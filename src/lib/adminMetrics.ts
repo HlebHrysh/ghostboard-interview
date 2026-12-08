@@ -1,14 +1,14 @@
 import { Redis } from '@upstash/redis';
 import { BoundedCache } from './boundedCache';
 import {
-  prisma,
+  adminPrisma,
   getAllUsers,
   getAllSessions,
   getAllPayments,
   type PaymentRecord,
 } from './serverDb';
 import { getLiveActivePresence } from './userActivity';
-import { BILLING_PLANS } from './billing/plans';
+import { BILLING_PLANS, convertMinorToUsdCents, normalizeCurrency } from './billing/plans';
 
 const redis =
   process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN
@@ -82,8 +82,8 @@ export function clearAdminMetricsCache(): void {
 const SETTLED_PAYMENT_STATUSES = new Set(['succeeded', 'paid', 'completed']);
 
 /**
- * Computes verified gross revenue and recurring MRR strictly from settled Payment records.
- * Never double-counts by adding user-tier headcount multipliers.
+ * Computes verified gross revenue and recurring MRR strictly from settled Payment records,
+ * normalizing foreign currencies into USD cents and excluding one-time passes / expired subs.
  */
 export function calculateVerifiedRevenueMetrics(payments: PaymentRecord[]): {
   totalRevenueCents: number;
@@ -92,7 +92,8 @@ export function calculateVerifiedRevenueMetrics(payments: PaymentRecord[]): {
 } {
   let totalRevenueCents = 0;
   let settledPaymentsCount = 0;
-  const latestProByUser = new Map<string, PaymentRecord>();
+  const nowMs = Date.now();
+  const latestProByUser = new Map<string, PaymentRecord & { usdCents: number }>();
 
   for (const p of payments) {
     const status = (p.status || '').trim().toLowerCase();
@@ -100,16 +101,29 @@ export function calculateVerifiedRevenueMetrics(payments: PaymentRecord[]): {
       continue;
     }
 
-    const amount = Number.isFinite(p.amountCents) ? Math.max(0, Math.round(p.amountCents)) : 0;
-    totalRevenueCents += amount;
+    const cur = normalizeCurrency(p.currency || 'USD');
+    const rawMinor = Number.isFinite(p.amountCents) ? Math.max(0, Math.round(p.amountCents)) : 0;
+    const usdCents = convertMinorToUsdCents(rawMinor, cur);
+    totalRevenueCents += usdCents;
     settledPaymentsCount++;
 
     const plan = (p.plan || '').trim().toLowerCase();
-    if (plan.includes('pro') && !plan.includes('lifetime')) {
+    const cycle = (p.billingCycle || '').trim().toLowerCase();
+    const isOneTimePass =
+      plan.includes('lifetime') ||
+      plan.includes('sprint') ||
+      plan.includes('emergency') ||
+      cycle === 'one_time';
+    const isExpired =
+      p.planExpiresAt instanceof Date
+        ? p.planExpiresAt.getTime() < nowMs
+        : typeof p.planExpiresAt === 'string' && Date.parse(p.planExpiresAt) < nowMs;
+
+    if (!isOneTimePass && !isExpired && plan.includes('pro')) {
       const key = p.userId || p.email || p.id;
       const existing = latestProByUser.get(key);
       if (!existing || (p.timestamp || 0) >= (existing.timestamp || 0)) {
-        latestProByUser.set(key, p);
+        latestProByUser.set(key, { ...p, usdCents });
       }
     }
   }
@@ -117,15 +131,16 @@ export function calculateVerifiedRevenueMetrics(payments: PaymentRecord[]): {
   let mrrCents = 0;
   for (const p of latestProByUser.values()) {
     const plan = (p.plan || '').trim().toLowerCase();
-    const amount = Number.isFinite(p.amountCents) ? Math.max(0, Math.round(p.amountCents)) : 0;
-    if (plan.includes('annual') || plan.includes('year')) {
+    const cycle = (p.billingCycle || '').trim().toLowerCase();
+    const usdAmount = p.usdCents;
+    if (cycle === 'annual' || plan.includes('annual') || plan.includes('year')) {
       mrrCents +=
-        amount > 0
-          ? Math.round(amount / 12)
+        usdAmount > 0
+          ? Math.round(usdAmount / 12)
           : BILLING_PLANS.pro_annual.monthlyEquivalentMinor.USD;
     } else {
       mrrCents +=
-        amount > 0 ? amount : BILLING_PLANS.pro_monthly.monthlyEquivalentMinor.USD;
+        usdAmount > 0 ? usdAmount : BILLING_PLANS.pro_monthly.monthlyEquivalentMinor.USD;
     }
   }
 
@@ -275,10 +290,10 @@ export async function getAdminMetrics(
 
   if (isPostgres) {
     try {
-      totalUsers = await prisma.user.count();
+      totalUsers = await adminPrisma.user.count();
 
       // Counts by plan
-      const planGroups = await prisma.user.groupBy({
+      const planGroups = await adminPrisma.user.groupBy({
         by: ['plan'],
         _count: { id: true },
       });
@@ -291,12 +306,12 @@ export async function getAdminMetrics(
 
       // DAU: Users active in the last 24h (strictly measured, zero artificial floor)
       const dayAgo = new Date(now - ONE_DAY_MS);
-      const activeUsersLast24h = await prisma.user.count({
+      const activeUsersLast24h = await adminPrisma.user.count({
         where: {
           OR: [{ lastActiveAt: { gte: dayAgo } }, { createdAt: { gte: dayAgo } }],
         },
       });
-      const historyUsersLast24h = await prisma.history.findMany({
+      const historyUsersLast24h = await adminPrisma.history.findMany({
         where: { timestamp: { gte: BigInt(now - ONE_DAY_MS) } },
         select: { userId: true },
         distinct: ['userId'],
@@ -305,12 +320,12 @@ export async function getAdminMetrics(
 
       // MAU: Users active in the last 30d
       const thirtyDaysAgo = new Date(now - 30 * ONE_DAY_MS);
-      const activeUsersLast30d = await prisma.user.count({
+      const activeUsersLast30d = await adminPrisma.user.count({
         where: {
           OR: [{ lastActiveAt: { gte: thirtyDaysAgo } }, { createdAt: { gte: thirtyDaysAgo } }],
         },
       });
-      const historyUsersLast30d = await prisma.history.findMany({
+      const historyUsersLast30d = await adminPrisma.history.findMany({
         where: { timestamp: { gte: BigInt(now - 30 * ONE_DAY_MS) } },
         select: { userId: true },
         distinct: ['userId'],
@@ -318,7 +333,7 @@ export async function getAdminMetrics(
       mau = Math.max(activeUsersLast30d, historyUsersLast30d.length, dau);
 
       // Question aggregates
-      const historyAgg = await prisma.history.aggregate({
+      const historyAgg = await adminPrisma.history.aggregate({
         _sum: {
           questionsCount: true,
           durationSec: true,
@@ -328,14 +343,14 @@ export async function getAdminMetrics(
       totalAudioDurationSec = historyAgg._sum.durationSec || 0;
 
       // Sample recent sessions for measured TTFT latency percentiles
-      latencySessions = await prisma.history.findMany({
+      latencySessions = await adminPrisma.history.findMany({
         take: 250,
         orderBy: { timestamp: 'desc' },
         select: { items: true },
       });
 
       // SQL Aggregations: Signups grouped by day
-      const signupsRaw: Array<{ day: Date; count: number }> = await prisma.$queryRaw`
+      const signupsRaw: Array<{ day: Date; count: number }> = await adminPrisma.$queryRaw`
         SELECT date_trunc('day', "createdAt") AS day, count(*)::int AS count
         FROM "User"
         WHERE "createdAt" >= ${startDateObj} AND "createdAt" <= ${endDateObj}
@@ -356,7 +371,7 @@ export async function getAdminMetrics(
 
       // SQL Aggregations: Active users & questions grouped by day from History
       const historyDailyRaw: Array<{ day: Date; active_users: number; questions: number }> =
-        await prisma.$queryRaw`
+        await adminPrisma.$queryRaw`
         SELECT date_trunc('day', to_timestamp(timestamp / 1000)) AS day,
                count(DISTINCT "userId")::int AS active_users,
                coalesce(sum("questionsCount"), 0)::int AS questions
@@ -383,19 +398,19 @@ export async function getAdminMetrics(
       todayStart.setUTCHours(0, 0, 0, 0);
       const yesterdayStart = new Date(todayStart.getTime() - ONE_DAY_MS);
 
-      signupsToday = await prisma.user.count({
+      signupsToday = await adminPrisma.user.count({
         where: { createdAt: { gte: todayStart } },
       });
-      signupsYesterday = await prisma.user.count({
+      signupsYesterday = await adminPrisma.user.count({
         where: { createdAt: { gte: yesterdayStart, lt: todayStart } },
       });
 
       // Previous vs current period signups for real growth delta
       const prevWindowStart = new Date(startTimestamp - (endTimestamp - startTimestamp));
-      previousWindowUsers = await prisma.user.count({
+      previousWindowUsers = await adminPrisma.user.count({
         where: { createdAt: { gte: prevWindowStart, lt: startDateObj } },
       });
-      currentWindowUsers = await prisma.user.count({
+      currentWindowUsers = await adminPrisma.user.count({
         where: { createdAt: { gte: startDateObj, lte: endDateObj } },
       });
 

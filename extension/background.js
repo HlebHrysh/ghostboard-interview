@@ -339,20 +339,28 @@ if (typeof chrome !== 'undefined' && chrome.runtime?.onMessage) {
 
     if (message.type === 'CHECK_CONNECTION') {
       (async () => {
-        const { apiUrl } = await loadSettings();
+        const { apiUrl, authToken } = await loadSettings();
         const clean = (apiUrl || DEFAULT_PROD_API_URL).trim().replace(/\/$/, '');
         try {
           const controller = new AbortController();
           const timer = setTimeout(() => controller.abort(), 4000);
+          const headers = authToken ? { Authorization: `Bearer ${authToken}` } : {};
           const res = await fetch(`${clean}/api/sessions/me`, {
             method: 'GET',
+            headers,
             credentials: 'include',
             signal: controller.signal,
           });
           clearTimeout(timer);
-          sendResponse({ connected: res.ok || res.status === 401, status: res.status, url: clean });
+          sendResponse({
+            connected: res.ok,
+            authenticated: res.ok,
+            authRequired: res.status === 401 || res.status === 403,
+            status: res.status,
+            url: clean,
+          });
         } catch {
-          sendResponse({ connected: false, url: clean });
+          sendResponse({ connected: false, authenticated: false, url: clean });
         }
       })();
       return true;

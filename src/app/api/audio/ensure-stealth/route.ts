@@ -3,13 +3,12 @@ import { execFile } from 'child_process';
 import { promisify } from 'util';
 import { getSessionUser } from '@/lib/serverDb';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
+import { extractSessionToken } from '@/lib/devGuard';
 
 const execFileAsync = promisify(execFile);
 
 async function requireAuth(req: NextRequest): Promise<NextResponse | null> {
-  const token =
-    req.cookies.get('ghostboard_session')?.value ||
-    req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+  const token = extractSessionToken(req);
   const isProd = process.env.NODE_ENV === 'production';
   const clientToken = !isProd ? req.headers.get('x-ghostboard-client') : null;
   if (!token && !clientToken) {
@@ -28,6 +27,16 @@ async function requireAuth(req: NextRequest): Promise<NextResponse | null> {
 }
 
 export async function POST(req: NextRequest) {
+  const origin = req.headers.get('origin');
+  const referer = req.headers.get('referer');
+  const secFetchSite = req.headers.get('sec-fetch-site');
+  const hasExplicitOrigin = Boolean(origin || referer || secFetchSite === 'cross-site');
+  if (hasExplicitOrigin && !validateOrigin(req)) {
+    return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
+  }
+  if (process.env.NODE_ENV === 'production' && !extractSessionToken(req)) {
+    return NextResponse.json({ error: 'Unauthorized', code: 'AUTH_REQUIRED' }, { status: 401 });
+  }
   if (!validateOrigin(req)) {
     return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
   }

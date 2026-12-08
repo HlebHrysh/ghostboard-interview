@@ -4,6 +4,7 @@ import type { BillingCurrency, BillingPlanDefinition } from './plans';
 export interface StripeCheckoutInput {
   userId: string;
   email?: string | null;
+  stripeCustomerId?: string | null;
   plan: BillingPlanDefinition;
   currency: BillingCurrency;
   successUrl: string;
@@ -33,7 +34,16 @@ export async function createStripeCheckoutSession(
   const Stripe = (await import('stripe')).default;
   const stripe = new Stripe(stripeKey);
 
-  const stripePriceId = process.env[input.plan.stripePriceEnvKey]?.trim();
+  // Never charge a hardcoded USD STRIPE_PRICE_* on EUR/UAH checkouts unless a
+  // currency-suffixed price ID (e.g. STRIPE_PRICE_PRO_MONTHLY_EUR) is explicitly configured.
+  const currencySpecificPriceId =
+    process.env[`${input.plan.stripePriceEnvKey}_${input.currency}`]?.trim();
+  const baseUsdPriceId =
+    input.currency === 'USD'
+      ? process.env[input.plan.stripePriceEnvKey]?.trim()
+      : undefined;
+  const stripePriceId = currencySpecificPriceId || baseUsdPriceId;
+
   const mode: 'payment' | 'subscription' =
     input.plan.interval === 'one_time' ? 'payment' : 'subscription';
   const currencyLower = input.currency.toLowerCase();
@@ -63,21 +73,33 @@ export async function createStripeCheckoutSession(
         },
       ];
 
+  const sharedMetadata = {
+    userId: input.userId,
+    userEmail: input.email || '',
+    planId: input.plan.id,
+    targetPlan: input.plan.targetPlan,
+    billingCycle: input.plan.interval,
+    currency: input.currency,
+    reference: input.reference,
+  };
+
+  const customerId = input.stripeCustomerId?.trim() || undefined;
+  const enableAutomaticTax = process.env.STRIPE_AUTOMATIC_TAX === 'true';
+
   const session = await stripe.checkout.sessions.create({
     payment_method_types: ['card'],
     client_reference_id: input.userId,
-    customer_email: input.email || undefined,
-    metadata: {
-      userId: input.userId,
-      userEmail: input.email || '',
-      planId: input.plan.id,
-      targetPlan: input.plan.targetPlan,
-      billingCycle: input.plan.interval,
-      currency: input.currency,
-      reference: input.reference,
-    },
+    ...(customerId
+      ? { customer: customerId }
+      : { customer_email: input.email || undefined }),
+    metadata: sharedMetadata,
     line_items: lineItems,
     mode,
+    allow_promotion_codes: true,
+    ...(enableAutomaticTax ? { automatic_tax: { enabled: true } } : {}),
+    ...(mode === 'subscription'
+      ? { subscription_data: { metadata: sharedMetadata } }
+      : { payment_intent_data: { metadata: sharedMetadata } }),
     success_url: input.successUrl,
     cancel_url: input.cancelUrl,
   });
@@ -163,6 +185,7 @@ export function verifyStripeWebhookSignature(
 export async function issueStripeRefund(params: {
   paymentIntentId?: string;
   chargeId?: string;
+  invoiceId?: string;
   sessionId?: string;
   amountMinor?: number;
 }): Promise<{ refundId: string; status: string }> {
@@ -175,14 +198,64 @@ export async function issueStripeRefund(params: {
   const stripe = new Stripe(stripeKey);
 
   let paymentIntent = params.paymentIntentId;
-  if (!paymentIntent && params.sessionId?.startsWith('cs_')) {
-    const sess = await stripe.checkout.sessions.retrieve(params.sessionId);
-    if (typeof sess.payment_intent === 'string') {
-      paymentIntent = sess.payment_intent;
+  let chargeId = params.chargeId;
+
+  if (!paymentIntent && !chargeId && params.invoiceId?.startsWith('in_')) {
+    const inv = (await stripe.invoices.retrieve(params.invoiceId)) as unknown as {
+      payment_intent?: string | { id?: string } | null;
+      charge?: string | { id?: string } | null;
+    };
+    if (typeof inv.payment_intent === 'string') {
+      paymentIntent = inv.payment_intent;
+    } else if (inv.payment_intent?.id) {
+      paymentIntent = inv.payment_intent.id;
+    }
+    if (typeof inv.charge === 'string') {
+      chargeId = inv.charge;
+    } else if (inv.charge?.id) {
+      chargeId = inv.charge.id;
     }
   }
 
-  if (!paymentIntent && !params.chargeId) {
+  if (!paymentIntent && !chargeId && params.sessionId?.startsWith('cs_')) {
+    const sess = (await stripe.checkout.sessions.retrieve(params.sessionId, {
+      expand: ['invoice'],
+    })) as unknown as {
+      payment_intent?: string | { id?: string } | null;
+      invoice?:
+        | string
+        | {
+            payment_intent?: string | { id?: string } | null;
+            charge?: string | { id?: string } | null;
+          }
+        | null;
+    };
+    if (typeof sess.payment_intent === 'string') {
+      paymentIntent = sess.payment_intent;
+    } else if (sess.payment_intent && typeof sess.payment_intent === 'object' && sess.payment_intent.id) {
+      paymentIntent = sess.payment_intent.id;
+    } else if (sess.invoice && typeof sess.invoice === 'object') {
+      const invObj = sess.invoice;
+      if (typeof invObj.payment_intent === 'string') {
+        paymentIntent = invObj.payment_intent;
+      } else if (invObj.payment_intent?.id) {
+        paymentIntent = invObj.payment_intent.id;
+      }
+      if (!chargeId) {
+        if (typeof invObj.charge === 'string') chargeId = invObj.charge;
+        else if (invObj.charge?.id) chargeId = invObj.charge.id;
+      }
+    } else if (typeof sess.invoice === 'string' && sess.invoice.startsWith('in_')) {
+      const inv = (await stripe.invoices.retrieve(sess.invoice)) as unknown as {
+        payment_intent?: string | null;
+        charge?: string | null;
+      };
+      if (typeof inv.payment_intent === 'string') paymentIntent = inv.payment_intent;
+      if (!chargeId && typeof inv.charge === 'string') chargeId = inv.charge;
+    }
+  }
+
+  if (!paymentIntent && !chargeId) {
     return {
       refundId: `revoked_local_${Date.now()}`,
       status: 'revoked_without_gateway_intent',
@@ -191,7 +264,7 @@ export async function issueStripeRefund(params: {
 
   const refund = await stripe.refunds.create({
     ...(paymentIntent ? { payment_intent: paymentIntent } : {}),
-    ...(params.chargeId && !paymentIntent ? { charge: params.chargeId } : {}),
+    ...(chargeId && !paymentIntent ? { charge: chargeId } : {}),
     ...(typeof params.amountMinor === 'number' && params.amountMinor > 0
       ? { amount: params.amountMinor }
       : {}),
@@ -200,5 +273,31 @@ export async function issueStripeRefund(params: {
   return {
     refundId: refund.id,
     status: refund.status || 'succeeded',
+  };
+}
+
+export async function cancelStripeSubscription(
+  subscriptionId: string,
+): Promise<{ subscriptionId: string; cancelAtPeriodEnd: boolean; currentPeriodEnd: string | null }> {
+  const stripeKey = process.env.STRIPE_SECRET_KEY?.trim();
+  if (!stripeKey || !stripeKey.startsWith('sk_')) {
+    throw new Error('STRIPE_SECRET_KEY is not configured');
+  }
+  const Stripe = (await import('stripe')).default;
+  const stripe = new Stripe(stripeKey);
+  const sub = (await stripe.subscriptions.update(subscriptionId, {
+    cancel_at_period_end: true,
+  })) as unknown as {
+    id: string;
+    cancel_at_period_end?: boolean;
+    current_period_end?: number;
+  };
+  return {
+    subscriptionId: sub.id,
+    cancelAtPeriodEnd: Boolean(sub.cancel_at_period_end ?? true),
+    currentPeriodEnd:
+      typeof sub.current_period_end === 'number'
+        ? new Date(sub.current_period_end * 1000).toISOString()
+        : null,
   };
 }

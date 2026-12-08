@@ -3,11 +3,16 @@
 import React, { useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
-import { Check, ShieldCheck, ArrowRight, Zap } from 'lucide-react';
+import { Check, ShieldCheck, ArrowRight, Zap, Clock } from 'lucide-react';
 import type { HomeTranslations } from '@/lib/homeI18n';
 import { trackFunnelEvent } from '@/lib/croTelemetry';
 import { useLocale } from '@/contexts/LocaleContext';
-import { BILLING_PLANS, FREE_TIER_QUOTAS, formatMoney } from '@/lib/billing/plans';
+import {
+  BILLING_PLANS,
+  FREE_TIER_QUOTAS,
+  formatMoney,
+  type BillingPlanDefinition,
+} from '@/lib/billing/plans';
 
 interface Props {
   t: HomeTranslations;
@@ -18,6 +23,7 @@ const SPRING_PHYSICS = { type: 'spring' as const, stiffness: 350, damping: 28, m
 export function TransparentPricingSection({ t }: Props) {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
+  const isPl = locale === 'pl';
   const [billingInterval, setBillingInterval] = useState<'monthly' | 'annual'>('monthly');
 
   const handlePlanClick = (planName: string, targetUrl: string) => {
@@ -29,20 +35,33 @@ export function TransparentPricingSection({ t }: Props) {
     });
   };
 
+  const plansMap: Record<string, BillingPlanDefinition | undefined> = BILLING_PLANS;
+  const proMonthly = plansMap.pro_monthly;
+  const proAnnual = plansMap.pro_annual;
+  const lifetimePlan = plansMap.lifetime;
+  const sprintPlan = plansMap.sprint_7d;
+
   const freePrice = formatMoney(0, 'USD');
   const proPrice =
-    billingInterval === 'annual'
-      ? formatMoney(BILLING_PLANS.pro_annual.monthlyEquivalentMinor.USD, 'USD')
-      : formatMoney(BILLING_PLANS.pro_monthly.amountsMinor.USD, 'USD');
-  const proAnnualTotal = formatMoney(BILLING_PLANS.pro_annual.amountsMinor.USD, 'USD');
-  const proDiscount = BILLING_PLANS.pro_annual.discountPercent;
-  const lifetimePrice = formatMoney(BILLING_PLANS.lifetime.amountsMinor.USD, 'USD');
+    billingInterval === 'annual' && proAnnual
+      ? formatMoney(proAnnual.monthlyEquivalentMinor.USD, 'USD')
+      : proMonthly
+        ? formatMoney(proMonthly.amountsMinor.USD, 'USD')
+        : formatMoney(0, 'USD');
+  const proAnnualTotal = proAnnual ? formatMoney(proAnnual.amountsMinor.USD, 'USD') : proPrice;
+  const proDiscount = proAnnual?.discountPercent ?? 20;
+  const lifetimePrice = lifetimePlan ? formatMoney(lifetimePlan.amountsMinor.USD, 'USD') : '$79';
+  const annualEquivPrice = proAnnual
+    ? formatMoney(proAnnual.monthlyEquivalentMinor.USD, 'USD')
+    : proPrice;
 
   const proCta = isUa
     ? `Оформити Pro (${proPrice}/міс)`
-    : billingInterval === 'annual'
-      ? `Upgrade to Pro (${proPrice}/mo)`
-      : t.pricing.offerPack.cta.replace(/\s*→\s*$/, '');
+    : isPl
+      ? `Wybierz Pro (${proPrice}/mies.)`
+      : billingInterval === 'annual'
+        ? `Upgrade to Pro (${proPrice}/mo)`
+        : t.pricing.offerPack.cta.replace(/\s*→\s*$/, '');
 
   const plans = [
     {
@@ -53,7 +72,9 @@ export function TransparentPricingSection({ t }: Props) {
         features: [
           isUa
             ? `${FREE_TIER_QUOTAS.aiAnswers} безкоштовних AI-відповідей у live-сесії`
-            : `${FREE_TIER_QUOTAS.aiAnswers} free trial AI answers in live copilot`,
+            : isPl
+              ? `${FREE_TIER_QUOTAS.aiAnswers} darmowych odpowiedzi AI na żywo`
+              : `${FREE_TIER_QUOTAS.aiAnswers} free trial AI answers in live copilot`,
           ...t.pricing.sandbox.features.slice(1, 4),
         ],
       },
@@ -63,22 +84,29 @@ export function TransparentPricingSection({ t }: Props) {
       subNote: null as string | null,
     },
     {
-      id: 'offerPack',
+      id: 'pro',
       data: {
         ...t.pricing.offerPack,
         price: proPrice,
       },
       ctaText: proCta,
       popular: true,
-      url: billingInterval === 'annual' ? '/pricing?plan=pro_annual' : '/pricing?plan=pro_monthly',
+      url:
+        billingInterval === 'annual'
+          ? '/pricing?plan=pro_annual&interval=annual'
+          : '/pricing?plan=pro_monthly&interval=monthly',
       subNote:
         billingInterval === 'annual'
           ? isUa
             ? `Оплата ${proAnnualTotal}/рік (-${proDiscount}%)`
-            : `Billed ${proAnnualTotal}/yr (-${proDiscount}%)`
+            : isPl
+              ? `Rozliczenie ${proAnnualTotal}/rok (-${proDiscount}%)`
+              : `Billed ${proAnnualTotal}/yr (-${proDiscount}%)`
           : isUa
-            ? `${formatMoney(BILLING_PLANS.pro_annual.monthlyEquivalentMinor.USD, 'USD')}/міс при річній оплаті (-${proDiscount}%)`
-            : `${formatMoney(BILLING_PLANS.pro_annual.monthlyEquivalentMinor.USD, 'USD')}/mo billed annually (-${proDiscount}%)`,
+            ? `${annualEquivPrice}/міс при річній оплаті (-${proDiscount}%)`
+            : isPl
+              ? `${annualEquivPrice}/mies. przy płatności rocznej (-${proDiscount}%)`
+              : `${annualEquivPrice}/mo billed annually (-${proDiscount}%)`,
     },
     {
       id: 'unlimited',
@@ -89,7 +117,11 @@ export function TransparentPricingSection({ t }: Props) {
       ctaText: t.pricing.unlimited.cta.replace(/\s*→\s*$/, ''),
       popular: false,
       url: '/pricing?plan=lifetime',
-      subNote: isUa ? 'Одноразовий платіж · назавжди' : 'Single payment · lifetime Pro access',
+      subNote: isUa
+        ? 'Одноразовий платіж · назавжди'
+        : isPl
+          ? 'Jednorazowa płatność · na zawsze'
+          : 'Single payment · lifetime Pro access',
     },
   ];
 
@@ -116,7 +148,9 @@ export function TransparentPricingSection({ t }: Props) {
               type="button"
               onClick={() => setBillingInterval('monthly')}
               className={`relative px-4 py-1.5 rounded-full text-xs font-mono transition-colors cursor-pointer z-10 ${
-                billingInterval === 'monthly' ? 'text-[#050507] font-bold' : 'text-zinc-300 hover:text-white'
+                billingInterval === 'monthly'
+                  ? 'text-[#050507] font-bold'
+                  : 'text-zinc-300 hover:text-white'
               }`}
             >
               {billingInterval === 'monthly' && (
@@ -132,7 +166,9 @@ export function TransparentPricingSection({ t }: Props) {
               type="button"
               onClick={() => setBillingInterval('annual')}
               className={`relative px-4 py-1.5 rounded-full text-xs font-mono transition-colors cursor-pointer z-10 inline-flex items-center gap-1.5 ${
-                billingInterval === 'annual' ? 'text-[#050507] font-bold' : 'text-zinc-300 hover:text-white'
+                billingInterval === 'annual'
+                  ? 'text-[#050507] font-bold'
+                  : 'text-zinc-300 hover:text-white'
               }`}
             >
               {billingInterval === 'annual' && (
@@ -226,6 +262,36 @@ export function TransparentPricingSection({ t }: Props) {
           })}
         </div>
 
+        {/* Dynamic 7-Day Interview Sprint Banner when enabled on backend */}
+        {sprintPlan && (
+          <div className="mt-6 gb-iridescent-card rounded-2xl p-5 flex flex-col sm:flex-row items-center justify-between gap-4 border border-sky-400/25">
+            <div className="flex items-center gap-3 text-center sm:text-left">
+              <div className="w-10 h-10 rounded-xl bg-sky-500/15 border border-sky-400/30 flex items-center justify-center shrink-0">
+                <Clock className="w-5 h-5 text-sky-300" />
+              </div>
+              <div>
+                <div className="text-sm font-bold text-[#FAFAFA] font-mono">
+                  {isUa ? sprintPlan.nameUa : sprintPlan.name} ·{' '}
+                  <span className="text-sky-300">
+                    {formatMoney(sprintPlan.amountsMinor.USD, 'USD')}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400">
+                  {isUa ? sprintPlan.descriptionUa : sprintPlan.description}
+                </p>
+              </div>
+            </div>
+            <Link
+              href="/pricing?plan=sprint_7d"
+              onClick={() => handlePlanClick('sprint_7d', '/pricing?plan=sprint_7d')}
+              className="gb-apple-pill px-4 py-2 rounded-xl text-xs font-mono font-semibold gap-1.5 shrink-0"
+            >
+              <span>{isUa ? 'Обрати 7-Day Sprint' : isPl ? 'Wybierz 7-Day Sprint' : 'Get 7-Day Sprint'}</span>
+              <ArrowRight className="w-3.5 h-3.5 text-sky-400" />
+            </Link>
+          </div>
+        )}
+
         <div className="mt-10 flex flex-col sm:flex-row items-center justify-center gap-4">
           <Link
             href="/pricing"
@@ -234,7 +300,9 @@ export function TransparentPricingSection({ t }: Props) {
             <span>
               {isUa
                 ? 'Переглянути детальне порівняння всіх тарифів та матрицю фіч'
-                : 'View full plan comparison & feature matrix'}
+                : isPl
+                  ? 'Zobacz pełne porównanie planów i macierz funkcji'
+                  : 'View full plan comparison & feature matrix'}
             </span>
             <ArrowRight className="w-4 h-4 text-sky-400" />
           </Link>

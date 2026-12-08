@@ -3,7 +3,9 @@ import crypto from 'crypto';
 import { getUserByEmail, createSession, verifyPassword, hashPassword } from '@/lib/serverDb';
 import { validateOrigin, checkRateLimit, checkKeyRateLimit, getClientIp } from '@/lib/rateLimit';
 import { corsPreflight, withCors } from '@/lib/cors';
+import { logger } from '@/lib/logger';
 
+const log = logger.child({ component: 'authLogin' });
 const INVALID_CREDENTIALS_MESSAGE = 'Invalid email or password';
 
 function invalidCredentials(req: NextRequest) {
@@ -146,7 +148,7 @@ export async function POST(req: NextRequest) {
     });
     return withCors(req, response, 'POST, OPTIONS');
   } catch (err: unknown) {
-    console.error('Error during login:', err);
+    log.error('Error during login', undefined, err);
     return withCors(
       req,
       NextResponse.json({ error: 'Login failed', code: 'SERVER_ERROR' }, { status: 500 }),

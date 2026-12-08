@@ -37,7 +37,8 @@ export interface DesktopFleetStats {
 
 const FLEET_TTL_SEC = 86_400; // 24 hours
 const FLEET_MAX_AGE_MS = FLEET_TTL_SEC * 1000;
-const REDIS_FLEET_KEY = 'ghostboard:desktop:fleet';
+const REDIS_FLEET_NODE_PREFIX = 'ghostboard:desktop:node:';
+const REDIS_FLEET_INDEX_KEY = 'ghostboard:desktop:fleet:idx';
 const HYDRATE_THROTTLE_MS = 2_000;
 
 // 45 seconds timeout before considering node offline
@@ -60,12 +61,23 @@ const deletedTombstones = new BoundedCache<string, number>({
 
 let lastFleetHydrateAt = 0;
 
+function redisNodeKey(nodeId: string): string {
+  return `${REDIS_FLEET_NODE_PREFIX}${nodeId}`;
+}
+
 async function persistDesktopNodeToRedis(node: DesktopNode): Promise<void> {
   const redis = getOperationalRedis();
   if (!redis) return;
   try {
-    await redis.hset(REDIS_FLEET_KEY, { [node.nodeId]: JSON.stringify(node) });
-    await redis.expire(REDIS_FLEET_KEY, FLEET_TTL_SEC);
+    await Promise.all([
+      redis.set(redisNodeKey(node.nodeId), JSON.stringify(node), {
+        ex: FLEET_TTL_SEC,
+      }),
+      redis.zadd(REDIS_FLEET_INDEX_KEY, {
+        score: node.lastSeen,
+        member: node.nodeId,
+      }),
+    ]);
   } catch {
     // Non-blocking fallback to L1 memory
   }
@@ -75,7 +87,10 @@ async function deleteDesktopNodeFromRedis(nodeId: string): Promise<void> {
   const redis = getOperationalRedis();
   if (!redis) return;
   try {
-    await redis.hdel(REDIS_FLEET_KEY, nodeId);
+    await Promise.all([
+      redis.del(redisNodeKey(nodeId)),
+      redis.zrem(REDIS_FLEET_INDEX_KEY, nodeId),
+    ]);
   } catch {
     // Non-blocking fallback
   }
@@ -116,33 +131,51 @@ export async function hydrateDesktopFleetFromRedis(force = false): Promise<void>
   lastFleetHydrateAt = now;
 
   try {
-    const hash = await redis.hgetall<Record<string, DesktopNode | string>>(
-      REDIS_FLEET_KEY
-    );
-    if (!hash || typeof hash !== 'object') return;
+    await redis
+      .zremrangebyscore(REDIS_FLEET_INDEX_KEY, 0, now - FLEET_MAX_AGE_MS)
+      .catch(() => {});
 
-    const staleIds: string[] = [];
-    for (const [id, rawVal] of Object.entries(hash)) {
-      const remote = parseDesktopNode(rawVal);
-      if (!remote) {
-        staleIds.push(id);
-        continue;
+    const ids = await redis.zrange<string[]>(REDIS_FLEET_INDEX_KEY, 0, MAX_DESKTOP_NODES - 1);
+    if (!Array.isArray(ids)) return;
+
+    const activeRemoteIds = new Set<string>();
+    if (ids.length > 0) {
+      const keys = ids.map(redisNodeKey);
+      const values = await redis.mget<(DesktopNode | string | null)[]>(...keys);
+      const staleIds: string[] = [];
+
+      for (let i = 0; i < ids.length; i++) {
+        const id = ids[i];
+        const rawVal = Array.isArray(values) ? values[i] : null;
+        const remote = parseDesktopNode(rawVal);
+        if (!remote) {
+          staleIds.push(id);
+          continue;
+        }
+        if (deletedTombstones.has(remote.nodeId)) {
+          continue;
+        }
+        if (now - remote.lastSeen > FLEET_MAX_AGE_MS) {
+          staleIds.push(id);
+          continue;
+        }
+        activeRemoteIds.add(remote.nodeId);
+        const local = desktopNodes.peek(remote.nodeId);
+        if (!local || remote.lastSeen >= local.lastSeen) {
+          desktopNodes.setSilent(remote.nodeId, remote);
+        }
       }
-      if (deletedTombstones.has(remote.nodeId)) {
-        continue;
-      }
-      if (now - remote.lastSeen > FLEET_MAX_AGE_MS) {
-        staleIds.push(id);
-        continue;
-      }
-      const local = desktopNodes.peek(remote.nodeId);
-      if (!local || remote.lastSeen >= local.lastSeen) {
-        desktopNodes.setSilent(remote.nodeId, remote);
+
+      if (staleIds.length > 0) {
+        await redis.zrem(REDIS_FLEET_INDEX_KEY, ...staleIds).catch(() => {});
       }
     }
 
-    if (staleIds.length > 0) {
-      await redis.hdel(REDIS_FLEET_KEY, ...staleIds).catch(() => {});
+    // Evict stale local entries absent from authoritative Redis fleet index
+    for (const [localId] of desktopNodes.entries()) {
+      if (!activeRemoteIds.has(localId)) {
+        desktopNodes.delete(localId);
+      }
     }
   } catch {
     // Non-blocking fallback to L1 memory
@@ -189,11 +222,25 @@ export interface RegisterDesktopNodeInput {
 
 function upsertLocalDesktopNode(data: RegisterDesktopNodeInput): DesktopNode {
   const now = Date.now();
-  // If no nodeId provided, generate deterministic or random node ID
-  const nodeId = data.nodeId || createHash('sha256').update(`${data.userId}-${data.platform}-${data.ip || ''}`).digest('hex').slice(0, 12);
+  const rawNodeId =
+    data.nodeId ||
+    createHash('sha256')
+      .update(`${data.userId}-${data.platform}-${data.ip || ''}`)
+      .digest('hex')
+      .slice(0, 12);
+
+  let nodeId = rawNodeId;
+  let existing = desktopNodes.get(nodeId);
+  if (existing && existing.userId !== data.userId) {
+    // Prevent cross-user nodeId hijacking: scope collided nodeId to the authenticated userId
+    nodeId = createHash('sha256')
+      .update(`${data.userId}:${rawNodeId}`)
+      .digest('hex')
+      .slice(0, 16);
+    existing = desktopNodes.get(nodeId);
+  }
 
   deletedTombstones.delete(nodeId);
-  const existing = desktopNodes.get(nodeId);
 
   const node: DesktopNode = {
     nodeId,
@@ -206,7 +253,7 @@ function upsertLocalDesktopNode(data: RegisterDesktopNodeInput): DesktopNode {
     isCapturing: data.isCapturing ?? existing?.isCapturing ?? false,
     sttStatus: data.sttStatus || existing?.sttStatus || 'idle',
     micStatus: data.micStatus || existing?.micStatus || 'active',
-    audioLatencyMs: data.audioLatencyMs ?? existing?.audioLatencyMs ?? 28,
+    audioLatencyMs: data.audioLatencyMs ?? existing?.audioLatencyMs ?? 0,
     ip: data.ip || existing?.ip,
     lastSeen: now,
     startedAt: existing?.startedAt || now,
@@ -248,7 +295,11 @@ export async function removeDesktopNodeAsync(nodeId: string): Promise<boolean> {
   const redis = getOperationalRedis();
   if (redis) {
     try {
-      removedRemote = (await redis.hdel(REDIS_FLEET_KEY, nodeId)) > 0;
+      const [delCount, zremCount] = await Promise.all([
+        redis.del(redisNodeKey(nodeId)),
+        redis.zrem(REDIS_FLEET_INDEX_KEY, nodeId),
+      ]);
+      removedRemote = delCount > 0 || zremCount > 0;
     } catch {
       // Best-effort remote removal
     }
@@ -314,7 +365,7 @@ export function getDesktopFleetStats(): DesktopFleetStats {
     }
   }
 
-  const avgLatencyMs = latencySamples > 0 ? Math.round(totalLatency / latencySamples) : 24;
+  const avgLatencyMs = latencySamples > 0 ? Math.round(totalLatency / latencySamples) : 0;
 
   return {
     totalNodes: allNodes.length,

@@ -3,6 +3,7 @@ import { FREE_TIER_QUOTAS, type Plan } from '@/lib/billing/plans';
 export {
   BILLING_PLANS,
   FREE_TIER_QUOTAS,
+  getPublicBillingPlans,
   resolveBillingPlan,
   normalizeCurrency,
   getIso4217CurrencyCode,
@@ -44,6 +45,7 @@ const MATRIX: Record<Plan, Feature[]> = {
 };
 
 export function normalizePlan(p?: string | null): Plan {
+  if (p === 'sprint_7d' || p === 'sprint') return 'pro';
   return p === "emergency" || p === "pro" || p === "lifetime" ? p : "free";
 }
 export function can(plan: string | null | undefined, feature: Feature): boolean {

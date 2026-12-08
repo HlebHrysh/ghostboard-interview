@@ -50,7 +50,10 @@ export async function GET(req: NextRequest) {
     const currentUa = req.headers.get('user-agent') || '';
     const { os: currentOs, browser: currentBrowser } = parseUserAgent(currentUa);
     const rawIp = getClientIp(req);
-    const normalizedIp = rawIp ? rawIp.replace(/(:\d+$)/, '').trim() : '';
+    const trimmedIp = rawIp ? rawIp.trim() : '';
+    const normalizedIp = /^\d{1,3}(?:\.\d{1,3}){3}:\d+$/.test(trimmedIp)
+      ? trimmedIp.slice(0, trimmedIp.lastIndexOf(':'))
+      : trimmedIp;
     const currentIp = normalizedIp && normalizedIp.toLowerCase() !== 'unknown' ? normalizedIp : 'Unknown';
 
     const country = req.headers.get('x-vercel-ip-country') || req.headers.get('cf-ipcountry') || '';

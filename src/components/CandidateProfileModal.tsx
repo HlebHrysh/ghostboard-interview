@@ -84,7 +84,7 @@ export const DEFAULT_CANDIDATE_PROFILE: CandidateProfile = {
   customContext: 'Software Engineer with strong fundamentals in clean architecture, performance optimization, and scalable modern software development.',
   cvContext: '',
   jobDescription: '',
-  customNuances: 'Просто, чітко і по суті питання своїми словами — без вигаданих проєктів та без води',
+  customNuances: '',
   speakingStyle: '',
   speakingStyleBrief: '',
   aiDirectives: DEFAULT_AI_DIRECTIVES,
@@ -523,6 +523,7 @@ export default function CandidateProfileModal({
 }: CandidateProfileModalProps) {
   const { locale: contextLocale } = useLocale();
   const activeLocale = propLocale || contextLocale;
+  const isUa = activeLocale === 'ua';
   const pr = getModalsTranslations(activeLocale).profile;
 
   const [profile, setProfile] = useState<CandidateProfile>(DEFAULT_CANDIDATE_PROFILE);
@@ -572,17 +573,39 @@ export default function CandidateProfileModal({
         profile.role,
         profile.level || 'middle'
       );
+      const baseContext = (profile.customContext || '')
+        .replace(/\n*\s*\[COMPILED AI DIRECTIVES\][\s\S]*$/i, '')
+        .trimEnd();
+      const nextCustomContext = compiled
+        ? `${baseContext}${baseContext ? '\n\n' : ''}[COMPILED AI DIRECTIVES]\n${compiled}`.trim()
+        : baseContext;
+
       const profileToSave: CandidateProfile = {
         ...profile,
-        customContext: `${profile.customContext || ''}\n\n[COMPILED AI DIRECTIVES]\n${compiled}`.trim(),
+        customContext: nextCustomContext,
       };
+      setProfile(profileToSave);
       localStorage.setItem(STORAGE_KEY, JSON.stringify(profileToSave));
       localStorage.removeItem(`${STORAGE_KEY}_draft`);
+
+      fetch('/api/profile/context', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          candidateProfile: profileToSave,
+          ...(profileToSave.cvContext ? { resumeContext: profileToSave.cvContext } : {}),
+        }),
+      }).catch(() => {});
+
+      try {
+        window.dispatchEvent(new CustomEvent('ghostboard:profile-updated', { detail: profileToSave }));
+      } catch {}
+
       onSave?.(profileToSave);
-      toast.success(pr.toastSaved || 'Profile context saved & synced to Copilot');
+      toast.success(pr.toastSaved || (isUa ? 'Контекст профілю збережено та синхронізовано' : 'Profile context saved & synced to Copilot'));
       onClose();
     } catch {
-      toast.error('Error saving profile');
+      toast.error(isUa ? 'Помилка збереження профілю' : 'Error saving profile');
     }
   };
 
@@ -671,12 +694,13 @@ export default function CandidateProfileModal({
 
   // PDF Upload & Extraction Handler
   const processPdfFile = async (file: File) => {
-    if (!file.name.toLowerCase().endsWith('.pdf')) {
-      toast.error('Only PDF files are supported (up to 15MB)');
+    const isPdf = file.name.toLowerCase().endsWith('.pdf') || file.type === 'application/pdf';
+    if (!isPdf) {
+      toast.error(isUa ? 'Підтримуються лише файли PDF (до 10MB)' : 'Only PDF files are supported (up to 10MB)');
       return;
     }
-    if (file.size > 15 * 1024 * 1024) {
-      toast.error('File exceeds 15MB limit');
+    if (file.size > 10 * 1024 * 1024) {
+      toast.error(isUa ? 'Розмір файлу перевищує ліміт 10MB' : 'File exceeds 10MB limit');
       return;
     }
 
@@ -1309,7 +1333,7 @@ export default function CandidateProfileModal({
                   <input
                     ref={fileInputRef}
                     type="file"
-                    accept="application/pdf"
+                    accept=".pdf,application/pdf"
                     className="hidden"
                     onChange={(e) => {
                       if (e.target.files && e.target.files[0]) {
@@ -1343,8 +1367,10 @@ export default function CandidateProfileModal({
                       </h4>
                       <p className="text-xs text-zinc-400">
                         {isUploadingPdf
-                          ? uploadScanStep || 'Analyzing CV structure...'
-                          : 'Supports PDF up to 15MB. Automatically populates target role, skills, pet projects & CV context.'}
+                          ? uploadScanStep || (isUa ? 'Аналіз структури CV...' : 'Analyzing CV structure...')
+                          : isUa
+                            ? 'Підтримується PDF до 10MB. Автоматично заповнює роль, навички, проєкти та CV-контекст.'
+                            : 'Supports PDF up to 10MB. Automatically populates target role, skills, pet projects & CV context.'}
                       </p>
                     </div>
 
@@ -1592,42 +1618,61 @@ export default function CandidateProfileModal({
                           customNuances: e.target.value,
                         },
                       })}
-                      placeholder="e.g. Просто і своїми словами, чітко по суті без вигаданих історій..."
+                      placeholder={
+                        isUa
+                          ? 'Напр.: Просто і своїми словами, чітко по суті без вигаданих історій...'
+                          : 'e.g. Clear and in plain spoken words, straight to the point without fabricated stories...'
+                      }
                       className="w-full bg-[#0a0a0f] border border-white/10 hover:border-white/20 focus:border-white/40 rounded-xl p-3 text-xs text-zinc-200 placeholder-zinc-500 focus:outline-none leading-relaxed font-sans"
                     />
                     <div className="flex flex-wrap gap-1.5 pt-1">
                       <button
                         type="button"
-                        onClick={() => setProfile({
-                          ...profile,
-                          customNuances: 'Просто і своїми словами, чітко по суті без вигадок',
-                          aiDirectives: { ...(profile.aiDirectives || DEFAULT_AI_DIRECTIVES), customNuances: 'Просто і своїми словами, чітко по суті без вигадок' }
-                        })}
+                        onClick={() => {
+                          const text = isUa
+                            ? 'Просто і своїми словами, чітко по суті без вигадок'
+                            : 'Clear and conversational in plain words, straight to the point without fluff';
+                          setProfile({
+                            ...profile,
+                            customNuances: text,
+                            aiDirectives: { ...(profile.aiDirectives || DEFAULT_AI_DIRECTIVES), customNuances: text },
+                          });
+                        }}
                         className="px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/10 border border-white/10 text-xs text-zinc-300 font-sans cursor-pointer"
                       >
-                        🗣️ Своїми словами
+                        {isUa ? '🗣️ Своїми словами' : '🗣️ Conversational & Direct'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setProfile({
-                          ...profile,
-                          customNuances: 'Коротко, без води, конкретні факти та тези',
-                          aiDirectives: { ...(profile.aiDirectives || DEFAULT_AI_DIRECTIVES), customNuances: 'Коротко, без води, конкретні факти та тези' }
-                        })}
+                        onClick={() => {
+                          const text = isUa
+                            ? 'Коротко, без води, конкретні факти та тези'
+                            : 'Concise, zero fluff, concrete facts and punchy key points';
+                          setProfile({
+                            ...profile,
+                            customNuances: text,
+                            aiDirectives: { ...(profile.aiDirectives || DEFAULT_AI_DIRECTIVES), customNuances: text },
+                          });
+                        }}
                         className="px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/10 border border-white/10 text-xs text-zinc-300 font-sans cursor-pointer"
                       >
-                        ⚡ Коротко і по суті
+                        {isUa ? '⚡ Коротко і по суті' : '⚡ Concise & Factual'}
                       </button>
                       <button
                         type="button"
-                        onClick={() => setProfile({
-                          ...profile,
-                          customNuances: 'Упор на архітектуру, надійність та компроміси (trade-offs)',
-                          aiDirectives: { ...(profile.aiDirectives || DEFAULT_AI_DIRECTIVES), customNuances: 'Упор на архітектуру, надійність та компроміси (trade-offs)' }
-                        })}
+                        onClick={() => {
+                          const text = isUa
+                            ? 'Упор на архітектуру, надійність та компроміси (trade-offs)'
+                            : 'Focus on system architecture, reliability, and explicit engineering trade-offs';
+                          setProfile({
+                            ...profile,
+                            customNuances: text,
+                            aiDirectives: { ...(profile.aiDirectives || DEFAULT_AI_DIRECTIVES), customNuances: text },
+                          });
+                        }}
                         className="px-2.5 py-1 rounded-lg bg-white/[0.04] hover:bg-white/10 border border-white/10 text-xs text-zinc-300 font-sans cursor-pointer"
                       >
-                        🏗️ Архітектура та трейдоффи
+                        {isUa ? '🏗️ Архітектура та трейдоффи' : '🏗️ Architecture & Trade-offs'}
                       </button>
                     </div>
                   </div>

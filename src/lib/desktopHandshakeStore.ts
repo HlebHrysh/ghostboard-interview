@@ -29,6 +29,7 @@ export interface DesktopHandshakeRecord {
   status: 'pending' | 'ready' | 'expired';
   token?: string;
   user?: DesktopHandshakeUser;
+  codeChallenge?: string;
   createdAt: number;
   expiresAt: number;
 }
@@ -65,16 +66,32 @@ function getRedis(): Redis {
 }
 
 /**
- * Generate cryptographically secure short handshake ID (16 hex chars)
+ * Generate cryptographically secure handshake ID (32 hex chars / 128-bit entropy)
  */
 export function generateHandshakeId(): string {
-  return crypto.randomBytes(8).toString('hex');
+  return crypto.randomBytes(16).toString('hex');
+}
+
+/**
+ * Verifies a PKCE S256 code_verifier against the stored codeChallenge using constant-time comparison.
+ */
+export function verifyPkceVerifier(codeChallenge: string, codeVerifier: string): boolean {
+  if (!codeChallenge || !codeVerifier || codeVerifier.length < 43 || codeVerifier.length > 128) {
+    return false;
+  }
+  const digest = crypto.createHash('sha256').update(codeVerifier).digest('base64url');
+  const a = Buffer.from(digest, 'utf8');
+  const b = Buffer.from(codeChallenge, 'utf8');
+  if (a.length !== b.length) return false;
+  return crypto.timingSafeEqual(a, b);
 }
 
 /**
  * Create a new pending handshake for a desktop application instance
  */
-export async function createDesktopHandshake(): Promise<DesktopHandshakeRecord> {
+export async function createDesktopHandshake(options?: {
+  codeChallenge?: string;
+}): Promise<DesktopHandshakeRecord> {
   const id = generateHandshakeId();
   const now = Date.now();
   const expiresAt = now + HANDSHAKE_TTL_SECONDS * 1000;
@@ -82,6 +99,7 @@ export async function createDesktopHandshake(): Promise<DesktopHandshakeRecord> 
   const record: DesktopHandshakeRecord = {
     id,
     status: 'pending',
+    ...(options?.codeChallenge ? { codeChallenge: options.codeChallenge } : {}),
     createdAt: now,
     expiresAt,
   };
@@ -138,6 +156,10 @@ export async function bindDesktopHandshake(
         return null;
       }
 
+      if (existing.status === 'ready') {
+        return null;
+      }
+
       const updated: DesktopHandshakeRecord = {
         ...existing,
         status: 'ready',
@@ -167,6 +189,10 @@ export async function bindDesktopHandshake(
   const existing = memHandshakes.get(handshakeId);
   if (!existing || now > existing.expiresAt) {
     memHandshakes.delete(handshakeId);
+    return null;
+  }
+
+  if (existing.status === 'ready') {
     return null;
   }
 
@@ -245,7 +271,8 @@ export async function pollDesktopHandshake(
  * (pending ones remain pollable).
  */
 export async function consumeDesktopHandshake(
-  handshakeId: string
+  handshakeId: string,
+  codeVerifier?: string
 ): Promise<DesktopHandshakeRecord | null> {
   if (!handshakeId) return null;
   const now = Date.now();
@@ -254,7 +281,7 @@ export async function consumeDesktopHandshake(
   if (isRedisConfigured()) {
     try {
       const redis = getRedis();
-      // Peek first so that a still-pending handshake is never destroyed.
+      // Peek first so that a still-pending handshake or failed PKCE check never destroys the record.
       const peekRaw = await redis.get<string | DesktopHandshakeRecord>(key);
       const peek: DesktopHandshakeRecord | null = peekRaw
         ? (typeof peekRaw === 'string' ? JSON.parse(peekRaw) : peekRaw)
@@ -264,6 +291,9 @@ export async function consumeDesktopHandshake(
         if (!peek) memHandshakes.delete(handshakeId);
         return null;
       }
+      if (peek.codeChallenge && (!codeVerifier || !verifyPkceVerifier(peek.codeChallenge, codeVerifier))) {
+        return null;
+      }
 
       // GETDEL is atomic: only one concurrent caller receives the payload.
       const raw = await redis.getdel<string | DesktopHandshakeRecord>(key);
@@ -271,6 +301,9 @@ export async function consumeDesktopHandshake(
       if (!raw) return null;
       const record: DesktopHandshakeRecord = typeof raw === 'string' ? JSON.parse(raw) : raw;
       if (now > record.expiresAt || record.status !== 'ready' || !record.token) return null;
+      if (record.codeChallenge && (!codeVerifier || !verifyPkceVerifier(record.codeChallenge, codeVerifier))) {
+        return null;
+      }
       return record;
     } catch (err) {
       log.warn('[desktopHandshakeStore] Redis consume failed:', {
@@ -290,6 +323,9 @@ export async function consumeDesktopHandshake(
     return null;
   }
   if (record.status !== 'ready' || !record.token) return null;
+  if (record.codeChallenge && (!codeVerifier || !verifyPkceVerifier(record.codeChallenge, codeVerifier))) {
+    return null;
+  }
   memHandshakes.delete(handshakeId);
   return record;
 }

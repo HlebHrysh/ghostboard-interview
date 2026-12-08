@@ -1,9 +1,16 @@
 import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { checkRateLimit, validateStrictSameOrigin } from '@/lib/rateLimit';
-import { createAdminToken, revokeAdminToken } from '@/lib/adminGuard';
+import {
+  createAdminToken,
+  getExpectedAdminPassword,
+  revokeAdminToken,
+  verifyAdminToken,
+} from '@/lib/adminGuard';
 import { sanitizeRelativePath } from '@/lib/redirectSafety';
+import { logger } from '@/lib/logger';
 
+const log = logger.child({ component: 'adminAuth' });
 const NO_STORE_HEADERS = { 'Cache-Control': 'no-store, max-age=0' };
 
 function timingSafeEqualStrings(a: string, b: string): boolean {
@@ -31,17 +38,17 @@ export async function POST(req: NextRequest) {
   // Only same-origin relative paths may be used as post-login redirect targets.
   const redirectTo = sanitizeRelativePath(typeof from === 'string' ? from : null, '/admin');
 
-  if (!password || typeof password !== 'string') {
+  if (!password || typeof password !== 'string' || password.length > 128) {
     return NextResponse.json({ error: "Пароль обов'язковий" }, { status: 400, headers: NO_STORE_HEADERS });
   }
 
-  const expected = process.env.ADMIN_PASSWORD;
-  if (!expected || (process.env.NODE_ENV === 'production' && expected.trim().length < 16)) {
-    console.error('[Admin Auth] ADMIN_PASSWORD env var is missing or too weak for production!');
+  const expected = getExpectedAdminPassword();
+  if (!expected || (process.env.NODE_ENV === 'production' && expected.length < 16)) {
+    log.error('ADMIN_PASSWORD / ADMIN_SECRET env var is missing or too weak for production');
     return NextResponse.json({ error: 'Сервер не налаштований' }, { status: 503, headers: NO_STORE_HEADERS });
   }
 
-  if (!timingSafeEqualStrings(password, expected)) {
+  if (!timingSafeEqualStrings(password.trim(), expected)) {
     return NextResponse.json({ error: 'Невірний пароль' }, { status: 401, headers: NO_STORE_HEADERS });
   }
 
@@ -50,7 +57,7 @@ export async function POST(req: NextRequest) {
   res.cookies.set('ghostboard_admin_session', token, {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    sameSite: 'strict',
     maxAge: 60 * 60 * 24, // 24 hours
     path: '/',
   });
@@ -62,10 +69,17 @@ export async function DELETE(req: NextRequest) {
     return NextResponse.json({ error: 'Forbidden origin' }, { status: 403, headers: NO_STORE_HEADERS });
   }
 
-  // Server-side invalidation: the stateless HMAC token is denylisted for its remaining
-  // lifetime so a copied/stolen cookie cannot be replayed after logout.
+  const rateLimit = await checkRateLimit(req, 20, 60000, 'admin_logout');
+  if (!rateLimit.allowed) {
+    return NextResponse.json(
+      { error: 'Too many requests' },
+      { status: 429, headers: { ...NO_STORE_HEADERS, 'Retry-After': String(rateLimit.retryAfterSec) } }
+    );
+  }
+
+  // Server-side invalidation: verify signature before adding to denylist to prevent denylist flooding
   const existing = req.cookies.get('ghostboard_admin_session')?.value;
-  if (existing) {
+  if (existing && (await verifyAdminToken(existing))) {
     await revokeAdminToken(existing);
   }
 
@@ -73,10 +87,9 @@ export async function DELETE(req: NextRequest) {
   res.cookies.set('ghostboard_admin_session', '', {
     httpOnly: true,
     secure: process.env.NODE_ENV === 'production',
-    sameSite: 'lax',
+    sameSite: 'strict',
     maxAge: 0,
     path: '/',
   });
   return res;
 }
-

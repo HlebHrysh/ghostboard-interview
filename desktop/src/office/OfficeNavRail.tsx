@@ -194,7 +194,7 @@ export const OfficeNavRail: React.FC<OfficeNavRailProps> = ({
               Ядро ШІ
             </span>
             <span className="text-zinc-200 font-medium">
-              {isDemo ? 'Rust Local' : isCloud ? 'Cloud Sync' : 'Local Dev'}
+              {isDemo ? 'Demo Mode' : isCloud ? 'Cloud Sync' : 'Local Dev'}
             </span>
           </div>
 
@@ -205,10 +205,10 @@ export const OfficeNavRail: React.FC<OfficeNavRailProps> = ({
               </div>
               <div className="min-w-0 flex-1">
                 <p className="text-[11px] font-medium text-zinc-100 truncate">
-                  {isDemo ? 'Автономний' : user?.email || 'Користувач'}
+                  {isDemo ? 'Ознайомчий режим' : user?.email || 'Користувач'}
                 </p>
                 <span className="inline-block rounded border border-emerald-500/20 bg-emerald-500/10 px-1.5 py-px text-[9px] font-mono uppercase text-emerald-300">
-                  {user?.plan || 'PRO'}
+                  {isDemo ? 'FREE · DEMO' : user?.plan || 'FREE'}
                 </span>
               </div>
             </div>

@@ -109,14 +109,17 @@ describe('Stage 3: Frontend Stabilization, Error Boundary & STT Status Verificat
       expect(event.payload.message).toBe('Deepgram connection retry #3');
     });
 
-    it('verifies useHudStream source code has sttStatus, AUDIO_PIPELINE_ERROR, and restartCapture', () => {
-      const hookPath = path.resolve(__dirname, '../desktop/src/hooks/useHudStream.ts');
+    it('verifies useCopilotSession and HudWindow handle sttStatus, AUDIO_PIPELINE_ERROR, and handleRestartAudio', () => {
+      const hookPath = path.resolve(__dirname, '../desktop/src/hooks/useCopilotSession.ts');
       const content = fs.readFileSync(hookPath, 'utf8');
 
       expect(content).toContain("case 'sttStatus':");
       expect(content).toContain('AUDIO_PIPELINE_ERROR');
-      expect(content).toContain('restartCapture');
-      expect(content).toContain('sttStatus');
+      expect(content).toContain('setStt');
+
+      const hudSourcePath = path.resolve(__dirname, '../desktop/src/hud/HudWindow.tsx');
+      const hudSource = fs.readFileSync(hudSourcePath, 'utf8');
+      expect(hudSource).toContain('handleRestartAudio');
     });
 
     it('verifies EyelineNotch and HudWindow render STT status badges and restart controls', () => {

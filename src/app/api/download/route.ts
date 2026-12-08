@@ -13,8 +13,13 @@ interface GitHubRelease {
 
 const GITHUB_REPO = 'HlebHrysh/ghostboard-interview';
 const CANONICAL_EXTENSION_DOWNLOAD_URL =
-  'https://ghostboard.ai/releases/extension/Ghostboard-Extension-latest.zip';
+  `https://github.com/${GITHUB_REPO}/releases/latest/download/Ghostboard-Extension-latest.zip`;
 let cachedRelease: { data: GitHubRelease; expiry: number } | null = null;
+
+function isDirectInstaller(name: string): boolean {
+  const lower = name.toLowerCase();
+  return !lower.endsWith('.sig') && !lower.endsWith('.tar.gz') && !lower.endsWith('.nsis.zip');
+}
 
 async function getLatestRelease(): Promise<GitHubRelease | null> {
   const now = Date.now();
@@ -104,22 +109,21 @@ export async function GET(req: NextRequest) {
   if (!release || !release.assets || release.assets.length === 0) {
     switch (os) {
       case 'mac-arm64':
-        return NextResponse.redirect(`${fallbackBase}/Ghostboard-1.2.0-arm64.dmg`, 302);
+        return NextResponse.redirect(`${fallbackBase}/Ghostboard_1.2.0_aarch64.dmg`, 302);
       case 'mac-intel':
       case 'mac-x64':
-        return NextResponse.redirect(`${fallbackBase}/Ghostboard-1.2.0-x64.dmg`, 302);
+        return NextResponse.redirect(`${fallbackBase}/Ghostboard_1.2.0_x64.dmg`, 302);
       case 'mac-universal':
-        return NextResponse.redirect(`${fallbackBase}/Ghostboard-1.2.0-universal.dmg`, 302);
+        return NextResponse.redirect(`${fallbackBase}/Ghostboard_1.2.0_universal.dmg`, 302);
       case 'win':
       case 'win-setup':
-        return NextResponse.redirect(`${fallbackBase}/Ghostboard-Setup-1.2.0.exe`, 302);
       case 'win-portable':
-        return NextResponse.redirect(`${fallbackBase}/Ghostboard-Portable-1.2.0.exe`, 302);
+        return NextResponse.redirect(`${fallbackBase}/Ghostboard_1.2.0_x64-setup.exe`, 302);
       case 'linux-deb':
-        return NextResponse.redirect(`${fallbackBase}/Ghostboard-1.2.0-x64.deb`, 302);
+        return NextResponse.redirect(`${fallbackBase}/Ghostboard_1.2.0_amd64.deb`, 302);
       case 'linux':
       default:
-        return NextResponse.redirect(`${fallbackBase}/Ghostboard-1.2.0-x64.AppImage`, 302);
+        return NextResponse.redirect(`${fallbackBase}/Ghostboard_1.2.0_amd64.AppImage`, 302);
     }
   }
 
@@ -128,39 +132,45 @@ export async function GET(req: NextRequest) {
 
   switch (os) {
     case 'mac-arm64':
-      targetAsset = assets.find((a) => a.name.endsWith('-arm64.dmg')) ||
-                    assets.find((a) => a.name.endsWith('.dmg') && !a.name.includes('-x64'));
+      targetAsset =
+        assets.find((a) => isDirectInstaller(a.name) && (a.name.endsWith('_aarch64.dmg') || a.name.endsWith('-arm64.dmg'))) ||
+        assets.find((a) => isDirectInstaller(a.name) && a.name.endsWith('.dmg') && !a.name.includes('x64'));
       break;
 
     case 'mac-intel':
     case 'mac-x64':
-      targetAsset = assets.find((a) => a.name.endsWith('-x64.dmg')) ||
-                    assets.find((a) => a.name.endsWith('.dmg'));
+      targetAsset =
+        assets.find((a) => isDirectInstaller(a.name) && (a.name.endsWith('_x64.dmg') || a.name.endsWith('-x64.dmg'))) ||
+        assets.find((a) => isDirectInstaller(a.name) && a.name.endsWith('.dmg'));
       break;
 
     case 'mac-universal':
-      targetAsset = assets.find((a) => a.name.includes('universal.dmg')) ||
-                    assets.find((a) => a.name.endsWith('.dmg'));
+      targetAsset =
+        assets.find((a) => isDirectInstaller(a.name) && a.name.includes('universal.dmg')) ||
+        assets.find((a) => isDirectInstaller(a.name) && a.name.endsWith('.dmg'));
       break;
 
     case 'win':
     case 'win-setup':
-      targetAsset = assets.find((a) => a.name.startsWith('Ghostboard-Setup-') && a.name.endsWith('.exe')) ||
-                    assets.find((a) => a.name.endsWith('.exe') && !a.name.includes('Portable'));
-      break;
-
     case 'win-portable':
-      targetAsset = assets.find((a) => a.name.includes('Portable') && a.name.endsWith('.exe'));
+      targetAsset =
+        assets.find((a) => isDirectInstaller(a.name) && a.name.endsWith('_x64-setup.exe')) ||
+        assets.find((a) => isDirectInstaller(a.name) && a.name.endsWith('-setup.exe')) ||
+        assets.find((a) => isDirectInstaller(a.name) && a.name.endsWith('.exe'));
       break;
 
     case 'linux-deb':
-      targetAsset = assets.find((a) => a.name.endsWith('.deb'));
+      targetAsset =
+        assets.find((a) => isDirectInstaller(a.name) && a.name.endsWith('_amd64.deb')) ||
+        assets.find((a) => isDirectInstaller(a.name) && a.name.endsWith('.deb'));
       break;
 
     case 'linux':
     case 'linux-appimage':
     default:
-      targetAsset = assets.find((a) => a.name.endsWith('.AppImage'));
+      targetAsset =
+        assets.find((a) => isDirectInstaller(a.name) && a.name.endsWith('_amd64.AppImage')) ||
+        assets.find((a) => isDirectInstaller(a.name) && a.name.endsWith('.AppImage'));
       break;
   }
 

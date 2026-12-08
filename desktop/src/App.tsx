@@ -96,7 +96,7 @@ export default function App() {
     setAuthUser({
       id: 'usr_demo',
       email: 'demo@ghostboard.ai',
-      plan: 'pro',
+      plan: 'free',
       role: 'Software Engineer',
     });
     setIsAuthenticated(true);

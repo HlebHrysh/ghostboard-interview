@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { NextRequest } from 'next/server';
 import {
   GET,
@@ -122,6 +122,68 @@ describe('Tauri v2 Desktop Release Manifest Endpoint (/api/desktop/updates)', ()
       expect(data.pub_date).toBe('2026-10-25T12:00:00Z');
       expect(data.signature).toBe('mock_minisign_signature_base64');
       expect(data.url).toContain('ghostboard_1.3.0_x86_64.AppImage.tar.gz');
+    });
+
+    it('returns 204 No Content when DESKTOP_RELEASE_SIGNATURE is missing (no hardcoded dummy signature)', async () => {
+      process.env.DESKTOP_LATEST_VERSION = '1.3.0';
+      delete process.env.DESKTOP_RELEASE_SIGNATURE;
+
+      const req = createReq('darwin-aarch64', 'aarch64', '1.2.0');
+      const res = await GET(req, {
+        params: Promise.resolve({ target: 'darwin-aarch64', arch: 'aarch64', version: '1.2.0' }),
+      });
+
+      expect(res.status).toBe(204);
+    });
+
+    it('fetches DESKTOP_UPDATER_MANIFEST_URL latest.json and maps target/arch artifacts dynamically', async () => {
+      delete process.env.DESKTOP_LATEST_VERSION;
+      delete process.env.DESKTOP_RELEASE_SIGNATURE;
+      process.env.DESKTOP_UPDATER_MANIFEST_URL = 'https://releases.example.test/latest.json';
+
+      const originalFetch = globalThis.fetch;
+      globalThis.fetch = vi.fn(async () =>
+        new Response(
+          JSON.stringify({
+            version: '1.4.0',
+            notes: 'Release v1.4.0 from latest.json',
+            pub_date: '2026-12-08T10:00:00Z',
+            platforms: {
+              'windows-x86_64': {
+                url: 'https://github.com/HlebHrysh/ghostboard-interview/releases/download/v1.4.0/Ghostboard_1.4.0_x64-setup.nsis.zip',
+                signature: 'real_win_minisig',
+              },
+              'darwin-aarch64': {
+                url: 'https://github.com/HlebHrysh/ghostboard-interview/releases/download/v1.4.0/Ghostboard_1.4.0_aarch64.app.tar.gz',
+                signature: 'real_mac_minisig',
+              },
+              'linux-x86_64': {
+                url: 'https://github.com/HlebHrysh/ghostboard-interview/releases/download/v1.4.0/Ghostboard_1.4.0_amd64.AppImage.tar.gz',
+                signature: 'real_linux_minisig',
+              },
+            },
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } }
+        )
+      ) as unknown as typeof fetch;
+
+      try {
+        const res = await GET(createReq('windows-x86_64', 'x86_64', '1.2.0'), {
+          params: Promise.resolve({ target: 'windows-x86_64', arch: 'x86_64', version: '1.2.0' }),
+        });
+        expect(res.status).toBe(200);
+        const data = (await res.json()) as UpdateManifestResponse;
+        expect(data.version).toBe('1.4.0');
+        expect(data.signature).toBe('real_win_minisig');
+        expect(data.url).toContain('.nsis.zip');
+
+        const upToDate = await GET(createReq('darwin', 'arm64', '1.4.0'), {
+          params: Promise.resolve({ target: 'darwin', arch: 'arm64', version: '1.4.0' }),
+        });
+        expect(upToDate.status).toBe(204);
+      } finally {
+        globalThis.fetch = originalFetch;
+      }
     });
   });
 });

@@ -2,9 +2,19 @@ import { NextRequest, NextResponse } from 'next/server';
 import { verifyAdminToken } from '@/lib/adminGuard';
 import { isProdSimulatorAllowed } from '@/lib/envGuard';
 
-const MAX_API_PAYLOAD_BYTES = 2 * 1024 * 1024; // 2MB
-const MAX_UPLOAD_PAYLOAD_BYTES = 10 * 1024 * 1024; // 10MB for resume/screenshot uploads
+const MAX_API_PAYLOAD_BYTES = 1 * 1024 * 1024; // 1MB
+const MAX_UPLOAD_PAYLOAD_BYTES = 15 * 1024 * 1024; // 15MB for resume/screenshot uploads
 const SESSION_TOKEN_FORMAT_REGEX = /^[a-zA-Z0-9._-]{8,256}$/;
+
+function generateRequestNonce(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  let binary = '';
+  for (let i = 0; i < bytes.length; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return btoa(binary);
+}
 
 function hasValidSessionTokenFormat(token?: string | null): boolean {
   if (!token) return false;
@@ -15,8 +25,9 @@ export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
 
   // P1-6: Enforce body size limits and HTTP smuggling protection on mutating /api/* routes
-  // Allows Transfer-Encoding: chunked (e.g. Stripe/Monobank/LemonSqueezy webhooks behind proxies)
-  // while still rejecting conflicting TE+CL headers (400) and oversized chunked bodies (413).
+  // Allows Transfer-Encoding: chunked only on webhook routes (Stripe/Monobank/LemonSqueezy)
+  // while rejecting conflicting TE+CL headers (400), chunked non-webhook without CL (411),
+  // and oversized bodies (413).
   if (pathname.startsWith('/api/')) {
     const method = req.method.toUpperCase();
     if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
@@ -26,12 +37,24 @@ export async function proxy(req: NextRequest) {
         pathname.startsWith('/api/resume') ||
         pathname.startsWith('/api/ai/parse-resume') ||
         pathname.startsWith('/api/ai/screenshot');
+      const isWebhookRoute =
+        pathname.startsWith('/api/billing/webhook') ||
+        pathname.startsWith('/api/stripe/webhook') ||
+        pathname.startsWith('/api/billing/monobank') ||
+        pathname.startsWith('/api/billing/lemonsqueezy');
       const maxLimit = isLargeUploadRoute ? MAX_UPLOAD_PAYLOAD_BYTES : MAX_API_PAYLOAD_BYTES;
 
       if (transferEncoding && transferEncoding.toLowerCase().includes('chunked') && contentLength !== null) {
         return NextResponse.json(
           { error: 'Bad Request: conflicting Transfer-Encoding and Content-Length headers' },
           { status: 400 }
+        );
+      }
+
+      if (transferEncoding && transferEncoding.toLowerCase().includes('chunked') && contentLength === null && !isWebhookRoute) {
+        return NextResponse.json(
+          { error: 'Length Required: Content-Length header is required' },
+          { status: 411 }
         );
       }
 
@@ -103,9 +126,7 @@ export async function proxy(req: NextRequest) {
 
   if (
     (pathname === '/api/billing/sandbox' || pathname.startsWith('/api/billing/sandbox/')) &&
-    process.env.NODE_ENV === 'production' &&
-    !isProdSimulatorAllowed() &&
-    process.env.BILLING_PROVIDER?.trim().toLowerCase() !== 'sandbox'
+    process.env.NODE_ENV === 'production'
   ) {
     return NextResponse.json(
       { error: 'Sandbox gateway is disabled in production' },
@@ -181,7 +202,9 @@ export async function proxy(req: NextRequest) {
     }
   }
 
-  return NextResponse.next();
+  const requestHeaders = new Headers(req.headers);
+  requestHeaders.set('x-nonce', generateRequestNonce());
+  return NextResponse.next({ request: { headers: requestHeaders } });
 }
 
 export const config = {

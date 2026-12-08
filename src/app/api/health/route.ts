@@ -1,13 +1,13 @@
+import crypto from 'crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { Redis } from '@upstash/redis';
+import { verifyAdminToken } from '@/lib/adminGuard';
 import { getCleanGeminiKey } from '@/lib/geminiApi';
 import { corsPreflight, withCors } from '@/lib/cors';
 import {
   getDbQueryTimeoutMs,
   isDbCircuitBroken,
   rawPrisma,
-  resetDbCircuitBreaker,
-  tripDbCircuitBreaker,
 } from '@/lib/serverDb';
 import { isMemoryDbAllowed } from '@/lib/envGuard';
 
@@ -15,6 +15,12 @@ export const dynamic = 'force-dynamic';
 
 let cachedHealthRedisKey = '';
 let cachedHealthRedisClient: Redis | null = null;
+
+function timingSafeEqualStrings(a: string, b: string): boolean {
+  const hashA = crypto.createHash('sha256').update(a).digest();
+  const hashB = crypto.createHash('sha256').update(b).digest();
+  return crypto.timingSafeEqual(hashA, hashB);
+}
 
 function getHealthRedisClient(url: string, token: string): Redis {
   const key = `${url}\0${token}`;
@@ -28,7 +34,7 @@ function getHealthRedisClient(url: string, token: string): Redis {
 async function checkDbConnectivity(): Promise<boolean> {
   if (!process.env.DATABASE_URL?.trim()) return false;
   if (process.env.VITEST) return !isDbCircuitBroken();
-  const probeTimeoutMs = Math.min(getDbQueryTimeoutMs(), 2500);
+  const probeTimeoutMs = Math.min(getDbQueryTimeoutMs(), 2000);
   let timer: NodeJS.Timeout | null = null;
   try {
     await Promise.race([
@@ -37,30 +43,23 @@ async function checkDbConnectivity(): Promise<boolean> {
         timer = setTimeout(() => reject(new Error('DB healthcheck timeout')), probeTimeoutMs);
       }),
     ]);
-    if (isDbCircuitBroken()) {
-      resetDbCircuitBreaker();
-    }
     return true;
   } catch {
-    if (!isDbCircuitBroken()) {
-      tripDbCircuitBreaker();
-    }
+    // Health probes never mutate the runtime DB circuit breaker
     return false;
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
 
-async function checkRedisConnectivity(redisConfigured: boolean): Promise<boolean> {
-  if (!redisConfigured) return false;
-  if (process.env.VITEST) return true;
+async function checkRedisConnectivity(): Promise<boolean> {
   const url = process.env.UPSTASH_REDIS_REST_URL?.trim();
   const token = process.env.UPSTASH_REDIS_REST_TOKEN?.trim();
-  if (url && !token) return false;
-  if (!url) return true;
+  if (!url || !token) return false;
+  if (process.env.VITEST) return true;
   let timer: NodeJS.Timeout | null = null;
   try {
-    const redis = getHealthRedisClient(url, token!);
+    const redis = getHealthRedisClient(url, token);
     await Promise.race([
       redis.ping(),
       new Promise((_, reject) => {
@@ -75,6 +74,24 @@ async function checkRedisConnectivity(redisConfigured: boolean): Promise<boolean
   }
 }
 
+async function isAuthorizedForDetailedHealth(req?: NextRequest): Promise<boolean> {
+  if (process.env.NODE_ENV !== 'production') return true;
+  if (!req) return false;
+
+  const cronSecret = process.env.CRON_SECRET?.trim();
+  const authHeader = req.headers.get('authorization');
+  if (cronSecret && authHeader && timingSafeEqualStrings(authHeader, `Bearer ${cronSecret}`)) {
+    return true;
+  }
+
+  const adminCookie = req.cookies.get('ghostboard_admin_session')?.value;
+  if (adminCookie && (await verifyAdminToken(adminCookie))) {
+    return true;
+  }
+
+  return false;
+}
+
 export async function OPTIONS(req: NextRequest) {
   return corsPreflight(req, 'GET, OPTIONS');
 }
@@ -83,31 +100,33 @@ export async function GET(req?: NextRequest) {
   const aiConfigured = Boolean(getCleanGeminiKey());
   const sttConfigured = Boolean(process.env.DEEPGRAM_API_KEY?.trim());
   const redisConfigured = Boolean(
-    process.env.UPSTASH_REDIS_REST_URL?.trim() ||
-      process.env.REDIS_URL?.trim() ||
-      process.env.KV_REST_API_URL?.trim()
+    process.env.UPSTASH_REDIS_REST_URL?.trim() &&
+      process.env.UPSTASH_REDIS_REST_TOKEN?.trim()
   );
   const timestamp = Date.now();
-  const [dbConnected, redisConnected] = await Promise.all([
+  const [dbConnected, redisConnected, detailedAuthorized] = await Promise.all([
     checkDbConnectivity(),
-    checkRedisConnectivity(redisConfigured),
+    checkRedisConnectivity(),
+    isAuthorizedForDetailedHealth(req),
   ]);
   const storageReady = dbConnected || isMemoryDbAllowed();
   const syncStoreReady = redisConnected || isMemoryDbAllowed();
   const containerReady = storageReady && syncStoreReady;
   const isHealthy = aiConfigured && sttConfigured && containerReady;
 
-  return withCors(
-    req,
-    NextResponse.json(
-      {
-        ok: isHealthy,
-        ready: containerReady,
-        status: isHealthy ? 'healthy' : 'degraded',
+  const publicBody = {
+    ok: isHealthy,
+    ready: containerReady,
+    status: isHealthy ? 'healthy' : 'degraded',
+    timestamp,
+  };
+
+  const payload = detailedAuthorized
+    ? {
+        ...publicBody,
         aiConfigured,
         sttConfigured,
         redisConfigured,
-        timestamp,
         isoTimestamp: new Date(timestamp).toISOString(),
         uptimeSeconds: Math.floor(process.uptime()),
         services: {
@@ -118,9 +137,15 @@ export async function GET(req?: NextRequest) {
           syncStore: redisConnected ? 'redis' : isMemoryDbAllowed() ? 'memory' : 'unavailable',
         },
         version: '2.0.0',
-      },
-      { status: containerReady ? 200 : 503, headers: { 'Cache-Control': 'no-store' } }
-    ),
+      }
+    : publicBody;
+
+  return withCors(
+    req,
+    NextResponse.json(payload, {
+      status: containerReady ? 200 : 503,
+      headers: { 'Cache-Control': 'no-store' },
+    }),
     'GET, OPTIONS'
   );
 }

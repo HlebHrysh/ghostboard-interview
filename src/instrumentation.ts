@@ -6,12 +6,14 @@ export async function register() {
     process.env.NEXT_PHASE !== 'phase-production-build'
   ) {
     try {
-      const { assertProductionEnv } = await import('./lib/envGuard');
+      const { assertProductionEnv, validateCriticalSecurityEnv } = await import('./lib/envGuard');
       assertProductionEnv();
+      validateCriticalSecurityEnv();
       const { assertSessionSecretValid } = await import('./lib/server/session');
       assertSessionSecretValid();
     } catch (err) {
-      console.error('[FATAL] Production server startup validation failed:', err);
+      const { logger } = await import('./lib/logger');
+      logger.error('[FATAL] Production server startup validation failed', undefined, err);
       process.exit(1);
     }
   }

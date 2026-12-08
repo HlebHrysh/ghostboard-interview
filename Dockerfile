@@ -16,6 +16,16 @@ COPY --from=deps /app/node_modules ./node_modules
 COPY . .
 COPY shared ./shared
 
+ARG NEXT_PUBLIC_APP_URL=https://ghostboard.pro
+ARG NEXT_PUBLIC_SITE_URL=https://ghostboard.pro
+ARG NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=""
+ARG NEXT_PUBLIC_QA_MODE=false
+
+ENV NEXT_PUBLIC_APP_URL=${NEXT_PUBLIC_APP_URL}
+ENV NEXT_PUBLIC_SITE_URL=${NEXT_PUBLIC_SITE_URL}
+ENV NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY=${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY}
+ENV NEXT_PUBLIC_QA_MODE=${NEXT_PUBLIC_QA_MODE}
+
 # Generate Prisma Client for PostgreSQL
 ENV DATABASE_URL="postgresql://postgres:dummy@localhost:5432/dummy?sslmode=disable"
 RUN npx prisma generate
@@ -24,7 +34,7 @@ RUN npx prisma generate
 ENV NEXT_TELEMETRY_DISABLED=1
 ENV NODE_ENV=production
 
-RUN SESSION_SECRET="build_time_placeholder_session_secret_32_chars_min" npm run build
+RUN SESSION_SECRET="a9f3c7e1b5d20846f1c3e9a7b4d60285" npm run build
 
 # 3. Production image, copy all the files and run next
 FROM base AS runner

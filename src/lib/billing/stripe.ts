@@ -32,7 +32,9 @@ export async function createStripeCheckoutSession(
   }
 
   const Stripe = (await import('stripe')).default;
-  const stripe = new Stripe(stripeKey);
+  const stripe = new Stripe(stripeKey, {
+    httpClient: Stripe.createFetchHttpClient(),
+  });
 
   // Never charge a hardcoded USD STRIPE_PRICE_* on EUR/UAH checkouts unless a
   // currency-suffixed price ID (e.g. STRIPE_PRICE_PRO_MONTHLY_EUR) is explicitly configured.
@@ -195,7 +197,9 @@ export async function issueStripeRefund(params: {
   }
 
   const Stripe = (await import('stripe')).default;
-  const stripe = new Stripe(stripeKey);
+  const stripe = new Stripe(stripeKey, {
+    httpClient: Stripe.createFetchHttpClient(),
+  });
 
   let paymentIntent = params.paymentIntentId;
   let chargeId = params.chargeId;
@@ -284,7 +288,9 @@ export async function cancelStripeSubscription(
     throw new Error('STRIPE_SECRET_KEY is not configured');
   }
   const Stripe = (await import('stripe')).default;
-  const stripe = new Stripe(stripeKey);
+  const stripe = new Stripe(stripeKey, {
+    httpClient: Stripe.createFetchHttpClient(),
+  });
   const sub = (await stripe.subscriptions.update(subscriptionId, {
     cancel_at_period_end: true,
   })) as unknown as {

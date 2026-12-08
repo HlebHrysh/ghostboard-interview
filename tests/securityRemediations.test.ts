@@ -209,12 +209,25 @@ describe('Security Audit Remediations & Zero-Trust Verifications', () => {
   });
 
   describe('Vector 4: Safe File Upload & Magic Byte Enforcement', () => {
-    it('rejects uploaded base64 file with invalid magic bytes (masquerading non-PDF)', async () => {
+    it('rejects unauthenticated resume upload with 401 before parsing, and rejects bad magic bytes with 400 when authenticated', async () => {
       const fakePdf = Buffer.from('console.log("malicious code execution attempt");').toString('base64');
+      const unauthReq = new NextRequest('http://localhost:3000/api/resume/parse', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'cf-connecting-ip': '198.51.100.40',
+        },
+        body: JSON.stringify({ fileBase64: fakePdf, fileName: 'exploit.pdf' }),
+      });
+      expect((await resumeParsePost(unauthReq)).status).toBe(401);
+
+      const testUser = await createUser(`remed_${Date.now()}@ghostboard.test`, 'Remediator', 'free');
+      const testSess = await createSession(testUser.id);
       const req = new NextRequest('http://localhost:3000/api/resume/parse', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${testSess.token}`,
           'cf-connecting-ip': '198.51.100.41',
         },
         body: JSON.stringify({ fileBase64: fakePdf, fileName: 'exploit.pdf' }),
@@ -226,12 +239,15 @@ describe('Security Audit Remediations & Zero-Trust Verifications', () => {
       expect(data.error).toMatch(/magic bytes/i);
     });
 
-    it('rejects oversized base64 file exceeding 10MB limit', async () => {
+    it('rejects oversized base64 file exceeding 10MB limit when authenticated', async () => {
+      const testUser = await createUser(`huge_${Date.now()}@ghostboard.test`, 'Huge Tester', 'free');
+      const testSess = await createSession(testUser.id);
       const hugeBase64 = 'A'.repeat(16 * 1024 * 1024);
       const req = new NextRequest('http://localhost:3000/api/resume/parse', {
         method: 'POST',
         headers: {
           'Content-Type': 'application/json',
+          Authorization: `Bearer ${testSess.token}`,
           'cf-connecting-ip': '198.51.100.42',
         },
         body: JSON.stringify({ fileBase64: hugeBase64, fileName: 'huge.pdf' }),
@@ -245,15 +261,20 @@ describe('Security Audit Remediations & Zero-Trust Verifications', () => {
   });
 
   describe('Vector 5: Client IP Resolution & Spoofing Defense', () => {
-    it('prioritizes cf-connecting-ip over spoofed x-forwarded-for header', () => {
+    it('ignores spoofed cf-connecting-ip when TRUST_CLOUDFLARE is unset and trusts it only when TRUST_CLOUDFLARE=true', () => {
       const req = new NextRequest('http://localhost:3000/api/test', {
         headers: {
           'cf-connecting-ip': '203.0.113.195',
           'x-forwarded-for': '198.51.100.1, 10.0.0.1',
         },
       });
-      const ip = getClientIp(req);
-      expect(ip).toBe('203.0.113.195');
+      vi.stubEnv('TRUST_PROXY', 'true');
+      vi.stubEnv('TRUST_CLOUDFLARE', '');
+      expect(getClientIp(req)).toBe('10.0.0.1');
+
+      vi.stubEnv('TRUST_CLOUDFLARE', 'true');
+      expect(getClientIp(req)).toBe('203.0.113.195');
+      vi.unstubAllEnvs();
     });
 
     it('extracts last trusted hop from comma-separated x-forwarded-for when CF header absent', () => {

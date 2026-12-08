@@ -8,7 +8,11 @@ const extraDevOrigins = (process.env.ALLOWED_DEV_ORIGINS || '')
 
 const nextConfig: NextConfig = {
   output: 'standalone',
+  poweredByHeader: false,
   allowedDevOrigins: ['localhost', '127.0.0.1', ...extraDevOrigins],
+  experimental: {
+    proxyClientMaxBodySize: '16mb',
+  },
   async headers() {
     const scriptSrcDirectives = [
       "'self'",
@@ -23,6 +27,8 @@ const nextConfig: NextConfig = {
         ? ['ws://localhost:*', 'ws://127.0.0.1:*', 'wss://localhost:*', 'wss://127.0.0.1:*']
         : []),
       'https://api.stripe.com',
+      'https://api.lemonsqueezy.com',
+      'https://api.monobank.ua',
       'https://generativelanguage.googleapis.com',
       'https://api.deepgram.com',
       'wss://api.deepgram.com',
@@ -45,10 +51,19 @@ const nextConfig: NextConfig = {
         key: 'Referrer-Policy',
         value: 'strict-origin-when-cross-origin',
       },
+      // Cross-origin opener / resource isolation (API allows desktop/extension cross-origin override below)
+      {
+        key: 'Cross-Origin-Opener-Policy',
+        value: 'same-origin-allow-popups',
+      },
+      {
+        key: 'Cross-Origin-Resource-Policy',
+        value: 'same-origin',
+      },
       // Restrict permissions: allow mic + display-capture only from self
       {
         key: 'Permissions-Policy',
-        value: 'microphone=(self), display-capture=(self), camera=(), geolocation=(), payment=(self "https://js.stripe.com")',
+        value: 'microphone=(self), display-capture=(self), camera=(), geolocation=(), payment=(self "https://js.stripe.com" "https://app.lemonsqueezy.com")',
       },
       // Block DNS prefetching to prevent data leakage
       {
@@ -61,7 +76,7 @@ const nextConfig: NextConfig = {
         value: 'none',
       },
       // Content Security Policy
-      // Allows: self, Stripe (payments), Gemini/Google APIs, Deepgram, Google Fonts
+      // Allows: self, Stripe/LemonSqueezy, Gemini/Google APIs, Deepgram, Google Fonts
       // Includes 'unsafe-eval' only in development for React 19 debugging & hot reload
       {
         key: 'Content-Security-Policy',
@@ -81,8 +96,8 @@ const nextConfig: NextConfig = {
           "worker-src 'self' blob:",
           // Connections: self + WebSockets (HMR dev only / Deepgram) + APIs
           `connect-src ${connectSrcDirectives}`,
-          // Frames: Stripe requires iframe for payment elements
-          "frame-src 'self' https://js.stripe.com https://hooks.stripe.com",
+          // Frames: Stripe & LemonSqueezy checkout overlays
+          "frame-src 'self' https://js.stripe.com https://hooks.stripe.com https://app.lemonsqueezy.com",
           // Ancestors: restrict clickjacking in CSP level 2/3 browsers
           "frame-ancestors 'self'",
           // Objects: block all plugin-based content
@@ -108,6 +123,15 @@ const nextConfig: NextConfig = {
       {
         source: '/(.*)',
         headers: headersList,
+      },
+      {
+        source: '/api/:path*',
+        headers: [
+          {
+            key: 'Cross-Origin-Resource-Policy',
+            value: 'cross-origin',
+          },
+        ],
       },
     ];
   },

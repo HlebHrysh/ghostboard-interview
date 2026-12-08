@@ -282,19 +282,28 @@ describe('Sprint 2 Security & DoS Hardening Suite', () => {
       expect(data.services.deepgramStt).toBe('missing_key');
     });
 
-    it('returns status 503 when core storage is unavailable in production', async () => {
+    it('returns minimal status 503 publicly and full service details when authorized with CRON_SECRET in production', async () => {
       vi.stubEnv('NODE_ENV', 'production');
       vi.stubEnv('ALLOW_MEMORY_DB', 'false');
       vi.stubEnv('DATABASE_URL', '');
       vi.stubEnv('UPSTASH_REDIS_REST_URL', '');
+      vi.stubEnv('CRON_SECRET', 'health_cron_secret_32_characters_ok');
 
-      const res = await healthGet();
-      expect(res.status).toBe(503);
-      const data = await res.json();
-      expect(data.ok).toBe(false);
-      expect(data.ready).toBe(false);
-      expect(data.status).toBe('degraded');
-      expect(data.services.storage).toBe('unavailable');
+      const publicRes = await healthGet();
+      expect(publicRes.status).toBe(503);
+      const publicData = await publicRes.json();
+      expect(publicData.ok).toBe(false);
+      expect(publicData.ready).toBe(false);
+      expect(publicData.status).toBe('degraded');
+      expect(publicData.services).toBeUndefined();
+
+      const authReq = new NextRequest('http://localhost:3000/api/health', {
+        headers: { authorization: 'Bearer health_cron_secret_32_characters_ok' },
+      });
+      const authRes = await healthGet(authReq);
+      expect(authRes.status).toBe(503);
+      const authData = await authRes.json();
+      expect(authData.services.storage).toBe('unavailable');
     });
 
     it('returns status 503 when DATABASE_URL is configured but DB circuit breaker is active in production', async () => {
@@ -303,10 +312,15 @@ describe('Sprint 2 Security & DoS Hardening Suite', () => {
       vi.stubEnv('DATABASE_URL', 'postgresql://example:5432/db');
       vi.stubEnv('UPSTASH_REDIS_REST_URL', 'https://example.upstash.io');
       vi.stubEnv('UPSTASH_REDIS_REST_TOKEN', 'token');
+      vi.stubEnv('CRON_SECRET', 'health_cron_secret_32_characters_ok');
       tripDbCircuitBreaker(5000);
 
       try {
-        const res = await healthGet();
+        const res = await healthGet(
+          new NextRequest('http://localhost:3000/api/health', {
+            headers: { authorization: 'Bearer health_cron_secret_32_characters_ok' },
+          })
+        );
         expect(res.status).toBe(503);
         const data = await res.json();
         expect(data.ok).toBe(false);

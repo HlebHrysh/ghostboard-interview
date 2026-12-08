@@ -153,9 +153,9 @@ describe('Task 3: Full Multilingualism & Bilingual Prompter Mode', () => {
 });
 
 describe('Task 4: Sub-250ms TTFT (Time to First Token Speed)', () => {
-  it('specifies thinkingBudget: 0 in fast streaming configuration', () => {
+  it('specifies thinkingLevel: low in fast streaming configuration', () => {
     const config = getFastStreamingGenerationConfig(850);
-    expect((config.thinkingConfig as any)?.thinkingBudget).toBe(0);
+    expect((config.thinkingConfig as { thinkingLevel?: string } | undefined)?.thinkingLevel).toBe('low');
     expect(config.maxOutputTokens).toBe(850);
     expect(config.temperature).toBe(0.25);
   });

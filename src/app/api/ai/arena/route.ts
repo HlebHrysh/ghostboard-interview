@@ -139,9 +139,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Забагато запитів. Будь ласка, зачекайте хвилину.' }, { status: 429 });
     }
 
-    const token =
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+    const token = extractSessionToken(req);
 
     const user = token ? await getSessionUser(token) : null;
 

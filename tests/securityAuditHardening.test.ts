@@ -47,6 +47,13 @@ import { GET as adminUsersGet } from '@/app/api/admin/users/route';
 import { GET as adminUserByIdGet } from '@/app/api/admin/users/[id]/route';
 import { POST as adminAuthPost } from '@/app/api/admin/auth/route';
 import { POST as stripeConfigPost } from '@/app/api/stripe/config/route';
+import { POST as forgotPasswordPost } from '@/app/api/auth/forgot-password/route';
+import { POST as resetPasswordPost } from '@/app/api/auth/reset-password/route';
+import { DELETE as accountDelete } from '@/app/api/auth/account/route';
+import { GET as notificationsGet, POST as notificationsPost } from '@/app/api/profile/notifications/route';
+import { POST as funnelPost } from '@/app/api/analytics/funnel/route';
+import { verifyPassword } from '@/lib/serverDb';
+import { consumeOneTimeCode, issueOneTimeCode } from '@/lib/oneTimeCodeStore';
 
 const ORIGINAL_ENV = { ...process.env };
 let ipSeq = 10;
@@ -329,8 +336,8 @@ describe('Pre-Production Security Audit Hardening Suite', () => {
       expect(res.status).toBe(401);
     });
 
-    it('resume/parse rejects bad magic bytes with 400 and unauthenticated valid %PDF- with 401', async () => {
-      const badPdfReq = new NextRequest('http://localhost:3000/api/resume/parse', {
+    it('resume/parse rejects unauthenticated requests with 401 before body parsing and rejects authenticated bad magic bytes with 400', async () => {
+      const badPdfUnauthReq = new NextRequest('http://localhost:3000/api/resume/parse', {
         method: 'POST',
         headers: {
           'content-type': 'application/json',
@@ -340,7 +347,7 @@ describe('Pre-Production Security Audit Hardening Suite', () => {
           fileBase64: Buffer.from('not-a-pdf').toString('base64'),
         }),
       });
-      expect((await resumeParsePost(badPdfReq)).status).toBe(400);
+      expect((await resumeParsePost(badPdfUnauthReq)).status).toBe(401);
 
       const validPdfNoAuthReq = new NextRequest('http://localhost:3000/api/resume/parse', {
         method: 'POST',
@@ -353,6 +360,21 @@ describe('Pre-Production Security Audit Hardening Suite', () => {
         }),
       });
       expect((await resumeParsePost(validPdfNoAuthReq)).status).toBe(401);
+
+      const authedUser = await createUser(`resume_${Date.now()}@ghostboard.test`, 'Resume User', 'free');
+      const authedSess = await createSession(authedUser.id);
+      const badPdfAuthedReq = new NextRequest('http://localhost:3000/api/resume/parse', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          authorization: `Bearer ${authedSess.token}`,
+          'cf-connecting-ip': nextSyntheticIp(),
+        },
+        body: JSON.stringify({
+          fileBase64: Buffer.from('not-a-pdf').toString('base64'),
+        }),
+      });
+      expect((await resumeParsePost(badPdfAuthedReq)).status).toBe(400);
     });
 
     it('ai/deepgram blocks ?demo=1 authentication bypass in production', async () => {
@@ -530,6 +552,47 @@ describe('Pre-Production Security Audit Hardening Suite', () => {
       expect(validateOAuthState(tamperedReq, state, 'google').valid).toBe(false);
     });
 
+    it('blocks OAuth pre-account takeover when unverified password account already exists', async () => {
+      vi.stubEnv('GOOGLE_CLIENT_ID', 'test_google_id');
+      vi.stubEnv('GOOGLE_CLIENT_SECRET', 'test_google_secret');
+      const { GET: googleCallbackGet } = await import('@/app/api/auth/oauth/google/callback/route');
+
+      const victimEmail = `preato_${Date.now()}@ghostboard.test`;
+      const existing = await createUser(victimEmail, 'Victim User', 'free');
+      await setUserPassword(existing.id, 'VictimStrongPass123!');
+
+      const { state, setCookie } = createOAuthState('google', '/interview');
+      const tmpRes = NextResponse.json({ ok: true });
+      setCookie(tmpRes);
+      const signedCookie = tmpRes.cookies.get('ghostboard_oauth_session')?.value;
+
+      vi.stubGlobal(
+        'fetch',
+        vi.fn(async (url: string | URL | Request) => {
+          const s = String(url);
+          if (s.includes('oauth2.googleapis.com/token')) {
+            return new Response(JSON.stringify({ access_token: 'mock_tok' }), { status: 200 });
+          }
+          if (s.includes('googleapis.com/oauth2/v3/userinfo')) {
+            return new Response(
+              JSON.stringify({ email: victimEmail, email_verified: true, name: 'Attacker' }),
+              { status: 200 }
+            );
+          }
+          return new Response('{}', { status: 404 });
+        })
+      );
+
+      const cbReq = new NextRequest(
+        `http://localhost:3000/api/auth/oauth/google/callback?code=abc&state=${encodeURIComponent(state)}`,
+        { headers: { cookie: `ghostboard_oauth_session=${signedCookie}`, 'cf-connecting-ip': nextSyntheticIp() } }
+      );
+      const cbRes = await googleCallbackGet(cbReq);
+      expect(cbRes.status).toBe(307);
+      const loc = cbRes.headers.get('location') || '';
+      expect(loc).toContain('error=account_exists_password');
+    });
+
     it('hardens Stripe and Sandbox webhook processing against spoofing, unpaid sessions, and replay', async () => {
       const secret = 'whsec_test_audit_secret_123456';
       vi.stubEnv('STRIPE_WEBHOOK_SECRET', secret);
@@ -701,6 +764,146 @@ describe('Pre-Production Security Audit Hardening Suite', () => {
         body: JSON.stringify({ webhookSecret: 'sk_wrong_type' }),
       });
       expect((await stripeConfigPost(badWhReq)).status).toBe(400);
+    });
+  });
+
+  describe('6. Password Reset, GDPR Account Deletion, Notifications & CRO Funnel Contracts', () => {
+    it('supports forgot-password and single-use reset-password with session revocation', async () => {
+      const email = `reset_${Date.now()}@ghostboard.test`;
+      const user = await createUser(email, 'Reset Candidate', 'free');
+      await setUserPassword(user.id, 'OldPassword123!');
+      const oldSession = await createSession(user.id);
+
+      const forgotReq = new NextRequest('http://localhost:3000/api/auth/forgot-password', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          host: 'localhost:3000',
+          origin: 'http://localhost:3000',
+          'cf-connecting-ip': nextSyntheticIp(),
+        },
+        body: JSON.stringify({ email }),
+      });
+      const forgotRes = await forgotPasswordPost(forgotReq);
+      expect(forgotRes.status).toBe(200);
+
+      // Unknown emails also return uniform 200 (no enumeration)
+      const unknownForgotReq = new NextRequest('http://localhost:3000/api/auth/forgot-password', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          host: 'localhost:3000',
+          origin: 'http://localhost:3000',
+          'cf-connecting-ip': nextSyntheticIp(),
+        },
+        body: JSON.stringify({ email: 'nonexistent-user@ghostboard.test' }),
+      });
+      expect((await forgotPasswordPost(unknownForgotReq)).status).toBe(200);
+
+      const { code: resetToken } = await issueOneTimeCode(
+        'password_reset',
+        { userId: user.id, email: user.email },
+        1800
+      );
+
+      const resetReq = new NextRequest('http://localhost:3000/api/auth/reset-password', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          host: 'localhost:3000',
+          origin: 'http://localhost:3000',
+          'cf-connecting-ip': nextSyntheticIp(),
+        },
+        body: JSON.stringify({ token: resetToken, password: 'BrandNewStrongPassword9!' }),
+      });
+      const resetRes = await resetPasswordPost(resetReq);
+      expect(resetRes.status).toBe(200);
+
+      const refreshed = await getUserById(user.id);
+      expect(refreshed?.emailVerified).toBe(true);
+      expect(await verifyPassword('BrandNewStrongPassword9!', refreshed?.passwordHash)).toBe(true);
+      expect(await consumeOneTimeCode('password_reset', resetToken)).toBeNull();
+
+      // Old session revoked after password reset
+      const oldMeReq = new NextRequest('http://localhost:3000/api/profile/notifications', {
+        headers: { authorization: `Bearer ${oldSession.token}` },
+      });
+      expect((await notificationsGet(oldMeReq)).status).toBe(401);
+    });
+
+    it('updates marketingOptOut and GDPR-deletes user account cleanly', async () => {
+      const user = await createUser(`gdpr_${Date.now()}@ghostboard.test`, 'GDPR User', 'pro');
+      const session = await createSession(user.id);
+
+      const postOptOut = new NextRequest('http://localhost:3000/api/profile/notifications', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          host: 'localhost:3000',
+          origin: 'http://localhost:3000',
+          authorization: `Bearer ${session.token}`,
+          'cf-connecting-ip': nextSyntheticIp(),
+        },
+        body: JSON.stringify({ marketingOptOut: true }),
+      });
+      const postRes = await notificationsPost(postOptOut);
+      expect(postRes.status).toBe(200);
+      expect((await postRes.json()).marketingOptOut).toBe(true);
+
+      const getOptOut = new NextRequest('http://localhost:3000/api/profile/notifications', {
+        headers: { authorization: `Bearer ${session.token}` },
+      });
+      const getRes = await notificationsGet(getOptOut);
+      expect(getRes.status).toBe(200);
+      expect((await getRes.json()).marketingOptOut).toBe(true);
+
+      const delReq = new NextRequest('http://localhost:3000/api/auth/account', {
+        method: 'DELETE',
+        headers: {
+          host: 'localhost:3000',
+          origin: 'http://localhost:3000',
+          authorization: `Bearer ${session.token}`,
+          'cf-connecting-ip': nextSyntheticIp(),
+        },
+      });
+      const delRes = await accountDelete(delReq);
+      expect(delRes.status).toBe(200);
+      expect((await delRes.json()).deleted).toBe(true);
+      expect(await getUserById(user.id)).toBeNull();
+    });
+
+    it('validates CRO funnel analytics events on POST /api/analytics/funnel', async () => {
+      const validReq = new NextRequest('http://localhost:3000/api/analytics/funnel', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': nextSyntheticIp(),
+        },
+        body: JSON.stringify({ eventName: 'pricing_plan_selected', plan: 'pro_annual', locale: 'en' }),
+      });
+      const validRes = await funnelPost(validReq);
+      expect(validRes.status).toBe(202);
+      expect((await validRes.json()).accepted).toBe(true);
+
+      const badEventReq = new NextRequest('http://localhost:3000/api/analytics/funnel', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': nextSyntheticIp(),
+        },
+        body: JSON.stringify({ eventName: 'unlisted_event' }),
+      });
+      expect((await funnelPost(badEventReq)).status).toBe(400);
+
+      const oversizedReq = new NextRequest('http://localhost:3000/api/analytics/funnel', {
+        method: 'POST',
+        headers: {
+          'content-type': 'application/json',
+          'cf-connecting-ip': nextSyntheticIp(),
+        },
+        body: JSON.stringify({ eventName: 'pricing_plan_selected', url: 'x'.repeat(3000) }),
+      });
+      expect((await funnelPost(oversizedReq)).status).toBe(413);
     });
   });
 });

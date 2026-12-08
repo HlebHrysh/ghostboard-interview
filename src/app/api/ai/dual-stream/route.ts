@@ -3,19 +3,14 @@ import { z } from 'zod';
 import { consumeUserTrialQuestion, getSessionUser, DbUser } from '@/lib/serverDb';
 import { logger } from '@/lib/logger';
 import {
-  FLASH_MODELS,
   getCleanGeminiKey,
   getCleanGroqKey,
-  modelsRejectingThinking,
-  getPrioritizedModels,
-  recordModelSuccess,
-  recordModelFailure,
   runHedgedStreamRace,
   iterateHedgedStreamChunks,
 } from '@/lib/geminiApi';
 import { normalizeTechnicalSpeech } from '@/lib/techSpeechNormalizer';
 import { checkKeyRateLimit, checkRateLimit, getSafeCorsHeaders, validateOrigin, validateStrictSameOrigin } from '@/lib/rateLimit';
-import { resolveEffectivePlan } from '@/lib/devGuard';
+import { extractSessionToken, resolveEffectivePlan } from '@/lib/devGuard';
 import { FREE_TRIAL_QUESTIONS } from '@/lib/plans';
 import {
   buildGhostboardSystemPrompt,
@@ -143,18 +138,25 @@ export async function POST(req: NextRequest) {
   );
 
   try {
-    if (!validateOrigin(req)) {
+    const origin = req.headers.get('origin');
+    const referer = req.headers.get('referer');
+    const secFetchSite = req.headers.get('sec-fetch-site');
+    const hasExplicitOrigin = Boolean(origin || referer || secFetchSite === 'cross-site');
+    if (hasExplicitOrigin && !validateOrigin(req)) {
       return NextResponse.json({ error: 'Origin mismatch' }, { status: 403, headers: corsHeaders });
     }
 
-    const token =
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+    const token = extractSessionToken(req) ?? undefined;
+    if (process.env.NODE_ENV === 'production' && !token) {
+      return NextResponse.json(
+        { error: 'Unauthorized. Please sign in to access Dual-Stream Copilot.', code: 'AUTH_REQUIRED' },
+        { status: 401, headers: corsHeaders }
+      );
+    }
 
-    const isDesktopClient =
-      req.headers.get('x-ghostboard-client') === 'desktop-app' ||
-      req.headers.get('origin')?.startsWith('tauri://') ||
-      req.headers.get('origin')?.includes('tauri.localhost');
+    if (!validateOrigin(req)) {
+      return NextResponse.json({ error: 'Origin mismatch' }, { status: 403, headers: corsHeaders });
+    }
 
     const isDev = process.env.NODE_ENV !== 'production';
     const clientHeader = req.headers.get('x-ghostboard-client');
@@ -439,9 +441,24 @@ export async function POST(req: NextRequest) {
     const shouldChargeTrialQuestion =
       !isPro &&
       user.id !== 'demo-guest-user' &&
-      (patchSlot === 'full' || patchSlot === 'rest_after_hook') &&
+      (patchSlot === 'full' ||
+        patchSlot === 'speculative_hook' ||
+        (patchSlot === 'rest_after_hook' && !preGeneratedHook)) &&
       !isContinuationExplicit &&
       !parseResult.data.previousQuestion;
+
+    if (shouldChargeTrialQuestion) {
+      const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+      if (!trial.allowed) {
+        return NextResponse.json(
+          {
+            error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Please upgrade to an Emergency Pass or Pro Plan.`,
+            code: 'TRIAL_LIMIT_REACHED',
+          },
+          { status: 403, headers: corsHeaders }
+        );
+      }
+    }
 
     const encoder = new TextEncoder();
 
@@ -609,17 +626,6 @@ export async function POST(req: NextRequest) {
         // Parse structured output phases
         const totalDurationMs = Date.now() - requestStartTime;
         const ttftMs = firstTokenTimestamp ? firstTokenTimestamp - requestStartTime : totalDurationMs;
-
-        // Atomically charge ONE trial question only on genuinely new non-<<<IGNORE>>> answers
-        if (
-          shouldChargeTrialQuestion &&
-          fullGeneratedText.trim().length > 0 &&
-          !fullGeneratedText.includes('<<<IGNORE>>>')
-        ) {
-          await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS).catch((err) => {
-            log.warn('[dual-stream] Failed to consume trial question', { userId: user.id }, err);
-          });
-        }
 
         const structured = parseStructuredGhostboardOutput(fullGeneratedText);
 

@@ -3,6 +3,9 @@ import fs from 'fs';
 import path from 'path';
 import { validateOrigin } from '@/lib/rateLimit';
 import { requireAdmin } from '@/lib/adminGuard';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'stripeConfig' });
 
 function updateEnvFile(keyName: string, value: string) {
   try {
@@ -25,7 +28,7 @@ function updateEnvFile(keyName: string, value: string) {
     }
     fs.writeFileSync(envPath, newLines.join('\n') + '\n', 'utf8');
   } catch (err: unknown) {
-    console.warn(`[updateEnvFile] Could not persist to .env.local (${(err as { message?: string })?.message}). Running in-memory.`);
+    log.warn('Could not persist setting to .env.local; running in-memory', { keyName }, err);
   }
   process.env[keyName] = value;
 }

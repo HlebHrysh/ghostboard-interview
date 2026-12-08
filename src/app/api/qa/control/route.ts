@@ -17,6 +17,9 @@ import { getCleanGeminiKey, FLASH_MODELS } from '@/lib/geminiApi';
 import { checkRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
 import { sanitizeAdminUser, verifyAdminToken } from '@/lib/adminGuard';
 import { extractSessionToken, hasDeveloperAccess } from '@/lib/devGuard';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'qaControl' });
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -426,9 +429,9 @@ export async function POST(req: NextRequest) {
         );
     }
   } catch (err: unknown) {
-    console.error('[/api/qa/control] Error:', err);
+    log.error('QA control mutation failed', undefined, err);
     return NextResponse.json(
-      { error: (err as { message?: string })?.message || 'QA mutation failed' },
+      { error: 'QA mutation failed' },
       { status: 500 }
     );
   }

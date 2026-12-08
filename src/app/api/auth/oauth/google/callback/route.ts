@@ -2,10 +2,11 @@ import { NextRequest, NextResponse } from 'next/server';
 import { isSafeDesktopRedirectUri } from '@/lib/redirectSafety';
 import { issueOneTimeCode } from '@/lib/oneTimeCodeStore';
 import { getAppBaseUrl, validateOAuthState, clearOAuthCookie, sanitizeRelativeRedirectPath } from '@/lib/oauth';
-import { findOrCreateUser, createSession } from '@/lib/serverDb';
-import { bindDesktopHandshake } from '@/lib/desktopHandshakeStore';
+import { getUserByEmail, createUser, updateUser, createSession } from '@/lib/serverDb';
 import { checkRateLimit } from '@/lib/rateLimit';
+import { logger } from '@/lib/logger';
 
+const log = logger.child({ component: 'googleOAuthCallback' });
 export const dynamic = 'force-dynamic';
 
 export async function GET(req: NextRequest) {
@@ -68,7 +69,7 @@ export async function GET(req: NextRequest) {
 
     if (!tokenRes.ok) {
       const errText = await tokenRes.text();
-      console.error('[Google OAuth Token Error]', errText);
+      log.error('Google OAuth token exchange failed', { status: tokenRes.status, detail: errText.slice(0, 200) });
       const redirectUrl = new URL('/auth/login', baseUrl);
       redirectUrl.searchParams.set('error', 'token_exchange_failed');
       redirectUrl.searchParams.set('provider', 'Google');
@@ -85,7 +86,8 @@ export async function GET(req: NextRequest) {
     });
 
     if (!userRes.ok) {
-      console.error('[Google OAuth UserInfo Error]', await userRes.text());
+      const errBody = await userRes.text();
+      log.error('Google OAuth userinfo fetch failed', { status: userRes.status, detail: errBody.slice(0, 200) });
       const redirectUrl = new URL('/auth/login', baseUrl);
       redirectUrl.searchParams.set('error', 'profile_fetch_failed');
       redirectUrl.searchParams.set('provider', 'Google');
@@ -112,9 +114,24 @@ export async function GET(req: NextRequest) {
       return res;
     }
 
-    // 3. Find or register user in database
+    // 3. Pre-ATO guard & user lookup/provisioning
     const assignedRole = payload.role || 'Full-Stack Software Engineer';
-    const user = await findOrCreateUser(email, name, assignedRole);
+    let user = await getUserByEmail(email);
+
+    if (user && user.passwordHash && !user.emailVerified) {
+      const redirectUrl = new URL('/auth/login', baseUrl);
+      redirectUrl.searchParams.set('error', 'account_exists_password');
+      redirectUrl.searchParams.set('provider', 'Google');
+      const res = NextResponse.redirect(redirectUrl);
+      clearOAuthCookie(res);
+      return res;
+    }
+
+    if (!user) {
+      user = await createUser(email, name, 'free', assignedRole, { emailVerified: true });
+    } else if (!user.emailVerified && !user.passwordHash) {
+      user = (await updateUser(user.id, { emailVerified: true })) ?? user;
+    }
 
     if (user.isBanned) {
       const redirectUrl = new URL('/auth/login', baseUrl);
@@ -129,22 +146,23 @@ export async function GET(req: NextRequest) {
     const isDesktop = payload.client === 'desktop';
     const session = await createSession(user.id, isDesktop ? 'desktop' : 'web');
 
-    // 4.1 Bind desktop handshake if initiated from desktop app
+    // 4.1 Explicit consent flow for desktop handshake (never auto-bind in GET OAuth callback)
     if (payload.handshake) {
-      try {
-        await bindDesktopHandshake(payload.handshake, {
-          token: session.token,
-          user: {
-            id: user.id,
-            email: user.email,
-            name: user.name ?? null,
-            plan: user.plan,
-            role: user.role ?? null,
-          },
-        });
-      } catch (bindErr) {
-        console.warn('[Google OAuth Callback] Failed to bind handshake:', bindErr);
-      }
+      const consentUrl = new URL('/auth/login', baseUrl);
+      consentUrl.searchParams.set('handshake', payload.handshake);
+      consentUrl.searchParams.set('client', 'desktop');
+      consentUrl.searchParams.set('from', sanitizeRelativeRedirectPath(payload.destination, '/interview'));
+
+      const response = NextResponse.redirect(consentUrl);
+      response.cookies.set('ghostboard_session', session.token, {
+        httpOnly: true,
+        secure: process.env.NODE_ENV === 'production',
+        sameSite: 'lax',
+        maxAge: 30 * 24 * 60 * 60,
+        path: '/',
+      });
+      clearOAuthCookie(response);
+      return response;
     }
 
     // 5. Successful redirect (Desktop loopback or Web destination)
@@ -170,8 +188,8 @@ export async function GET(req: NextRequest) {
           clearOAuthCookie(response);
           return response;
         }
-      } catch (e) {
-        console.warn('[Google OAuth Callback] Invalid desktop redirectUri:', payload.redirectUri);
+      } catch {
+        log.warn('Invalid desktop redirectUri in Google OAuth callback', { redirectUri: payload.redirectUri });
       }
     }
 
@@ -192,7 +210,7 @@ export async function GET(req: NextRequest) {
     clearOAuthCookie(response);
     return response;
   } catch (err: unknown) {
-    console.error('[Google OAuth Callback Exception]', err);
+    log.error('Google OAuth callback exception', undefined, err);
     const redirectUrl = new URL('/auth/login', baseUrl);
     redirectUrl.searchParams.set('error', 'server_error');
     redirectUrl.searchParams.set('provider', 'Google');

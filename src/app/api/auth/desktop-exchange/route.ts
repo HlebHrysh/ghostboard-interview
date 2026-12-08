@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { consumeOneTimeCode, isWellFormedOneTimeCode } from '@/lib/oneTimeCodeStore';
 import { checkRateLimit, getSafeCorsHeaders } from '@/lib/rateLimit';
 import { getSessionUser } from '@/lib/serverDb';
+import { logger } from '@/lib/logger';
+
+const log = logger.child({ component: 'desktopExchange' });
 
 export const dynamic = 'force-dynamic';
 
@@ -65,7 +68,7 @@ export async function POST(req: NextRequest) {
       { headers }
     );
   } catch (err) {
-    console.error('[/api/auth/desktop-exchange] Error:', err);
+    log.error('Desktop code exchange error', undefined, err);
     return NextResponse.json({ error: 'Internal Server Error' }, { status: 500, headers });
   }
 }

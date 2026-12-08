@@ -13,6 +13,11 @@ services:
     build:
       context: .
       dockerfile: Dockerfile
+      args:
+        NEXT_PUBLIC_APP_URL: ${NEXT_PUBLIC_APP_URL:-http://localhost:3001}
+        NEXT_PUBLIC_SITE_URL: ${NEXT_PUBLIC_SITE_URL:-http://localhost:3001}
+        NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY: ${NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY:-}
+        NEXT_PUBLIC_QA_MODE: ${NEXT_PUBLIC_QA_MODE:-false}
     image: ghostboard-web:local
     restart: unless-stopped
     ports:
@@ -29,7 +34,7 @@ services:
       UPSTASH_REDIS_REST_TOKEN: ${LOCAL_REDIS_REST_TOKEN:-ghostboard_local_token}
       ENABLE_PROD_SIMULATOR: ${ENABLE_PROD_SIMULATOR:-false}
       ALLOW_MEMORY_DB: "false"
-      SESSION_SECRET: ${SESSION_SECRET:-ghostboard_local_compose_session_secret_change_in_prod_32chars}
+      SESSION_SECRET: ${SESSION_SECRET:?Set SESSION_SECRET (>=32 random chars) in .env}
     security_opt:
       - no-new-privileges:true
     depends_on:

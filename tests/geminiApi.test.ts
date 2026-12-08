@@ -9,7 +9,7 @@ describe("geminiApi helper", () => {
     expect(FLASH_MODELS).not.toContain("gemini-2.5-flash");
     expect(FLASH_MODELS).not.toContain("gemini-2.0-flash");
     expect(FLASH_MODELS).toContain("gemini-flash-latest");
-    expect(HEDGE_STAGGER_MS).toBe(550);
+    expect(HEDGE_STAGGER_MS).toBe(900);
 
     expect(PRO_MODELS.length).toBeGreaterThanOrEqual(2);
     expect(PRO_MODELS[0]).toBe("gemini-3.8-flash");
@@ -230,7 +230,7 @@ describe("geminiApi helper", () => {
       expect(result.text).toBe("Retried without thinkingConfig");
       expect(isModelCircuitBroken("gemini-3.8-flash")).toBe(false);
       expect(bodies.length).toBe(2);
-      expect((bodies[0].generationConfig as Record<string, unknown>)?.thinkingConfig).toEqual({ thinkingBudget: 0 });
+      expect((bodies[0].generationConfig as Record<string, unknown>)?.thinkingConfig).toEqual({ thinkingLevel: "low" });
       expect((bodies[1].generationConfig as Record<string, unknown>)?.thinkingConfig).toBeUndefined();
 
       resetModelHealth();

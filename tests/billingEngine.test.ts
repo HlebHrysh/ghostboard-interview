@@ -16,6 +16,7 @@ import {
 import { POST as adminRevenuePost, GET as adminRevenueGet } from '@/app/api/admin/revenue/route';
 import { POST as billingCheckoutPost } from '@/app/api/billing/checkout/route';
 import { POST as billingPortalPost } from '@/app/api/billing/portal/route';
+import { POST as billingCancelPost } from '@/app/api/billing/cancel/route';
 import { POST as sandboxConfirmPost } from '@/app/api/billing/sandbox/confirm/route';
 import { GET as billingStatusGet } from '@/app/api/billing/status/route';
 import { POST as billingWebhookPost } from '@/app/api/billing/webhook/route';
@@ -25,6 +26,7 @@ import {
   createSession,
   createUser,
   getSessionUser,
+  getUserById,
   resetDbCircuitBreaker,
   tripDbCircuitBreaker,
 } from '@/lib/serverDb';
@@ -82,9 +84,9 @@ describe('Ghostboard Modular Multi-Provider Billing Engine', () => {
     process.env.BILLING_PROVIDER = 'lemonsqueezy';
     expect(selectBillingProvider()).toBe('lemonsqueezy');
 
-    expect(BILLING_PLANS.pro_annual.discountPercent).toBe(20);
-    expect(BILLING_PLANS.pro_annual.amountsMinor.USD).toBe(14400);
-    expect(BILLING_PLANS.pro_annual.amountsMinor.UAH).toBe(574800);
+    expect(BILLING_PLANS.pro_annual.discountPercent).toBe(43);
+    expect(BILLING_PLANS.pro_annual.amountsMinor.USD).toBe(19900);
+    expect(BILLING_PLANS.pro_annual.amountsMinor.UAH).toBe(699000);
   });
 
   it('creates Monobank acquiring invoice with UAH/USD currency and card tokenization for Pro', async () => {
@@ -124,7 +126,7 @@ describe('Ghostboard Modular Multi-Provider Billing Engine', () => {
     }
     expect(capturedBody).not.toBeNull();
     expect(capturedBody!['ccy']).toBe(980);
-    expect(capturedBody!['amount']).toBe(574800);
+    expect(capturedBody!['amount']).toBe(699000);
     expect(capturedBody!['saveCardData']).toMatchObject({ saveCard: true });
     expect(capturedBody!['webHookUrl']).toBe(
       'https://ghostboard.pro/api/billing/webhook?provider=monobank',
@@ -686,5 +688,163 @@ describe('Ghostboard Modular Multi-Provider Billing Engine', () => {
     expect(portalRes.status).toBe(200);
     const portalJson = await portalRes.json();
     expect(portalJson.url).toBe('https://billing.ghostboard.ai/pricing?manage=subscription');
+  });
+
+  it('denies sandbox fallback in NODE_ENV=production with 503 ENV_CONFIG_ERROR and selects providers by currency', async () => {
+    const user = await createUser(`prod_bill_${Date.now()}@ghostboard.test`, 'Prod User', 'free');
+    const session = await createSession(user.id);
+
+    vi.stubEnv('NODE_ENV', 'production');
+    vi.stubEnv('ALLOW_MEMORY_DB', 'true');
+    delete process.env.BILLING_PROVIDER;
+    delete process.env.STRIPE_SECRET_KEY;
+    delete process.env.MONOBANK_TOKEN;
+    delete process.env.LEMONSQUEEZY_API_KEY;
+
+    expect(() => selectBillingProvider()).toThrow();
+
+    const checkoutReq = new NextRequest('https://ghostboard.pro/api/billing/checkout', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        host: 'ghostboard.pro',
+        origin: 'https://ghostboard.pro',
+        Authorization: `Bearer ${session.token}`,
+        'cf-connecting-ip': '198.51.100.88',
+      },
+      body: JSON.stringify({ planId: 'sprint_7d', currency: 'USD' }),
+    });
+    const res = await billingCheckoutPost(checkoutReq);
+    expect(res.status).toBe(503);
+    expect((await res.json()).code).toBe('ENV_CONFIG_ERROR');
+
+    // Currency-aware priority when multiple real providers are configured
+    process.env.STRIPE_SECRET_KEY = 'sk_test_currency_check';
+    process.env.MONOBANK_TOKEN = 'mono_currency_check';
+    expect(selectBillingProvider(undefined, 'UAH')).toBe('monobank');
+    expect(selectBillingProvider(undefined, 'USD')).toBe('stripe');
+    expect(selectBillingProvider(undefined, 'EUR')).toBe('stripe');
+  });
+
+  it('deduplicates Stripe checkout.session.completed + invoice.paid, revokes on charge.dispute.created, and supports billing cancel', async () => {
+    const whSecret = 'whsec_engine_dedupe_dispute_secret';
+    process.env.STRIPE_SECRET_KEY = 'sk_test_engine_secret';
+    process.env.STRIPE_WEBHOOK_SECRET = whSecret;
+
+    const user = await createUser(`dispute_${Date.now()}@ghostboard.test`, 'Dispute Tester', 'free');
+    const session = await createSession(user.id);
+
+    const checkoutSessionBody = JSON.stringify({
+      id: 'evt_chk_dedupe_1',
+      type: 'checkout.session.completed',
+      data: {
+        object: {
+          id: 'cs_dedupe_1',
+          mode: 'subscription',
+          invoice: 'in_dedupe_shared_1',
+          subscription: 'sub_dedupe_1',
+          customer: 'cus_dedupe_1',
+          payment_intent: 'pi_dedupe_1',
+          payment_status: 'paid',
+          amount_total: 2900,
+          currency: 'usd',
+          metadata: { userId: user.id, planId: 'pro_monthly', interval: 'monthly' },
+        },
+      },
+    });
+    const res1 = await billingWebhookPost(
+      new NextRequest('https://ghostboard.pro/api/billing/webhook?provider=stripe', {
+        method: 'POST',
+        headers: { 'stripe-signature': signStripe(checkoutSessionBody, whSecret) },
+        body: checkoutSessionBody,
+      })
+    );
+    expect(res1.status).toBe(200);
+
+    const invoicePaidBody = JSON.stringify({
+      id: 'evt_inv_dedupe_2',
+      type: 'invoice.paid',
+      data: {
+        object: {
+          id: 'in_dedupe_shared_1',
+          subscription: 'sub_dedupe_1',
+          customer: 'cus_dedupe_1',
+          payment_intent: 'pi_dedupe_1',
+          charge: 'ch_dedupe_1',
+          amount_paid: 2900,
+          currency: 'usd',
+          subscription_details: {
+            metadata: { userId: user.id, planId: 'pro_monthly', interval: 'monthly' },
+          },
+        },
+      },
+    });
+    const res2 = await billingWebhookPost(
+      new NextRequest('https://ghostboard.pro/api/billing/webhook?provider=stripe', {
+        method: 'POST',
+        headers: { 'stripe-signature': signStripe(invoicePaidBody, whSecret) },
+        body: invoicePaidBody,
+      })
+    );
+    expect(res2.status).toBe(200);
+    const json2 = await res2.json();
+    expect(json2.idempotentDuplicate).toBe(true);
+    expect((await getUserById(user.id))?.plan).toBe('pro');
+
+    // Mock Stripe subscription cancel HTTP call
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async (url: string | URL | Request) => {
+        if (String(url).includes('/v1/subscriptions/sub_dedupe_1')) {
+          return new Response(
+            JSON.stringify({
+              id: 'sub_dedupe_1',
+              cancel_at_period_end: true,
+              current_period_end: Math.floor(Date.now() / 1000) + 86400,
+            }),
+            { status: 200, headers: { 'Content-Type': 'application/json' } }
+          );
+        }
+        return new Response(JSON.stringify({}), { status: 200 });
+      })
+    );
+
+    const cancelReq = new NextRequest('http://localhost:3000/api/billing/cancel', {
+      method: 'POST',
+      headers: {
+        host: 'localhost:3000',
+        origin: 'http://localhost:3000',
+        Authorization: `Bearer ${session.token}`,
+        'cf-connecting-ip': '198.51.100.89',
+      },
+    });
+    const cancelRes = await billingCancelPost(cancelReq);
+    expect(cancelRes.status).toBe(200);
+    const cancelJson = await cancelRes.json();
+    expect(cancelJson.cancelAtPeriodEnd).toBe(true);
+    expect((await getUserById(user.id))?.cancelAtPeriodEnd).toBe(true);
+
+    // Charge dispute immediately revokes Pro access
+    const disputeBody = JSON.stringify({
+      id: 'evt_dispute_1',
+      type: 'charge.dispute.created',
+      data: {
+        object: {
+          id: 'dp_1',
+          charge: 'ch_dedupe_1',
+          payment_intent: 'pi_dedupe_1',
+        },
+      },
+    });
+    const disputeRes = await billingWebhookPost(
+      new NextRequest('https://ghostboard.pro/api/billing/webhook?provider=stripe', {
+        method: 'POST',
+        headers: { 'stripe-signature': signStripe(disputeBody, whSecret) },
+        body: disputeBody,
+      })
+    );
+    expect(disputeRes.status).toBe(200);
+    expect((await disputeRes.json()).revoked).toBe(true);
+    expect((await getUserById(user.id))?.plan).toBe('free');
   });
 });

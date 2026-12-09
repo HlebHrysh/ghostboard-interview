@@ -292,10 +292,10 @@ export function LandingHero({ t }: Props) {
             </div>
           </div>
 
-          {/* RIGHT COLUMN: Interactive Live Mini-HUD Preview */}
+          {/* RIGHT COLUMN: Interactive 3D Detective Ghost Mascot */}
           <div className="lg:col-span-6 flex items-center justify-center">
-            <div className="relative w-full max-w-[520px] min-h-[380px] sm:min-h-[430px] flex items-center justify-center">
-              <GhostDetective3D className="relative w-full h-full flex items-center justify-center select-none pointer-events-auto" />
+            <div className="relative w-full max-w-[520px] h-[380px] sm:h-[460px] lg:h-[520px] flex items-center justify-center">
+              <GhostDetective3D className="relative w-full h-full flex items-center justify-center select-none pointer-events-auto focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/50 rounded-3xl" />
             </div>
           </div>
         </div>

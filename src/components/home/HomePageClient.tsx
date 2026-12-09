@@ -6,6 +6,7 @@ import { MotionConfig } from 'framer-motion';
 import { UnifiedNavbar } from '@/components/ui/UnifiedNavbar';
 import { UnifiedFooter } from '@/components/ui/UnifiedFooter';
 import { SubpageStripesContainer } from '@/components/ui/SubpageStripesContainer';
+import { BlackHoleCanvas } from '@/components/singularity/BlackHoleCanvas';
 import { ReadingSpine } from '@/components/singularity/ReadingSpine';
 import { useLocale } from '@/contexts/LocaleContext';
 import type { SupportedLocale } from '@/lib/geoLang';
@@ -111,6 +112,7 @@ export function HomePageClient({
 
   return (
     <MotionConfig reducedMotion="user">
+      <BlackHoleCanvas />
       <div className="gb-home-canvas relative min-h-screen text-[#FAFAFA] selection:bg-sky-500/25 selection:text-white font-sans flex flex-col justify-between overflow-x-clip">
         <ReadingSpine />
         <UnifiedNavbar />

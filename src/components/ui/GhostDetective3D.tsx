@@ -1,17 +1,16 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  motion,
   AnimatePresence,
+  motion,
   useMotionValue,
   useSpring,
   useTransform,
-  useReducedMotion,
 } from 'framer-motion';
-import { Eye, ShieldCheck, Sparkles } from 'lucide-react';
 import { useLocale } from '@/contexts/LocaleContext';
-import { trackFunnelEvent } from '@/lib/croTelemetry';
+import { GhostDetectiveLogo } from '@/components/ui/GhostDetectiveLogo';
+import type { GhostReaction, GhostSceneController } from './ghost3d/types';
 
 export function BrandLogo() {
   return (
@@ -69,364 +68,487 @@ export function BrandLogo() {
         fontFamily="var(--font-mono, monospace)"
         letterSpacing="0.16em"
       >
-        AI TELEPROMPTER & COACH
+        AI TELEPROMPTER &amp; COACH
       </text>
     </svg>
   );
 }
 
 const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 350, damping: 28, mass: 0.6 };
+const REACTION_ORDER: GhostReaction[] = [
+  'hat-tip',
+  'monocle-scan',
+  'spectral-burst',
+  'spin-dash',
+];
 
-interface HeroHudCopy {
-  candidateTab: string;
-  shareTab: string;
-  liveStatus: string;
-  interviewerLabel: string;
-  question: string;
-  hookLabel: string;
-  hookText: string;
-  bullets: string[];
-  hotkeys: [string, string, string];
-  shareCleanBadge: string;
-  shareTitle: string;
-  shareDesc: string;
+interface GhostStageCopy {
+  ariaLabel: string;
+  reactions: Record<GhostReaction, string>;
 }
 
-function getHeroHudCopy(locale: string): HeroHudCopy {
+function getGhostStageCopy(locale: string): GhostStageCopy {
   if (locale === 'ua') {
     return {
-      candidateTab: 'Ваш екран',
-      shareTab: 'Шеринг Zoom',
-      liveStatus: 'Live · Nova-3 · ~300ms–1.2s',
-      interviewerLabel: 'Інтервʼюер · 16kHz Loopback',
-      question: '«Як забезпечити ідемпотентність платежів під високим навантаженням?»',
-      hookLabel: 'HOOK',
-      hookText: 'Захищаємо endpoint унікальним idempotency-ключем у Redis NX + атомарним записом у БД.',
-      bullets: [
-        'Ключ запиту зберігається в Redis із TTL і блокує паралельні ретраї.',
-        'У PostgreSQL стан оновлюється у транзакції SERIALIZABLE з unique-індексом.',
-        'За повторного запиту повертаємо збережену відповідь без повторного списання.',
-      ],
-      hotkeys: ['[Space] Freeze', '[Q] Стисло', '[Esc] Shield'],
-      shareCleanBadge: '0px Витоку захоплення · Zoom / Meet',
-      shareTitle: 'Інтервʼюер бачить лише ваш код',
-      shareDesc: 'Прапорці ОС WDA_EXCLUDEFROMCAPTURE і NSWindowSharingNone виключають вікно суфлера із відеопотоку.',
+      ariaLabel:
+        'Інтерактивний 3D-маскот Ghostboard Detective. Рухайте курсором, щоб привид стежив поглядом, натисніть або Enter для реакції.',
+      reactions: {
+        'hat-tip': 'Уклін федорою',
+        'monocle-scan': 'Скан моноклем',
+        'spectral-burst': 'Спектральний імпульс',
+        'spin-dash': 'Примарний оберт',
+      },
     };
   }
   if (locale === 'pl') {
     return {
-      candidateTab: 'Twój ekran',
-      shareTab: 'Udostępnianie Zoom',
-      liveStatus: 'Live · Nova-3 · ~300ms–1.2s',
-      interviewerLabel: 'Rekruter · 16kHz Loopback',
-      question: '„Jak zagwarantować idempotentność płatności przy dużym obciążeniu?”',
-      hookLabel: 'HOOK',
-      hookText: 'Łączymy klucz idempotency w Redis NX z atomowym zapisem transakcyjnym w bazie.',
-      bullets: [
-        'Klucz żądania w Redis z TTL blokuje równoległe ponowienia klienta.',
-        'Transakcja PostgreSQL z indeksem unikalnym chroni przed podwójną księgą.',
-        'Przy retry zwracamy zapisany wynik HTTP bez ponownego obciążenia karty.',
-      ],
-      hotkeys: ['[Space] Freeze', '[Q] Skróć', '[Esc] Shield'],
-      shareCleanBadge: '0px Wycieku · Zoom / Google Meet',
-      shareTitle: 'Rozmówca widzi wyłącznie Twój kod',
-      shareDesc: 'Flagi systemowe WDA_EXCLUDEFROMCAPTURE oraz NSWindowSharingNone wykluczają sufler z obrazu.',
+      ariaLabel:
+        'Interaktywna maskotka 3D Ghostboard Detective. Poruszaj kursorem, aby śledziła wzrokiem, kliknij lub naciśnij Enter, aby wywołać reakcję.',
+      reactions: {
+        'hat-tip': 'Ukłon fedorą',
+        'monocle-scan': 'Skan monoklem',
+        'spectral-burst': 'Impuls spektralny',
+        'spin-dash': 'Widmowy obrót',
+      },
     };
   }
   return {
-    candidateTab: 'Candidate View',
-    shareTab: 'Zoom Screen Share',
-    liveStatus: 'Live · Nova-3 · ~300ms–1.2s',
-    interviewerLabel: 'Interviewer · 16kHz Loopback',
-    question: '“How do you enforce idempotent payments under high concurrency?”',
-    hookLabel: 'HOOK',
-    hookText: 'Pair a deterministic idempotency key in Redis NX with a transactional DB state guard.',
-    bullets: [
-      'Cache the client key in Redis with a short TTL to block concurrent retries.',
-      'Commit ledger mutations inside a SERIALIZABLE transaction + unique constraint.',
-      'Replay the stored response on duplicate requests without re-charging.',
-    ],
-    hotkeys: ['[Space] Freeze', '[Q] Concise', '[Esc] Shield'],
-    shareCleanBadge: '0px Capture Leak · Zoom / Meet',
-    shareTitle: 'Interviewers only see your IDE',
-    shareDesc: 'OS compositor flags (WDA_EXCLUDEFROMCAPTURE & NSWindowSharingNone) exclude the HUD buffer cleanly.',
+    ariaLabel:
+      'Interactive 3D Ghostboard Detective mascot. Move your pointer to guide its gaze, click or press Enter for a reaction.',
+    reactions: {
+      'hat-tip': 'Fedora Tip',
+      'monocle-scan': 'Monocle Scan',
+      'spectral-burst': 'Spectral Pulse',
+      'spin-dash': 'Phantom Spin',
+    },
   };
 }
 
-// ── Interactive Live Mini-HUD Preview (Apple/Linear Obsidian + Iridescent Prism) ──
+function clamp(value: number, min: number, max: number): number {
+  return value < min ? min : value > max ? max : value;
+}
+
+interface ActiveReactionState {
+  id: number;
+  type: GhostReaction;
+}
+
 export function GhostDetective3D({ className }: { className?: string } = {}) {
   const { locale } = useLocale();
-  const copy = getHeroHudCopy(locale);
+  const copy = getGhostStageCopy(locale);
 
   const containerRef = useRef<HTMLDivElement>(null);
+  const canvasRef = useRef<HTMLCanvasElement>(null);
+  const spotlightRef = useRef<HTMLDivElement>(null);
+  const controllerRef = useRef<GhostSceneController | null>(null);
+
+  // Cached bounding rect updated via ResizeObserver & invalidated on scroll/resize
   const rectRef = useRef<DOMRect | null>(null);
-  const [viewMode, setViewMode] = useState<'candidate' | 'share'>('candidate');
-  const [inView, setInView] = useState(true);
-  const prefersReducedMotion = useReducedMotion();
+  const rectDirtyRef = useRef(true);
+  const isVisibleRef = useRef(true);
+  const reducedMotionRef = useRef(false);
+  const reactionSeqRef = useRef(0);
+  const fallbackReactionIdxRef = useRef(0);
+  const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const mouseX = useMotionValue(0);
-  const mouseY = useMotionValue(0);
+  const [isReady, setIsReady] = useState(false);
+  const [webglFailed, setWebglFailed] = useState(false);
+  const [reducedMotion, setReducedMotion] = useState(false);
+  const [activeReaction, setActiveReaction] = useState<ActiveReactionState | null>(null);
 
-  const springConfig = { stiffness: 150, damping: 20, mass: 0.6 };
-  const smoothX = useSpring(mouseX, springConfig);
-  const smoothY = useSpring(mouseY, springConfig);
+  // 2.5D fallback motion values (updated directly without React re-renders)
+  const fallbackX = useMotionValue(0);
+  const fallbackY = useMotionValue(0);
+  const smoothFallbackX = useSpring(fallbackX, { stiffness: 180, damping: 20, mass: 0.6 });
+  const smoothFallbackY = useSpring(fallbackY, { stiffness: 180, damping: 20, mass: 0.6 });
+  const fallbackRotateY = useTransform(smoothFallbackX, [-1, 1], [-14, 14]);
+  const fallbackRotateX = useTransform(smoothFallbackY, [-1, 1], [-12, 12]);
+  const fallbackShiftX = useTransform(smoothFallbackX, [-1, 1], [-10, 10]);
+  const fallbackShiftY = useTransform(smoothFallbackY, [-1, 1], [8, -8]);
 
-  const rotateY = useTransform(smoothX, [-0.5, 0.5], [-7, 7]);
-  const rotateX = useTransform(smoothY, [-0.5, 0.5], [5, -5]);
+  const showReactionFeedback = useCallback((reaction: GhostReaction) => {
+    const id = ++reactionSeqRef.current;
+    setActiveReaction({ id, type: reaction });
+    if (reactionTimerRef.current) {
+      clearTimeout(reactionTimerRef.current);
+    }
+    reactionTimerRef.current = setTimeout(() => {
+      setActiveReaction((prev) => (prev && prev.id === id ? null : prev));
+    }, 1750);
+  }, []);
 
+  // Track prefers-reduced-motion media query
   useEffect(() => {
-    const el = containerRef.current;
-    if (!el) return;
-
-    const invalidateRect = () => {
-      rectRef.current = null;
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const apply = (matches: boolean) => {
+      reducedMotionRef.current = matches;
+      setReducedMotion(matches);
+      controllerRef.current?.setReducedMotion(matches);
     };
-    window.addEventListener('scroll', invalidateRect, { passive: true });
-    window.addEventListener('resize', invalidateRect, { passive: true });
+    apply(mq.matches);
 
-    let observer: IntersectionObserver | null = null;
+    const onChange = (e: MediaQueryListEvent) => apply(e.matches);
+    mq.addEventListener('change', onChange);
+    return () => mq.removeEventListener('change', onChange);
+  }, []);
+
+  // Lazy-load Three.js GhostSceneEngine client-side + observers
+  useEffect(() => {
+    const container = containerRef.current;
+    const canvas = canvasRef.current;
+    if (!container || !canvas) return;
+
+    if (typeof window === 'undefined' || !('WebGLRenderingContext' in window)) {
+      setWebglFailed(true);
+      return;
+    }
+
+    let cancelled = false;
+    let resizeObserver: ResizeObserver | null = null;
+    let intersectionObserver: IntersectionObserver | null = null;
+
+    const markRectDirty = () => {
+      rectDirtyRef.current = true;
+    };
+
+    window.addEventListener('scroll', markRectDirty, { passive: true });
+    window.addEventListener('resize', markRectDirty, { passive: true });
+
     if (typeof IntersectionObserver !== 'undefined') {
-      observer = new IntersectionObserver(
+      intersectionObserver = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            setInView(entry.isIntersecting);
+            isVisibleRef.current = entry.isIntersecting;
+            controllerRef.current?.setVisible(entry.isIntersecting);
           }
         },
         { rootMargin: '120px 0px' }
       );
-      observer.observe(el);
+      intersectionObserver.observe(container);
     }
 
+    if (typeof ResizeObserver !== 'undefined') {
+      resizeObserver = new ResizeObserver((entries) => {
+        for (const entry of entries) {
+          const { width, height } = entry.contentRect;
+          rectDirtyRef.current = true;
+          if (width > 0 && height > 0) {
+            controllerRef.current?.resize(width, height);
+          }
+        }
+      });
+      resizeObserver.observe(container);
+    }
+
+    import('./ghost3d/GhostSceneEngine')
+      .then(({ createGhostScene }) => {
+        if (cancelled || !canvasRef.current || !containerRef.current) return;
+        try {
+          const controller = createGhostScene(canvasRef.current, {
+            reducedMotion: reducedMotionRef.current,
+            callbacks: {
+              onReady: () => {
+                if (!cancelled) setIsReady(true);
+              },
+              onReaction: (reaction) => {
+                if (!cancelled) showReactionFeedback(reaction);
+              },
+              onContextLost: () => {
+                if (!cancelled) {
+                  setWebglFailed(true);
+                  setIsReady(false);
+                }
+              },
+            },
+          });
+
+          controllerRef.current = controller;
+
+          const rect = containerRef.current.getBoundingClientRect();
+          rectRef.current = rect;
+          rectDirtyRef.current = false;
+          if (rect.width > 0 && rect.height > 0) {
+            controller.resize(rect.width, rect.height);
+          }
+          controller.setVisible(isVisibleRef.current);
+          controller.setReducedMotion(reducedMotionRef.current);
+        } catch {
+          if (!cancelled) {
+            setWebglFailed(true);
+            setIsReady(false);
+          }
+        }
+      })
+      .catch(() => {
+        if (!cancelled) {
+          setWebglFailed(true);
+          setIsReady(false);
+        }
+      });
+
     return () => {
-      observer?.disconnect();
-      window.removeEventListener('scroll', invalidateRect);
-      window.removeEventListener('resize', invalidateRect);
+      cancelled = true;
+      window.removeEventListener('scroll', markRectDirty);
+      window.removeEventListener('resize', markRectDirty);
+      resizeObserver?.disconnect();
+      intersectionObserver?.disconnect();
+      if (reactionTimerRef.current) {
+        clearTimeout(reactionTimerRef.current);
+        reactionTimerRef.current = null;
+      }
+      controllerRef.current?.dispose();
+      controllerRef.current = null;
     };
-  }, []);
+  }, [showReactionFeedback]);
 
-  const handleMouseEnter = () => {
-    rectRef.current = containerRef.current?.getBoundingClientRect() ?? null;
+  // Global passive pointer tracking (zero React re-renders)
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+
+    const updateSpotlight = (nx: number, ny: number) => {
+      const spot = spotlightRef.current;
+      if (!spot) return;
+      const mx = (50 + nx * 18).toFixed(2);
+      const my = (50 - ny * 18).toFixed(2);
+      spot.style.setProperty('--mx', `${mx}%`);
+      spot.style.setProperty('--my', `${my}%`);
+    };
+
+    const handlePointerMove = (e: PointerEvent) => {
+      const container = containerRef.current;
+      if (!container) return;
+
+      if (rectDirtyRef.current || !rectRef.current) {
+        rectRef.current = container.getBoundingClientRect();
+        rectDirtyRef.current = false;
+      }
+
+      const rect = rectRef.current;
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+
+      const cx = rect.left + rect.width * 0.5;
+      const cy = rect.top + rect.height * 0.5;
+      const inside =
+        e.clientX >= rect.left &&
+        e.clientX <= rect.right &&
+        e.clientY >= rect.top &&
+        e.clientY <= rect.bottom;
+
+      const halfW = inside
+        ? rect.width * 0.5
+        : Math.max(rect.width, window.innerWidth * 0.65) * 0.5;
+      const halfH = inside
+        ? rect.height * 0.5
+        : Math.max(rect.height, window.innerHeight * 0.65) * 0.5;
+
+      const nx = clamp((e.clientX - cx) / halfW, -1, 1);
+      const ny = clamp(-((e.clientY - cy) / halfH), -1, 1);
+
+      controllerRef.current?.setPointer(nx, ny, inside);
+      updateSpotlight(nx, ny);
+
+      if (!reducedMotionRef.current) {
+        fallbackX.set(nx);
+        fallbackY.set(ny);
+      }
+    };
+
+    const resetPointer = () => {
+      controllerRef.current?.setPointer(0, 0, false);
+      controllerRef.current?.setHovering(false);
+      updateSpotlight(0, 0);
+      fallbackX.set(0);
+      fallbackY.set(0);
+    };
+
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('blur', resetPointer);
+    document.addEventListener('mouseleave', resetPointer);
+
+    return () => {
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('blur', resetPointer);
+      document.removeEventListener('mouseleave', resetPointer);
+    };
+  }, [fallbackX, fallbackY]);
+
+  const handlePointerEnter = () => {
+    rectDirtyRef.current = true;
+    controllerRef.current?.setHovering(true);
   };
 
-  const handleMouseMove = (e: React.MouseEvent<HTMLDivElement>) => {
-    if (prefersReducedMotion) return;
-    const rect = rectRef.current || containerRef.current?.getBoundingClientRect();
-    if (!rect || rect.width <= 0 || rect.height <= 0) return;
-    rectRef.current = rect;
-    mouseX.set((e.clientX - rect.left) / rect.width - 0.5);
-    mouseY.set((e.clientY - rect.top) / rect.height - 0.5);
+  const handlePointerLeave = () => {
+    controllerRef.current?.setHovering(false);
   };
 
-  const handleMouseLeave = () => {
-    rectRef.current = null;
-    mouseX.set(0);
-    mouseY.set(0);
+  const handleInteract = useCallback(() => {
+    if (controllerRef.current && !webglFailed) {
+      controllerRef.current.triggerReaction();
+      return;
+    }
+    const nextReaction =
+      REACTION_ORDER[fallbackReactionIdxRef.current % REACTION_ORDER.length];
+    fallbackReactionIdxRef.current += 1;
+    showReactionFeedback(nextReaction);
+  }, [webglFailed, showReactionFeedback]);
+
+  const handleKeyDown = (e: React.KeyboardEvent<HTMLDivElement>) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      handleInteract();
+    }
   };
 
-  const handleToggleMode = (mode: 'candidate' | 'share') => {
-    setViewMode(mode);
-    trackFunnelEvent('hero_hud_mode_toggled', { locale, mode });
-  };
+  const reactionLabel = activeReaction ? copy.reactions[activeReaction.type] : null;
 
   return (
     <div
       ref={containerRef}
-      data-paused={!inView ? 'true' : undefined}
-      onMouseMove={handleMouseMove}
-      onMouseEnter={handleMouseEnter}
-      onMouseLeave={handleMouseLeave}
-      style={{ perspective: 1100 }}
+      role="button"
+      tabIndex={0}
+      aria-label={copy.ariaLabel}
+      onClick={handleInteract}
+      onKeyDown={handleKeyDown}
+      onPointerEnter={handlePointerEnter}
+      onPointerLeave={handlePointerLeave}
       className={
         className ??
-        'relative w-full h-full flex items-center justify-center select-none pointer-events-auto'
+        'relative w-full h-full min-h-[380px] sm:min-h-[440px] flex items-center justify-center select-none pointer-events-auto rounded-3xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-400/50'
       }
+      style={{ touchAction: 'manipulation' }}
     >
-      {/* Subtle Iridescent Ambient Glow */}
-      <div
-        aria-hidden="true"
-        className="pointer-events-none absolute -inset-4 rounded-[32px] bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.16)_0%,rgba(141,84,255,0.10)_42%,rgba(0,210,148,0.05)_65%,transparent_80%)]"
-      />
+      {/* Interactive Stage Container with subtle focus ring */}
+      <div className="relative w-full h-full min-h-[380px] sm:min-h-[440px] flex items-center justify-center rounded-3xl cursor-pointer outline-none group focus-within:ring-2 focus-within:ring-sky-400/50">
+        {/* Cursor-tracking Ambient Radial Spotlight (DOM CSS vars, zero React re-renders) */}
+        <div
+          ref={spotlightRef}
+          aria-hidden="true"
+          style={
+            {
+              '--mx': '50%',
+              '--my': '50%',
+              background:
+                'radial-gradient(circle at var(--mx) var(--my), rgba(56, 189, 248, 0.17) 0%, rgba(139, 92, 246, 0.11) 34%, rgba(255, 255, 255, 0.03) 56%, transparent 74%)',
+            } as React.CSSProperties
+          }
+          className="pointer-events-none absolute inset-0 rounded-full transition-opacity duration-500"
+        />
 
-      <motion.div
-        style={{
-          rotateX: prefersReducedMotion ? 0 : rotateX,
-          rotateY: prefersReducedMotion ? 0 : rotateY,
-          transformStyle: 'preserve-3d',
-        }}
-        className="relative z-10 w-full max-w-[500px] rounded-3xl p-px bg-gradient-to-br from-sky-400/35 via-white/[0.12] to-violet-500/30 shadow-[0_28px_70px_rgba(0,0,0,0.88)]"
-      >
-        <div className="rounded-[23px] bg-[#07080b]/95 backdrop-blur-xl overflow-hidden border border-white/[0.06]">
-          {/* Top Switcher Chrome */}
-          <div className="px-4 py-3 border-b border-white/[0.08] bg-[#0b0d12] flex flex-wrap items-center justify-between gap-2">
-            <div className="inline-flex items-center gap-2 text-[11px] font-mono text-zinc-300">
-              <span className="inline-flex items-center gap-1" aria-hidden="true">
-                <span className="w-2 h-2 rounded-full bg-zinc-600" />
-                <span className="w-2 h-2 rounded-full bg-zinc-600" />
-                <span className="w-2 h-2 rounded-full bg-emerald-400 shadow-[0_0_8px_rgba(0,210,148,0.85)]" />
-              </span>
-              <span className="truncate font-semibold text-zinc-200">payment-service.ts</span>
-            </div>
+        {/* Subtle Levitation Ground Halo */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute bottom-7 sm:bottom-9 left-1/2 -translate-x-1/2 w-44 sm:w-56 h-7 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.22)_0%,rgba(139,92,246,0.1)_48%,transparent_75%)] blur-md opacity-75"
+        />
 
-            <div
-              role="group"
-              aria-label="Preview perspective"
-              className="inline-flex p-0.5 rounded-xl bg-black/70 border border-white/[0.1] font-mono text-[11px]"
-            >
-              <button
-                type="button"
-                onClick={() => handleToggleMode('candidate')}
-                aria-pressed={viewMode === 'candidate'}
-                className={`relative px-2.5 py-1 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5 z-10 ${
-                  viewMode === 'candidate' ? 'text-[#050507] font-semibold' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                {viewMode === 'candidate' && (
-                  <motion.span
-                    layoutId="hero-hud-perspective-pill"
-                    transition={SPRING_SNAPPY}
-                    className="absolute inset-0 rounded-lg bg-[#FAFAFA] -z-10"
-                  />
-                )}
-                <Eye className="w-3 h-3" />
-                <span>{copy.candidateTab}</span>
-              </button>
+        {/* Live Three.js WebGL Canvas */}
+        {!webglFailed && (
+          <canvas
+            ref={canvasRef}
+            aria-hidden="true"
+            className={`absolute inset-0 w-full h-full block transition-opacity duration-500 ease-out ${
+              isReady ? 'opacity-100' : 'opacity-0'
+            }`}
+          />
+        )}
 
-              <button
-                type="button"
-                onClick={() => handleToggleMode('share')}
-                aria-pressed={viewMode === 'share'}
-                className={`relative px-2.5 py-1 rounded-lg transition-colors cursor-pointer inline-flex items-center gap-1.5 z-10 ${
-                  viewMode === 'share' ? 'text-[#050507] font-semibold' : 'text-zinc-400 hover:text-white'
-                }`}
-              >
-                {viewMode === 'share' && (
-                  <motion.span
-                    layoutId="hero-hud-perspective-pill"
-                    transition={SPRING_SNAPPY}
-                    className="absolute inset-0 rounded-lg bg-[#FAFAFA] -z-10"
-                  />
-                )}
-                <ShieldCheck className="w-3 h-3 text-emerald-500" />
-                <span>{copy.shareTab}</span>
-              </button>
+        {/* Zero-CLS Loading Silhouette (cross-fades out when WebGL signals onReady) */}
+        {!webglFailed && (
+          <div
+            aria-hidden="true"
+            className={`pointer-events-none absolute inset-0 flex items-center justify-center transition-opacity duration-500 ease-out ${
+              isReady ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            <div className="relative flex items-center justify-center">
+              <div className="absolute -inset-8 rounded-full bg-[radial-gradient(circle,rgba(56,189,248,0.18)_0%,rgba(139,92,246,0.08)_50%,transparent_75%)] blur-xl animate-pulse" />
+              <GhostDetectiveLogo
+                variant="plain"
+                animated={!reducedMotion}
+                className="!w-44 !h-44 sm:!w-56 sm:!h-56 opacity-85 drop-shadow-[0_0_28px_rgba(56,189,248,0.22)]"
+              />
             </div>
           </div>
+        )}
 
-          {/* IDE + Floating HUD Viewport */}
-          <div className="relative p-4 sm:p-5 min-h-[340px] sm:min-h-[368px] flex flex-col justify-between bg-[#050507]">
-            {/* Background Clean IDE Code Lines (always visible to screen share) */}
-            <div
+        {/* Graceful 2.5D Interactive Parallax Fallback (WebGL unsupported or context lost) */}
+        {webglFailed && (
+          <div
+            style={{ perspective: 1000 }}
+            className="relative z-10 flex items-center justify-center w-full h-full"
+          >
+            <motion.div
+              animate={
+                activeReaction && !reducedMotion
+                  ? {
+                      scale: [1, 1.07, 0.97, 1],
+                      rotateZ:
+                        activeReaction.type === 'spin-dash'
+                          ? [0, 360]
+                          : activeReaction.type === 'hat-tip'
+                            ? [0, -8, 4, 0]
+                            : [0, 3, -3, 0],
+                    }
+                  : { scale: 1, rotateZ: 0 }
+              }
+              transition={SPRING_SNAPPY}
+              style={{
+                rotateX: reducedMotion ? 0 : fallbackRotateX,
+                rotateY: reducedMotion ? 0 : fallbackRotateY,
+                x: reducedMotion ? 0 : fallbackShiftX,
+                y: reducedMotion ? 0 : fallbackShiftY,
+                transformStyle: 'preserve-3d',
+              }}
+              className="relative flex items-center justify-center"
+            >
+              <GhostDetectiveLogo
+                variant="plain"
+                animated={!reducedMotion}
+                className="!w-52 !h-52 sm:!w-64 sm:!h-64 drop-shadow-[0_24px_48px_rgba(0,0,0,0.75)]"
+              />
+            </motion.div>
+          </div>
+        )}
+
+        {/* Ultra-Subtle Click Micro-Ripple */}
+        <AnimatePresence>
+          {activeReaction && !reducedMotion && (
+            <motion.span
+              key={`ripple-${activeReaction.id}`}
               aria-hidden="true"
-              className={`font-mono text-[11px] leading-relaxed transition-opacity duration-300 ${
-                viewMode === 'candidate' ? 'opacity-35' : 'opacity-90'
-              }`}
+              initial={{ scale: 0.45, opacity: 0.45 }}
+              animate={{ scale: 1.45, opacity: 0 }}
+              exit={{ opacity: 0 }}
+              transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
+              className="pointer-events-none absolute w-48 h-48 sm:w-56 sm:h-56 rounded-full border border-sky-300/35 shadow-[0_0_24px_rgba(56,189,248,0.2)]"
+            />
+          )}
+        </AnimatePresence>
+
+        {/* Tasteful Floating Reaction Telemetry Pill */}
+        <AnimatePresence mode="wait">
+          {activeReaction && reactionLabel && (
+            <motion.div
+              key={`pill-${activeReaction.id}`}
+              role="status"
+              aria-live="polite"
+              initial={{ opacity: 0, y: 10, scale: 0.94 }}
+              animate={{ opacity: 1, y: 0, scale: 1 }}
+              exit={{ opacity: 0, y: -4, scale: 0.96 }}
+              transition={SPRING_SNAPPY}
+              className="pointer-events-none absolute bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0d0f14]/80 backdrop-blur-xl border border-white/[0.1] shadow-[0_8px_24px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.08)]"
             >
-              <div className="text-zinc-500">1 &nbsp;import &#123; redis, db &#125; from &apos;@/infra/store&apos;;</div>
-              <div className="text-sky-300/90">
-                2 &nbsp;export async function charge(req: ChargeInput) &#123;
-              </div>
-              <div className="text-zinc-300">
-                3 &nbsp;&nbsp;&nbsp;const lock = await redis.set(req.key, &apos;pending&apos;, &#123; NX: true &#125;);
-              </div>
-              <div className="text-zinc-300">
-                4 &nbsp;&nbsp;&nbsp;if (!lock) return replayCachedResult(req.key);
-              </div>
-              <div className="text-emerald-300/90">
-                5 &nbsp;&nbsp;&nbsp;return db.$transaction((tx) =&gt; tx.ledger.create(...));
-              </div>
-              <div className="text-sky-300/90">6 &nbsp;&#125;</div>
-            </div>
-
-            <AnimatePresence mode="wait">
-              {viewMode === 'candidate' ? (
-                <motion.div
-                  key="candidate-hud"
-                  initial={{ opacity: 0, y: 8, scale: 0.985 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                  transition={SPRING_SNAPPY}
-                  className="relative z-10 mt-3 rounded-2xl border border-sky-400/35 bg-[#090b10]/92 backdrop-blur-xl p-4 shadow-[0_20px_50px_rgba(0,0,0,0.85),inset_0_1px_0_rgba(255,255,255,0.12)] space-y-3"
-                >
-                  {/* HUD Header */}
-                  <div className="flex flex-wrap items-center justify-between gap-2 text-[10px] font-mono">
-                    <span className="inline-flex items-center gap-1.5 text-emerald-300 font-semibold">
-                      <span
-                        className={`w-1.5 h-1.5 rounded-full bg-emerald-400 ${
-                          inView && !prefersReducedMotion ? 'animate-pulse' : ''
-                        }`}
-                      />
-                      <span>{copy.interviewerLabel}</span>
-                    </span>
-                    <span className="px-2 py-0.5 rounded-full bg-sky-500/15 border border-sky-400/30 text-sky-200">
-                      {copy.liveStatus}
-                    </span>
-                  </div>
-
-                  {/* Transcribed Question */}
-                  <p className="text-xs font-mono text-zinc-400 leading-snug border-l-2 border-white/15 pl-2.5">
-                    {copy.question}
-                  </p>
-
-                  {/* Streaming Hook Answer */}
-                  <div className="space-y-1.5">
-                    <div className="inline-flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-wider text-sky-300 font-bold">
-                      <Sparkles className="w-3 h-3 text-sky-400" />
-                      <span>{copy.hookLabel}</span>
-                    </div>
-                    <p className="text-xs sm:text-[13px] text-[#FAFAFA] font-medium leading-snug">
-                      {copy.hookText}
-                      {inView && !prefersReducedMotion && (
-                        <span
-                          aria-hidden="true"
-                          className="inline-block w-1.5 h-3.5 ml-1 bg-sky-400 align-middle animate-pulse"
-                        />
-                      )}
-                    </p>
-                  </div>
-
-                  {/* Key Recall Bullets */}
-                  <ul className="space-y-1.5 text-[11px] sm:text-xs text-zinc-300 leading-snug pt-1 border-t border-white/[0.08]">
-                    {copy.bullets.map((b, i) => (
-                      <li key={i} className="flex items-start gap-2">
-                        <span className="mt-1.5 w-1 h-1 rounded-full bg-emerald-400 shrink-0" />
-                        <span>{b}</span>
-                      </li>
-                    ))}
-                  </ul>
-
-                  {/* Compact Hotkey Strip */}
-                  <div className="pt-2 border-t border-white/[0.06] flex flex-wrap items-center gap-1.5 text-[10px] font-mono text-zinc-400">
-                    {copy.hotkeys.map((hk) => (
-                      <span
-                        key={hk}
-                        className="px-2 py-0.5 rounded-md bg-white/[0.05] border border-white/[0.08] text-zinc-300"
-                      >
-                        {hk}
-                      </span>
-                    ))}
-                  </div>
-                </motion.div>
-              ) : (
-                <motion.div
-                  key="share-clean"
-                  initial={{ opacity: 0, y: 8, scale: 0.985 }}
-                  animate={{ opacity: 1, y: 0, scale: 1 }}
-                  exit={{ opacity: 0, y: -6, scale: 0.98 }}
-                  transition={SPRING_SNAPPY}
-                  className="relative z-10 mt-6 rounded-2xl border border-emerald-400/35 bg-emerald-500/[0.07] p-4 space-y-2"
-                >
-                  <div className="inline-flex items-center gap-2 text-[11px] font-mono font-bold text-emerald-200 uppercase tracking-wider">
-                    <ShieldCheck className="w-4 h-4 text-emerald-400" />
-                    <span>{copy.shareCleanBadge}</span>
-                  </div>
-                  <div className="text-sm font-bold text-white">{copy.shareTitle}</div>
-                  <p className="text-xs text-zinc-300 leading-relaxed">{copy.shareDesc}</p>
-                </motion.div>
-              )}
-            </AnimatePresence>
-          </div>
-        </div>
-      </motion.div>
+              <span
+                aria-hidden="true"
+                className="w-1.5 h-1.5 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.9)]"
+              />
+              <span className="text-[11px] font-mono tracking-wide text-zinc-200 whitespace-nowrap">
+                {reactionLabel}
+              </span>
+            </motion.div>
+          )}
+        </AnimatePresence>
+      </div>
     </div>
   );
 }

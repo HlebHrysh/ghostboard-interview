@@ -1,19 +1,7 @@
 import * as THREE from 'three';
-import {
-  createFedoraBrimGeometry,
-  createFedoraCrownGeometry,
-  createGhostBodyGeometry,
-  createHatbandGeometry,
-  createLapelWingGeometry,
-  createRadialGlowTexture,
-  createStudioEnvMap,
-} from './geometry';
-import { SpectralParticleSystem } from './particles';
-import type {
-  GhostEngineOptions,
-  GhostReaction,
-  GhostSceneController,
-} from './types';
+import { buildGhostRig, createRadialGlowTexture, createStudioEnvMap } from './geometry';
+import { AstralParticleSystem, type AstralParticleUpdate } from './particles';
+import type { GhostReaction, GhostRig, GhostSceneController, GhostEngineOptions } from './types';
 
 export type {
   GhostEngineCallbacks,
@@ -22,36 +10,93 @@ export type {
   GhostSceneController,
 } from './types';
 
+/* ────────────────────────────────────────────────────────────────────────────
+ * Constants
+ * ──────────────────────────────────────────────────────────────────────────── */
+
 const REACTION_CYCLE: readonly GhostReaction[] = [
-  'hat-tip',
-  'monocle-scan',
-  'spectral-burst',
-  'spin-dash',
+  'veil-bloom',
+  'soul-flare',
+  'astral-scan',
+  'phase-shift',
 ];
 
 const REACTION_DURATIONS: Record<GhostReaction, number> = {
-  'hat-tip': 1.05,
-  'monocle-scan': 1.35,
-  'spectral-burst': 1.15,
-  'spin-dash': 0.95,
+  'veil-bloom': 1.45,
+  'soul-flare': 1.3,
+  'astral-scan': 1.65,
+  'phase-shift': 1.55,
 };
+
+/** Vertical extent of the sculpture (wisp tips → halo crest) in rig space. */
+const CONTENT_TOP = 1.5;
+const CONTENT_BOTTOM = -1.34;
+const CONTENT_HALF_WIDTH = 1.18;
+const CONTENT_CENTER_Y = (CONTENT_TOP + CONTENT_BOTTOM) * 0.5;
+/** Fraction of the stage the ghost should fill (72–80% target). */
+const FILL_RATIO = 0.76;
+const CAMERA_FOV = 34;
+const GROUND_Y = -1.28;
+
+/* ────────────────────────────────────────────────────────────────────────────
+ * Allocation-free math helpers
+ * ──────────────────────────────────────────────────────────────────────────── */
 
 function clamp(v: number, min: number, max: number): number {
   return v < min ? min : v > max ? max : v;
 }
 
+function smooth01(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x * x * (3 - 2 * x);
+}
+
 function easeOutCubic(t: number): number {
-  const inv = 1 - t;
+  const inv = 1 - clamp(t, 0, 1);
   return 1 - inv * inv * inv;
 }
 
-function easeInOutQuad(t: number): number {
-  return t < 0.5 ? 2 * t * t : 1 - Math.pow(-2 * t + 2, 2) * 0.5;
+function easeInOutCubic(t: number): number {
+  const x = clamp(t, 0, 1);
+  return x < 0.5 ? 4 * x * x * x : 1 - Math.pow(-2 * x + 2, 3) * 0.5;
 }
 
+/** Attack/release envelope over normalized progress p: fast ease-out rise, smooth fall. */
+function envelope(p: number, attack: number): number {
+  if (p <= 0 || p >= 1) return 0;
+  if (p < attack) return easeOutCubic(p / attack);
+  return 1 - smooth01((p - attack) / (1 - attack));
+}
+
+/** Exponential smoothing factor that is frame-rate independent. */
+function damp(rate: number, dt: number): number {
+  return 1 - Math.exp(-rate * dt);
+}
+
+/** Semi-implicit damped spring (state lives on the instance → zero allocations per step). */
+class Spring {
+  x = 0;
+  v = 0;
+  constructor(
+    private readonly stiffness: number,
+    private readonly damping: number
+  ) {}
+  step(target: number, dt: number): number {
+    this.v += ((target - this.x) * this.stiffness - this.v * this.damping) * dt;
+    this.x += this.v * dt;
+    return this.x;
+  }
+}
+
+/* ────────────────────────────────────────────────────────────────────────────
+ * Engine
+ * ──────────────────────────────────────────────────────────────────────────── */
+
 /**
- * Creates and mounts the interactive Three.js 3D Detective Ghost engine onto a canvas.
- * Zero allocations inside the render loop; pauses automatically when hidden or off-screen.
+ * Mounts the interactive "Astral Phantom" Three.js scene onto a canvas.
+ * - Zero allocations inside the render loop (all scratch objects pre-allocated).
+ * - Zero per-frame vertex uploads: motion is group transforms + shader uniforms only.
+ * - RAF halts when off-screen or the tab is hidden; reduced-motion honored.
  */
 export function createGhostScene(
   canvas: HTMLCanvasElement,
@@ -60,734 +105,453 @@ export function createGhostScene(
   const callbacks = options.callbacks ?? {};
   let reducedMotion = Boolean(options.reducedMotion);
 
-  // ── 1. RENDERER, SCENE, CAMERA ────────────────────────────────────────────
+  // ── 1. RENDERER / SCENE / CAMERA ─────────────────────────────────────────
   const renderer = new THREE.WebGLRenderer({
     canvas,
     alpha: true,
     antialias: true,
     powerPreference: 'high-performance',
     stencil: false,
+    depth: true,
   });
   renderer.setClearColor(0x000000, 0);
   renderer.outputColorSpace = THREE.SRGBColorSpace;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.12;
+  renderer.toneMappingExposure = 1.08;
+  renderer.shadowMap.enabled = false;
 
   const scene = new THREE.Scene();
 
-  const initialWidth = Math.max(canvas.clientWidth || 360, 1);
-  const initialHeight = Math.max(canvas.clientHeight || 360, 1);
+  let stageWidth = Math.max(canvas.clientWidth || 380, 1);
+  let stageHeight = Math.max(canvas.clientHeight || 380, 1);
 
-  const camera = new THREE.PerspectiveCamera(34, initialWidth / initialHeight, 0.1, 30);
-  camera.position.set(0, 0.16, 4.95);
-  camera.lookAt(0, 0.08, 0);
+  const camera = new THREE.PerspectiveCamera(CAMERA_FOV, stageWidth / stageHeight, 0.1, 40);
+  let cameraDistance = 6;
+  let viewHalfHeight = 1.8;
+  let viewHalfWidth = 1.8;
 
-  const applyDpr = (width: number) => {
-    const rawDpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const maxDpr = width < 640 ? 1.5 : 2;
-    renderer.setPixelRatio(Math.min(rawDpr, maxDpr));
-  };
-  applyDpr(initialWidth);
-  renderer.setSize(initialWidth, initialHeight, false);
-
-  // Procedural studio PMREM reflections (zero network requests)
-  const studioEnvTarget = createStudioEnvMap(renderer);
-  scene.environment = studioEnvTarget.texture;
-
-  // Track all disposable resources centrally for guaranteed leak-free cleanup
-  const geometries: THREE.BufferGeometry[] = [];
-  const materials: THREE.Material[] = [];
-  const textures: THREE.Texture[] = [];
-
-  const trackGeo = <T extends THREE.BufferGeometry>(g: T): T => {
-    geometries.push(g);
-    return g;
-  };
-  const trackMat = <T extends THREE.Material>(m: T): T => {
-    materials.push(m);
-    return m;
-  };
-  const trackTex = <T extends THREE.Texture>(t: T): T => {
-    textures.push(t);
-    return t;
+  const applyDpr = () => {
+    const raw = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    renderer.setPixelRatio(Math.min(raw, stageWidth < 480 ? 1.5 : 2));
   };
 
-  // ── 2. ATMOSPHERIC STUDIO LIGHTING ────────────────────────────────────────
-  const hemiLight = new THREE.HemisphereLight(0xe0f2fe, 0x09090b, 0.72);
-  scene.add(hemiLight);
+  /** Fit the whole sculpture (wisps → halo, petals) into FILL_RATIO of the stage. */
+  const frameCamera = () => {
+    const aspect = stageWidth / stageHeight;
+    camera.aspect = aspect;
+    const tanHalf = Math.tan(THREE.MathUtils.degToRad(CAMERA_FOV * 0.5));
+    const neededHalfH = (CONTENT_TOP - CONTENT_BOTTOM) * 0.5 / FILL_RATIO;
+    const neededHalfW = CONTENT_HALF_WIDTH / FILL_RATIO;
+    const halfH = Math.max(neededHalfH, neededHalfW / aspect);
+    cameraDistance = halfH / tanHalf;
+    viewHalfHeight = halfH;
+    viewHalfWidth = halfH * aspect;
+    camera.position.set(0, CONTENT_CENTER_Y, cameraDistance);
+    camera.lookAt(0, CONTENT_CENTER_Y, 0);
+    camera.updateProjectionMatrix();
+  };
 
-  const keyLight = new THREE.DirectionalLight(0xf8fafc, 2.2);
-  keyLight.position.set(-2.6, 3.6, 3.8);
-  scene.add(keyLight);
+  applyDpr();
+  renderer.setSize(stageWidth, stageHeight, false);
+  frameCamera();
 
-  const cyanRimLight = new THREE.DirectionalLight(0x38bdf8, 1.9);
-  cyanRimLight.position.set(3.2, 1.2, -2.5);
-  scene.add(cyanRimLight);
+  // ── 2. ENVIRONMENT (procedural PMREM studio — zero network) ─────────────
+  let envTarget = createStudioEnvMap(renderer);
+  scene.environment = envTarget.texture;
 
-  const violetRimLight = new THREE.DirectionalLight(0x818cf8, 1.35);
-  violetRimLight.position.set(-3.0, -0.4, -2.8);
-  scene.add(violetRimLight);
+  // ── 3. LIGHTING — minimalist 3-point + dual rim, zero shadow maps ───────
+  const hemiLight = new THREE.HemisphereLight(0xdbeafe, 0x07080a, 0.55);
+  const keyLight = new THREE.DirectionalLight(0xf5f7ff, 2.1);
+  keyLight.position.set(-2.4, 3.4, 4.2);
+  const fillLight = new THREE.DirectionalLight(0xc7d2fe, 0.55);
+  fillLight.position.set(2.8, 0.6, 3.2);
+  const cyanRim = new THREE.DirectionalLight(0x38bdf8, 2.2);
+  cyanRim.position.set(3.2, 1.6, -2.6);
+  const violetRim = new THREE.DirectionalLight(0x8b5cf6, 1.8);
+  violetRim.position.set(-3.2, 0.9, -2.4);
+  const coreLight = new THREE.PointLight(0x8bd8ff, 1.2, 3.2, 2);
+  scene.add(hemiLight, keyLight, fillLight, cyanRim, violetRim, coreLight);
 
-  // Dynamic cursor-following specular point light
-  const cursorLight = new THREE.PointLight(0xdbf4ff, 2.6, 9, 1.6);
-  cursorLight.position.set(0.6, 0.6, 2.6);
-  scene.add(cursorLight);
+  // ── 4. GHOST RIG ─────────────────────────────────────────────────────────
+  const rig: GhostRig = buildGhostRig({
+    envMap: envTarget.texture,
+    quality: Math.min(stageWidth, stageHeight) < 420 ? 'low' : 'high',
+  });
+  scene.add(rig.root);
+  const U = rig.uniforms;
+  const anchors = rig.anchors;
 
-  // ── 3. ROOT RIG & SPECTRAL GROUND HALO ────────────────────────────────────
-  const ghostRoot = new THREE.Group();
-  ghostRoot.position.set(0, -0.02, 0);
-  scene.add(ghostRoot);
+  // Rest poses captured once so animation is always applied as deltas around sculpted pivots.
+  const rootBaseY = rig.root.position.y;
+  const rootBaseRotY = rig.root.rotation.y;
+  const bodyBaseRotX = rig.body.rotation.x;
+  const bodyBaseRotY = rig.body.rotation.y;
+  const bodyBaseRotZ = rig.body.rotation.z;
+  const headBaseRotX = rig.head.rotation.x;
+  const headBaseRotY = rig.head.rotation.y;
+  const headBaseRotZ = rig.head.rotation.z;
+  const shouldersBaseY = rig.shoulders.position.y;
+  const shouldersBaseRotY = rig.shoulders.rotation.y;
+  const shouldersBaseRotZ = rig.shoulders.rotation.z;
+  const haloBaseY = rig.halo.position.y;
+  const haloBaseRotX = rig.halo.rotation.x;
+  const haloBaseRotY = rig.halo.rotation.y;
+  const haloBaseRotZ = rig.halo.rotation.z;
+  const haloBaseScale = rig.halo.scale.x || 1;
+  const coreBaseY = rig.soulCore.position.y;
+  const crystalBaseRotY = rig.coreCrystal.rotation.y;
 
-  const haloTex = trackTex(
-    createRadialGlowTexture(
-      128,
-      'rgba(186, 230, 253, 0.34)',
-      'rgba(56, 189, 248, 0.14)',
-      'rgba(129, 140, 248, 0)'
-    )
+  coreLight.position.set(anchors.coreCenter.x, anchors.coreCenter.y + rootBaseY, anchors.coreCenter.z + 0.35);
+
+  // ── 5. LEVITATION GROUND HALO (single additive quad) ────────────────────
+  const groundTexture = createRadialGlowTexture(
+    128,
+    'rgba(125,211,252,0.85)',
+    'rgba(139,92,246,0.28)',
+    'rgba(8,9,10,0)'
   );
-  const groundHaloMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      map: haloTex,
-      transparent: true,
-      opacity: 0.75,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
-  );
-  const groundHalo = new THREE.Mesh(trackGeo(new THREE.PlaneGeometry(2.6, 2.6)), groundHaloMat);
-  groundHalo.rotation.x = -Math.PI * 0.5;
-  groundHalo.position.set(0, -1.28, -0.05);
+  const groundGeo = new THREE.PlaneGeometry(2.6, 2.6);
+  const groundMat = new THREE.MeshBasicMaterial({
+    map: groundTexture,
+    transparent: true,
+    depthWrite: false,
+    blending: THREE.AdditiveBlending,
+    opacity: 0.55,
+    toneMapped: false,
+  });
+  const groundHalo = new THREE.Mesh(groundGeo, groundMat);
+  groundHalo.rotation.x = -Math.PI / 2;
+  groundHalo.position.set(0, GROUND_Y, 0);
+  groundHalo.renderOrder = -1;
   scene.add(groundHalo);
 
-  // ── 4. LIQUID-PEARL GHOST BODY (REAL-TIME VERTEX-ANIMATED HEM) ────────────
-  const bodyData = createGhostBodyGeometry(48, 32);
-  trackGeo(bodyData.geometry);
-
-  const pearlSheenBase = new THREE.Color(0xbbe8ff);
-  const pearlSheenAlt = new THREE.Color(0xd8ccff);
-  const pearlBodyMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: 0xf4f6fb,
-      roughness: 0.2,
-      metalness: 0.08,
-      clearcoat: 0.9,
-      clearcoatRoughness: 0.14,
-      sheen: 0.9,
-      sheenRoughness: 0.32,
-      sheenColor: pearlSheenBase.clone(),
-      iridescence: 0.48,
-      iridescenceIOR: 1.32,
-      emissive: new THREE.Color(0x0f172a),
-      emissiveIntensity: 0.18,
-    })
+  // ── 6. GPU PARTICLES (1 draw call) ──────────────────────────────────────
+  const particles = new AstralParticleSystem(
+    Math.min(stageWidth, stageHeight) < 420 ? 220 : 360,
+    anchors.coreCenter
   );
-
-  const bodyMesh = new THREE.Mesh(bodyData.geometry, pearlBodyMat);
-  ghostRoot.add(bodyMesh);
-
-  // ── 5. DETECTIVE TRENCHCOAT COLLAR & LAPELS ───────────────────────────────
-  const lapelGroup = new THREE.Group();
-  lapelGroup.position.set(0, -0.26, 0.0);
-  ghostRoot.add(lapelGroup);
-
-  const obsidianCoatMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: 0x141418,
-      roughness: 0.36,
-      metalness: 0.42,
-      clearcoat: 0.45,
-      clearcoatRoughness: 0.28,
-    })
-  );
-
-  const leftLapel = new THREE.Mesh(trackGeo(createLapelWingGeometry(-1)), obsidianCoatMat);
-  const rightLapel = new THREE.Mesh(trackGeo(createLapelWingGeometry(1)), obsidianCoatMat);
-  lapelGroup.add(leftLapel, rightLapel);
-
-  // Upturned back collar rim hugging the ghost's shoulders
-  const backCollarGeo = trackGeo(
-    new THREE.TorusGeometry(0.68, 0.042, 10, 36, Math.PI * 1.15)
-  );
-  const backCollar = new THREE.Mesh(backCollarGeo, obsidianCoatMat);
-  backCollar.rotation.x = Math.PI * 0.5;
-  backCollar.rotation.z = Math.PI * 0.925;
-  backCollar.position.set(0, 0.11, -0.04);
-  backCollar.scale.set(1.02, 0.92, 1.45);
-  lapelGroup.add(backCollar);
-
-  // Crisp silver-titanium lapel center clasp/tie accent
-  const silverTrimMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xe4e4e7,
-      metalness: 0.92,
-      roughness: 0.16,
-      emissive: new THREE.Color(0x38bdf8),
-      emissiveIntensity: 0.12,
-    })
-  );
-  const lapelPin = new THREE.Mesh(trackGeo(new THREE.OctahedronGeometry(0.036, 0)), silverTrimMat);
-  lapelPin.position.set(0, -0.17, 0.72);
-  lapelPin.scale.set(0.85, 1.35, 0.55);
-  lapelGroup.add(lapelPin);
-
-  // ── 6. BRUSHED TITANIUM FEDORA HAT ────────────────────────────────────────
-  const fedoraGroup = new THREE.Group();
-  const fedoraBaseY = 0.54;
-  fedoraGroup.position.set(0, fedoraBaseY, 0.02);
-  fedoraGroup.rotation.set(0.06, 0, -0.045); // Slight jaunty detective tilt
-  ghostRoot.add(fedoraGroup);
-
-  const titaniumHatMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: 0x2a2b32,
-      metalness: 0.76,
-      roughness: 0.28,
-      clearcoat: 0.42,
-      clearcoatRoughness: 0.22,
-    })
-  );
-
-  const brimMesh = new THREE.Mesh(trackGeo(createFedoraBrimGeometry(56, 8)), titaniumHatMat);
-  const crownMesh = new THREE.Mesh(trackGeo(createFedoraCrownGeometry(48, 20)), titaniumHatMat);
-  crownMesh.position.y = 0.01;
-  fedoraGroup.add(brimMesh, crownMesh);
-
-  // Luminous silver-titanium hatband ribbon
-  const hatbandMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xe4e4e7,
-      metalness: 0.9,
-      roughness: 0.15,
-      emissive: new THREE.Color(0x94a3b8),
-      emissiveIntensity: 0.22,
-      side: THREE.DoubleSide,
-    })
-  );
-  const hatbandMesh = new THREE.Mesh(trackGeo(createHatbandGeometry()), hatbandMat);
-  hatbandMesh.position.y = 0.085;
-  fedoraGroup.add(hatbandMesh);
-
-  // Iconic detective shield pin centered on front of the hatband
-  const shieldPinMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xffffff,
-      metalness: 0.95,
-      roughness: 0.1,
-      emissive: new THREE.Color(0xbae6fd),
-      emissiveIntensity: 0.45,
-    })
-  );
-  const shieldPin = new THREE.Mesh(
-    trackGeo(new THREE.CylinderGeometry(0.042, 0.042, 0.028, 20)),
-    shieldPinMat
-  );
-  shieldPin.rotation.x = Math.PI * 0.5;
-  shieldPin.position.set(0, 0.09, 0.648);
-  fedoraGroup.add(shieldPin);
-
-  // ── 7. EXPRESSIVE 3D EYES & GLOWING DETECTIVE MONOCLE ─────────────────────
-  const obsidianEyeMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: 0x09090b,
-      roughness: 0.12,
-      metalness: 0.25,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.06,
-    })
-  );
-  const pupilGlowMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xf0f9ff,
-    })
-  );
-  const cyanGlowMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x7dd3fc,
-      transparent: true,
-      opacity: 0.92,
-    })
-  );
-
-  // Left Eye (sleek investigative obsidian eye with cursor-tracking catchlight)
-  const leftEyeGroup = new THREE.Group();
-  leftEyeGroup.position.set(-0.24, 0.18, 0.575);
-  leftEyeGroup.rotation.y = -0.26;
-  ghostRoot.add(leftEyeGroup);
-
-  const leftEyeOrb = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.085, 20, 16)),
-    obsidianEyeMat
-  );
-  leftEyeOrb.scale.set(1.25, 0.72, 0.58); // Investigative sleek squint proportion
-  leftEyeGroup.add(leftEyeOrb);
-
-  const leftPupil = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.024, 12, 10)),
-    pupilGlowMat
-  );
-  leftPupil.position.set(0, 0.008, 0.052);
-  leftEyeGroup.add(leftPupil);
-
-  // Right Eye (behind monocle)
-  const rightEyeGroup = new THREE.Group();
-  rightEyeGroup.position.set(0.24, 0.19, 0.575);
-  rightEyeGroup.rotation.y = 0.26;
-  ghostRoot.add(rightEyeGroup);
-
-  const rightEyeOrb = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.095, 20, 16)),
-    obsidianEyeMat
-  );
-  rightEyeOrb.scale.set(1.05, 1.0, 0.58);
-  rightEyeGroup.add(rightEyeOrb);
-
-  const rightPupil = new THREE.Mesh(
-    trackGeo(new THREE.SphereGeometry(0.032, 14, 12)),
-    cyanGlowMat
-  );
-  rightPupil.position.set(0, 0, 0.058);
-  rightEyeGroup.add(rightPupil);
-
-  // Monocle assembly mounted over the right eye
-  const monocleGroup = new THREE.Group();
-  monocleGroup.position.set(0.255, 0.19, 0.65);
-  monocleGroup.rotation.y = 0.24;
-  ghostRoot.add(monocleGroup);
-
-  // Brushed silver rim
-  const monocleRimMat = trackMat(
-    new THREE.MeshStandardMaterial({
-      color: 0xf4f4f5,
-      metalness: 0.94,
-      roughness: 0.12,
-      emissive: new THREE.Color(0x38bdf8),
-      emissiveIntensity: 0.22,
-    })
-  );
-  const monocleRim = new THREE.Mesh(
-    trackGeo(new THREE.TorusGeometry(0.165, 0.02, 14, 42)),
-    monocleRimMat
-  );
-  monocleGroup.add(monocleRim);
-
-  // Refractive glass lens
-  const monocleLensMat = trackMat(
-    new THREE.MeshPhysicalMaterial({
-      color: 0xd8f3ff,
-      roughness: 0.05,
-      metalness: 0.08,
-      transmission: 0.25,
-      transparent: true,
-      opacity: 0.28,
-      clearcoat: 1.0,
-      clearcoatRoughness: 0.05,
-      depthWrite: false,
-    })
-  );
-  const monocleLens = new THREE.Mesh(
-    trackGeo(new THREE.CircleGeometry(0.155, 32)),
-    monocleLensMat
-  );
-  monocleLens.position.z = 0.004;
-  monocleGroup.add(monocleLens);
-
-  // Soft luminous monocle aura sprite/plane
-  const monocleAuraTex = trackTex(
-    createRadialGlowTexture(
-      96,
-      'rgba(224, 242, 254, 0.85)',
-      'rgba(56, 189, 248, 0.32)',
-      'rgba(56, 189, 248, 0)'
-    )
-  );
-  const monocleAuraMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      map: monocleAuraTex,
-      transparent: true,
-      opacity: 0.52,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
-  );
-  const monocleAura = new THREE.Mesh(
-    trackGeo(new THREE.PlaneGeometry(0.58, 0.58)),
-    monocleAuraMat
-  );
-  monocleAura.position.z = 0.015;
-  monocleGroup.add(monocleAura);
-
-  // Holographic rotating scan reticle (ring + 4 crosshair ticks, matching logo crosshair!)
-  const reticleGroup = new THREE.Group();
-  reticleGroup.position.z = 0.024;
-  monocleGroup.add(reticleGroup);
-
-  const reticleMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0xe0f2fe,
-      transparent: true,
-      opacity: 0.82,
-      depthWrite: false,
-      blending: THREE.AdditiveBlending,
-    })
-  );
-
-  const reticleRing = new THREE.Mesh(
-    trackGeo(new THREE.RingGeometry(0.115, 0.128, 36)),
-    reticleMat
-  );
-  reticleGroup.add(reticleRing);
-
-  // 4 crosshair ticks merged into 4 tiny thin planes inside reticleGroup
-  const tickGeo = trackGeo(new THREE.PlaneGeometry(0.014, 0.055));
-  const tickOffsets: [number, number, number][] = [
-    [0, 0.135, 0],
-    [0, -0.135, 0],
-    [0.135, 0, Math.PI * 0.5],
-    [-0.135, 0, Math.PI * 0.5],
-  ];
-  for (let i = 0; i < tickOffsets.length; i++) {
-    const [tx, ty, rot] = tickOffsets[i];
-    const tick = new THREE.Mesh(tickGeo, reticleMat);
-    tick.position.set(tx, ty, 0.001);
-    tick.rotation.z = rot;
-    reticleGroup.add(tick);
-  }
-
-  // Holographic scan beam cone (activates smoothly during 'monocle-scan')
-  const scanBeamGeo = trackGeo(new THREE.ConeGeometry(0.46, 1.35, 28, 1, true));
-  scanBeamGeo.translate(0, -0.675, 0);
-  scanBeamGeo.rotateX(-Math.PI * 0.5); // Apex at monocle, flaring forward (+Z)
-  const scanBeamMat = trackMat(
-    new THREE.MeshBasicMaterial({
-      color: 0x38bdf8,
-      transparent: true,
-      opacity: 0.0,
-      depthWrite: false,
-      side: THREE.DoubleSide,
-      blending: THREE.AdditiveBlending,
-    })
-  );
-  const scanBeam = new THREE.Mesh(scanBeamGeo, scanBeamMat);
-  scanBeam.position.z = 0.02;
-  scanBeam.visible = false;
-  monocleGroup.add(scanBeam);
-
-  // Delicate beaded monocle chain draping from right rim down to right lapel (single InstancedMesh!)
-  const chainCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.41, 0.16, 0.62),
-    new THREE.Vector3(0.57, 0.06, 0.56),
-    new THREE.Vector3(0.61, -0.11, 0.52),
-    new THREE.Vector3(0.51, -0.26, 0.56),
-    new THREE.Vector3(0.39, -0.34, 0.61),
-  ]);
-  const chainBeadCount = 14;
-  const chainBeadGeo = trackGeo(new THREE.SphereGeometry(0.014, 8, 8));
-  const chainMesh = new THREE.InstancedMesh(chainBeadGeo, silverTrimMat, chainBeadCount);
-  const chainPoints = chainCurve.getPoints(chainBeadCount - 1);
-  const tmpMatrix = new THREE.Matrix4();
-  for (let i = 0; i < chainBeadCount; i++) {
-    const pt = chainPoints[i];
-    tmpMatrix.makeTranslation(pt.x, pt.y, pt.z);
-    chainMesh.setMatrixAt(i, tmpMatrix);
-  }
-  chainMesh.instanceMatrix.needsUpdate = true;
-  ghostRoot.add(chainMesh);
-
-  // ── 8. SPECTRAL STARDUST PARTICLES ────────────────────────────────────────
-  const particles = new SpectralParticleSystem(88);
   scene.add(particles.points);
+  const syncParticleViewport = () => {
+    particles.setViewport(stageHeight * renderer.getPixelRatio());
+  };
+  syncParticleViewport();
 
-  // ── 9. INTERACTION & PHYSICS STATE (ZERO ALLOCATION IN RENDER LOOP) ───────
-  let targetPointerX = 0;
-  let targetPointerY = 0;
+  // ── 7. PRE-ALLOCATED SCRATCH STATE ──────────────────────────────────────
+  // Three.js ColorManagement is enabled by default, so hex constructors already convert sRGB → linear.
+  const eyeBase = new THREE.Color(0x67e8f9);
+  const eyePearl = new THREE.Color(0xf1f5ff);
+  const eyeViolet = new THREE.Color(0xa78bfa);
+  const eyeCyan = new THREE.Color(0x38bdf8);
+  const eyeTarget = new THREE.Color();
+  U.uEyeColor.value.copy(eyeBase);
+
+  const particleState: AstralParticleUpdate = {
+    pointerX: 0,
+    pointerY: 0,
+    pointerEnergy: 0,
+    hover: 0,
+    converge: 0,
+    fade: reducedMotion ? 1 : 0.14,
+    reducedMotion,
+  };
+
+  // Pointer
+  let targetPtrX = 0;
+  let targetPtrY = 0;
   let pointerInside = false;
+  let smoothPtrX = 0;
+  let smoothPtrY = 0;
+  let prevPtrX = 0;
+  let prevPtrY = 0;
+  let pointerEnergy = 0;
   let isHovering = false;
+  let hoverBlend = 0;
+
+  // Springs: gaze (primary), body / halo / petals / core (secondary inertial lag)
+  const gazeX = new Spring(120, 17);
+  const gazeY = new Spring(120, 17);
+  const bodyX = new Spring(26, 7.5);
+  const bodyY = new Spring(26, 7.5);
+  const haloX = new Spring(14, 4.2);
+  const haloY = new Spring(14, 4.2);
+  const coreSwing = new Spring(32, 5.5);
+  const swayZ = new Spring(40, 8);
+
+  // Organic blink + micro-saccades
+  let nextBlinkAt = 1.6 + Math.random() * 2.5;
+  let blinkStart = -10;
+  let doubleBlinkPending = false;
+  let nextSaccadeAt = 0.6;
+  let saccadeX = 0;
+  let saccadeY = 0;
+
+  // Reactions
+  let activeReaction: GhostReaction | null = null;
+  let reactionTime = 0;
+  let reactionCycleIndex = 0;
+  let phaseBurstFired = false;
+  let flareBurstFired = false;
+  let haloSpin = 0;
+  let coreSpin = 0;
+
+  // Lifecycle
+  let rafId = 0;
+  let lastTime = 0;
+  let elapsed = 0;
+  let fade = reducedMotion ? 1 : 0.14;
+  let motion = reducedMotion ? 0.15 : 1;
   let isVisible = true;
   let isDocumentHidden = typeof document !== 'undefined' ? document.hidden : false;
   let isDisposed = false;
   let isContextLost = false;
 
-  // Smoothed pointer & velocity
-  let smoothPtrX = 0;
-  let smoothPtrY = 0;
-  let prevPtrX = 0;
-  let prevPtrY = 0;
-  let ptrVelX = 0;
-  let ptrVelY = 0;
-  let hoverBlend = 0;
+  U.uFade.value = fade;
+  U.uMotion.value = motion;
 
-  // Spring states for fedora lift/tilt
-  let fedoraLift = 0;
-  let fedoraLiftVel = 0;
-  let fedoraTiltZ = 0;
-  let fedoraTiltVel = 0;
+  const shouldRun = () => isVisible && !isDocumentHidden && !isDisposed && !isContextLost;
 
-  // Blink state
-  let nextBlinkTime = 2.6;
-  let blinkElapsed = -1;
-  const blinkDuration = 0.16;
-
-  // Reaction state machine
-  let reactionCycleIndex = 0;
-  let activeReaction: GhostReaction | null = null;
-  let reactionTime = 0;
-
-  // Pre-allocated scratch color for pearl iridescence
-  const scratchColor = new THREE.Color();
-
-  // ── 10. RENDER LOOP MANAGEMENT ────────────────────────────────────────────
-  let rafId = 0;
-  let elapsed = 0;
-  let lastTimestamp = 0;
-
-  const shouldRun = () => !isDisposed && !isContextLost && isVisible && !isDocumentHidden;
+  const startLoop = () => {
+    if (rafId || !shouldRun()) return;
+    lastTime = 0;
+    rafId = requestAnimationFrame(tick);
+  };
 
   const stopLoop = () => {
-    if (rafId !== 0) {
+    if (rafId) {
       cancelAnimationFrame(rafId);
       rafId = 0;
     }
   };
 
-  const startLoop = () => {
-    if (rafId === 0 && shouldRun()) {
-      lastTimestamp = 0;
-      rafId = requestAnimationFrame(tick);
-    }
-  };
-
-  const updateHemVertices = (time: number, velX: number, velY: number, burstBoost: number) => {
-    const posAttr = bodyData.geometry.attributes.position as THREE.BufferAttribute;
-    const posArr = posAttr.array as Float32Array;
-    const baseArr = bodyData.basePositions;
-    const weights = bodyData.hemWeights;
-    const angles = bodyData.angles;
-    const count = weights.length;
-
-    const motionScale = reducedMotion ? 0.25 : 1.0;
-    const waveSpeed = time * 2.5;
-    const trailX = clamp(-velX * 0.095, -0.18, 0.18) * motionScale;
-    const trailY = clamp(-velY * 0.055, -0.1, 0.1) * motionScale;
-    const rippleAmp = (0.028 + Math.min(Math.abs(velX) * 0.012, 0.035) + burstBoost * 0.055) * motionScale;
-
-    for (let i = 0; i < count; i++) {
-      const w = weights[i];
-      if (w <= 0) continue;
-
-      const i3 = i * 3;
-      const theta = angles[i];
-      const wave1 = Math.sin(theta * 3 - waveSpeed) * rippleAmp;
-      const wave2 = Math.cos(theta * 5 + waveSpeed * 1.35) * (rippleAmp * 0.55);
-
-      posArr[i3] = baseArr[i3] + trailX * w + Math.sin(theta) * wave2 * w;
-      posArr[i3 + 1] = baseArr[i3 + 1] + (wave1 + trailY) * w;
-      posArr[i3 + 2] = baseArr[i3 + 2] + Math.cos(theta) * wave2 * w;
-    }
-
-    posAttr.needsUpdate = true;
-    bodyData.geometry.computeVertexNormals();
-  };
-
-  const tick = (now: number) => {
+  // ── 8. ANIMATION LOOP (zero allocations) ────────────────────────────────
+  function tick(now: number) {
     rafId = 0;
     if (!shouldRun()) return;
 
-    if (lastTimestamp === 0) {
-      lastTimestamp = now;
-    }
-    const rawDt = (now - lastTimestamp) * 0.001;
-    lastTimestamp = now;
-    const dt = clamp(rawDt, 0.001, 0.05);
+    const rawDt = lastTime ? (now - lastTime) / 1000 : 1 / 60;
+    lastTime = now;
+    const dt = Math.min(Math.max(rawDt, 0), 0.05);
     elapsed += dt;
 
-    // Smooth hover blend
-    const hoverTarget = isHovering ? 1 : 0;
-    hoverBlend += (hoverTarget - hoverBlend) * Math.min(1, dt * 6.5);
+    // Global motion scale & intro materialize
+    motion += ((reducedMotion ? 0.15 : 1) - motion) * damp(5, dt);
+    fade = Math.min(1, fade + dt * (reducedMotion ? 10 : 1.25));
+    U.uMotion.value = motion;
+    U.uFade.value = smooth01(fade);
+    U.uTime.value = elapsed;
 
-    // Smooth pointer tracking & velocity estimation
-    const followRate = Math.min(1, dt * (pointerInside ? 9.5 : 4.2));
-    const goalX = pointerInside ? targetPointerX : targetPointerX * 0.45;
-    const goalY = pointerInside ? targetPointerY : targetPointerY * 0.45;
-
+    // ── Pointer smoothing & velocity ─────────────────────────────────────
+    const ptrK = damp(reducedMotion ? 4 : 9, dt);
+    smoothPtrX += (targetPtrX - smoothPtrX) * ptrK;
+    smoothPtrY += (targetPtrY - smoothPtrY) * ptrK;
+    const invDt = dt > 1e-4 ? 1 / dt : 0;
+    const velX = (smoothPtrX - prevPtrX) * invDt;
+    const velY = (smoothPtrY - prevPtrY) * invDt;
     prevPtrX = smoothPtrX;
     prevPtrY = smoothPtrY;
-    smoothPtrX += (goalX - smoothPtrX) * followRate;
-    smoothPtrY += (goalY - smoothPtrY) * followRate;
+    const speed = Math.sqrt(velX * velX + velY * velY);
+    const energyTarget = pointerInside ? clamp(0.35 + speed * 0.22, 0, 1) : clamp(speed * 0.08, 0, 0.3);
+    pointerEnergy += (energyTarget - pointerEnergy) * damp(energyTarget > pointerEnergy ? 8 : 2.2, dt);
 
-    const instVelX = (smoothPtrX - prevPtrX) / dt;
-    const instVelY = (smoothPtrY - prevPtrY) / dt;
-    ptrVelX += (instVelX - ptrVelX) * Math.min(1, dt * 10);
-    ptrVelY += (instVelY - ptrVelY) * Math.min(1, dt * 10);
-    const pointerSpeed = Math.sqrt(ptrVelX * ptrVelX + ptrVelY * ptrVelY);
+    hoverBlend += ((isHovering ? 1 : 0) - hoverBlend) * damp(6, dt);
+    U.uHover.value = hoverBlend;
 
-    // ── Reaction timelines ──────────────────────────────────────────────────
-    let rxHatLift = 0;
-    let rxHatPitch = 0;
-    let rxHatRoll = 0;
-    let rxBodySpinY = 0;
-    let rxBodyBounceY = 0;
-    let rxScanIntensity = 0;
-    let rxBurstBoost = 0;
+    // ── Reaction choreography ────────────────────────────────────────────
+    let bloom = 0;
+    let pulse = 0;
+    let coreEnergy = 1;
+    let scan = 0;
+    let phase = 0;
+    let mood = 0;
+    let eyeMix = 0;
+    let gazeSweep = 0;
+    let rootSpin = 0;
+    let lift = 0;
+    let haloScaleBoost = 0;
+    let haloSpinBoost = 0;
+    let converge = 0;
+    let forcedBlink = 0;
+    const rm = reducedMotion;
 
-    if (activeReaction !== null) {
+    if (activeReaction) {
       reactionTime += dt;
-      const duration = REACTION_DURATIONS[activeReaction];
-      const p = clamp(reactionTime / duration, 0, 1);
-
-      if (activeReaction === 'hat-tip') {
-        // Smooth detective fedora tip forward-right & playful rise
-        const env = Math.sin(p * Math.PI);
-        const smoothEnv = Math.pow(env, 0.85);
-        rxHatLift = smoothEnv * (reducedMotion ? 0.07 : 0.17);
-        rxHatPitch = smoothEnv * (reducedMotion ? 0.14 : 0.34);
-        rxHatRoll = -smoothEnv * (reducedMotion ? 0.08 : 0.22);
-        rxBodyBounceY = smoothEnv * 0.05;
-      } else if (activeReaction === 'monocle-scan') {
-        const env = Math.sin(p * Math.PI);
-        rxScanIntensity = Math.pow(env, 0.65);
-        rxBodyBounceY = env * 0.035;
-      } else if (activeReaction === 'spectral-burst') {
-        const env = Math.sin(p * Math.PI);
-        rxBurstBoost = env;
-        rxBodyBounceY = Math.sin(p * Math.PI * 2) * 0.06 * (1 - p);
-        rxHatLift = env * (reducedMotion ? 0.04 : 0.12);
-      } else if (activeReaction === 'spin-dash') {
-        const eased = easeInOutQuad(p);
-        rxBodySpinY = reducedMotion ? Math.sin(p * Math.PI) * 0.35 : eased * Math.PI * 2;
-        rxBodyBounceY = Math.sin(p * Math.PI) * (reducedMotion ? 0.04 : 0.14);
-        rxHatLift = Math.sin(p * Math.PI) * (reducedMotion ? 0.03 : 0.1);
-      }
+      const dur = REACTION_DURATIONS[activeReaction];
+      const p = reactionTime / dur;
 
       if (p >= 1) {
         activeReaction = null;
-        reactionTime = 0;
-      }
-    }
-
-    // ── Ghost root floating, cursor look-at, and velocity banking ───────────
-    const motionScale = reducedMotion ? 0.25 : 1.0;
-    const floatY = Math.sin(elapsed * 1.75) * 0.085 * motionScale;
-    const hoverLift = hoverBlend * 0.07;
-
-    ghostRoot.position.y = -0.02 + floatY + hoverLift + rxBodyBounceY;
-    ghostRoot.position.x = smoothPtrX * 0.12 * motionScale;
-
-    const targetRotY = smoothPtrX * 0.44 * motionScale + rxBodySpinY;
-    const targetRotX = -smoothPtrY * 0.26 * motionScale + Math.sin(elapsed * 1.1) * 0.025 * motionScale;
-    const bankRoll = clamp(-ptrVelX * 0.048, -0.22, 0.22) * motionScale;
-
-    ghostRoot.rotation.y = targetRotY;
-    ghostRoot.rotation.x = targetRotX;
-    ghostRoot.rotation.z = bankRoll + Math.sin(elapsed * 0.9) * 0.02 * motionScale;
-
-    // ── Fedora spring physics (reacts to upward flicks & swipes) ────────────
-    const targetHatLift =
-      (clamp(ptrVelY * 0.022, -0.03, 0.11) + hoverBlend * 0.025) * motionScale + rxHatLift;
-    const targetHatTilt = clamp(-ptrVelX * 0.032, -0.14, 0.14) * motionScale + rxHatRoll;
-
-    const hatSpring = 46;
-    const hatDamp = Math.exp(-8.5 * dt);
-    fedoraLiftVel = (fedoraLiftVel + (targetHatLift - fedoraLift) * hatSpring * dt) * hatDamp;
-    fedoraLift += fedoraLiftVel * dt;
-
-    fedoraTiltVel = (fedoraTiltVel + (targetHatTilt - fedoraTiltZ) * hatSpring * dt) * hatDamp;
-    fedoraTiltZ += fedoraTiltVel * dt;
-
-    fedoraGroup.position.y = fedoraBaseY + fedoraLift;
-    fedoraGroup.rotation.z = -0.045 + fedoraTiltZ;
-    fedoraGroup.rotation.x = 0.06 + rxHatPitch - smoothPtrY * 0.08 * motionScale;
-    fedoraGroup.rotation.y = smoothPtrX * 0.08 * motionScale;
-
-    // ── Independent eye tracking + natural blinking ─────────────────────────
-    const eyeLookX = clamp(smoothPtrX * 0.032, -0.035, 0.035);
-    const eyeLookY = clamp(smoothPtrY * 0.022, -0.024, 0.024);
-
-    leftPupil.position.x = eyeLookX;
-    leftPupil.position.y = 0.008 + eyeLookY;
-    rightPupil.position.x = eyeLookX * 1.08;
-    rightPupil.position.y = eyeLookY * 1.08;
-
-    // Blink schedule
-    let blinkScaleY = 1;
-    if (blinkElapsed < 0 && elapsed >= nextBlinkTime) {
-      blinkElapsed = 0;
-    }
-    if (blinkElapsed >= 0) {
-      blinkElapsed += dt;
-      const bp = blinkElapsed / blinkDuration;
-      if (bp >= 1) {
-        blinkElapsed = -1;
-        nextBlinkTime = elapsed + 3.1 + ((Math.sin(elapsed * 12.9898) * 0.5 + 0.5) * 2.6);
+      } else if (activeReaction === 'veil-bloom') {
+        // Mantle + petals unfurl, halo widens, serene smile, pearl eyes
+        const e = envelope(p, 0.32);
+        bloom = e;
+        pulse = e * 0.55;
+        mood = -0.6 * e;
+        eyeMix = e;
+        eyeTarget.copy(eyePearl);
+        lift = (rm ? 0.02 : 0.09) * e;
+        haloScaleBoost = (rm ? 0.04 : 0.12) * e;
+      } else if (activeReaction === 'soul-flare') {
+        // Soul core ignites → shockwave of embers, violet gaze, slight recoil
+        const e = envelope(p, 0.16);
+        coreEnergy = 1 + (rm ? 0.8 : 2) * e;
+        pulse = e;
+        mood = 0.3 * e;
+        eyeMix = e;
+        eyeTarget.copy(eyeViolet);
+        haloSpinBoost = (rm ? 0.6 : 3.2) * e;
+        lift = -(rm ? 0.01 : 0.04) * e;
+        if (!flareBurstFired && p > 0.08) {
+          flareBurstFired = true;
+          particles.triggerBurst(0.95);
+        }
+      } else if (activeReaction === 'astral-scan') {
+        // Luminous band sweeps top→bottom while gaze surveys left→right
+        scan = easeInOutCubic(clamp((p - 0.05) / 0.85, 0, 1));
+        if (p > 0.92) scan = 0;
+        const e = envelope(p, 0.2);
+        mood = 0.5 * e;
+        pulse = 0.35 * e;
+        eyeMix = e;
+        eyeTarget.copy(eyeCyan);
+        gazeSweep = Math.sin(p * Math.PI * 2) * (rm ? 0.25 : 0.9) * e;
+        haloSpinBoost = (rm ? 0.8 : 4.5) * e;
+        particles.triggerFlash(0.25 * e);
       } else {
-        // Close quickly, open smoothly
-        blinkScaleY = 1 - Math.sin(bp * Math.PI) * 0.88;
+        // phase-shift: dematerialize, full turn while ethereal, rematerialize with a burst
+        const e = Math.sin(clamp(p, 0, 1) * Math.PI);
+        phase = rm ? e * 0.45 : e;
+        rootSpin = rm ? 0 : Math.PI * 2 * easeInOutCubic(clamp((p - 0.08) / 0.8, 0, 1));
+        // Embers implode into the core while ethereal, then snap outward on rematerialize
+        const gather = p < 0.5 ? easeInOutCubic(p / 0.5) : 1 - smooth01((p - 0.5) / 0.12);
+        converge = (rm ? 0.2 : 0.65) * gather;
+        pulse = 0.4 * e;
+        eyeMix = 0.6 * e;
+        eyeTarget.copy(eyePearl);
+        const bp = (p - 0.45) / 0.12;
+        forcedBlink = bp > 0 && bp < 1 ? Math.sin(bp * Math.PI) : 0;
+        if (!phaseBurstFired && p > 0.52) {
+          phaseBurstFired = true;
+          particles.triggerBurst(0.7);
+        }
       }
     }
-    leftEyeGroup.scale.y = blinkScaleY;
-    rightEyeGroup.scale.y = Math.max(0.25, blinkScaleY);
 
-    // ── Monocle holographic reticle lock-on & scan beam ─────────────────────
-    reticleGroup.rotation.z += dt * (0.45 + hoverBlend * 0.65 + rxScanIntensity * 3.8) * (reducedMotion ? 0.3 : 1);
-    reticleGroup.position.x = eyeLookX * 0.7;
-    reticleGroup.position.y = eyeLookY * 0.7;
+    U.uBloom.value = bloom;
+    U.uReactionPulse.value = pulse;
+    U.uCoreEnergy.value = coreEnergy + hoverBlend * 0.25;
+    U.uScanProgress.value = scan;
+    U.uPhase.value = phase;
+    U.uEyeMood.value += (mood - U.uEyeMood.value) * damp(10, dt);
+    U.uEyeColor.value.copy(eyeBase);
+    if (eyeMix > 0) U.uEyeColor.value.lerp(eyeTarget, eyeMix);
 
-    const reticlePulse = 1 + Math.sin(elapsed * 3.2) * 0.045 + rxScanIntensity * 0.24;
-    reticleGroup.scale.set(reticlePulse, reticlePulse, 1);
+    // ── Organic blinking ─────────────────────────────────────────────────
+    if (elapsed >= nextBlinkAt) {
+      blinkStart = elapsed;
+      if (doubleBlinkPending) {
+        doubleBlinkPending = false;
+        nextBlinkAt = elapsed + 2.4 + Math.random() * 3.6;
+      } else if (Math.random() < 0.18) {
+        doubleBlinkPending = true;
+        nextBlinkAt = elapsed + 0.26;
+      } else {
+        nextBlinkAt = elapsed + 2.4 + Math.random() * 3.6;
+      }
+    }
+    const bt = (elapsed - blinkStart) / 0.17;
+    // Asymmetric lid: fast close, slower open
+    const blink = bt >= 0 && bt < 1 ? (bt < 0.4 ? smooth01(bt / 0.4) : 1 - smooth01((bt - 0.4) / 0.6)) : 0;
+    U.uBlink.value = Math.max(blink, forcedBlink);
 
-    const auraOpacity = 0.42 + hoverBlend * 0.22 + rxScanIntensity * 0.45 + rxBurstBoost * 0.35;
-    monocleAuraMat.opacity = clamp(auraOpacity, 0, 1);
-    const auraScale = 1 + hoverBlend * 0.14 + rxScanIntensity * 0.42;
-    monocleAura.scale.set(auraScale, auraScale, 1);
-
-    if (rxScanIntensity > 0.01) {
-      scanBeam.visible = true;
-      scanBeamMat.opacity = rxScanIntensity * 0.34;
-      const beamScale = 0.85 + easeOutCubic(rxScanIntensity) * 0.35;
-      scanBeam.scale.set(beamScale, beamScale, beamScale);
-    } else {
-      scanBeam.visible = false;
-      scanBeamMat.opacity = 0;
+    // ── Micro-saccades (tiny held gaze jitters) ──────────────────────────
+    if (elapsed >= nextSaccadeAt) {
+      const amp = rm ? 0 : pointerInside ? 0.035 : 0.07;
+      saccadeX = (Math.random() * 2 - 1) * amp;
+      saccadeY = (Math.random() * 2 - 1) * amp * 0.6;
+      nextSaccadeAt = elapsed + 0.35 + Math.random() * 1.4;
     }
 
-    // ── Dynamic pearl iridescence & cursor lighting ─────────────────────────
-    const iridMix = clamp((smoothPtrX + 1) * 0.5, 0, 1);
-    scratchColor.copy(pearlSheenBase).lerp(pearlSheenAlt, iridMix);
-    pearlBodyMat.sheenColor.copy(scratchColor);
-    pearlBodyMat.emissiveIntensity = 0.16 + hoverBlend * 0.1 + rxBurstBoost * 0.32;
+    // ── Gaze (primary spring) ────────────────────────────────────────────
+    const idleWanderX = pointerInside ? 0 : Math.sin(elapsed * 0.31) * 0.12 * motion;
+    const idleWanderY = pointerInside ? 0 : Math.sin(elapsed * 0.23 + 1.3) * 0.06 * motion;
+    const gTargetX = clamp(smoothPtrX + idleWanderX + gazeSweep, -1, 1);
+    const gTargetY = clamp(smoothPtrY + idleWanderY, -1, 1);
+    const gx = gazeX.step(gTargetX, dt);
+    const gy = gazeY.step(gTargetY, dt);
+    U.uGaze.value.set(clamp(gx + saccadeX, -1, 1), clamp(gy + saccadeY, -1, 1));
 
-    cursorLight.position.x = smoothPtrX * 2.15;
-    cursorLight.position.y = 0.35 + smoothPtrY * 1.55;
-    cursorLight.position.z = 2.45 + hoverBlend * 0.35;
-    cursorLight.intensity = 2.35 + hoverBlend * 0.85 + rxBurstBoost * 2.2 + rxScanIntensity * 1.1;
+    rig.head.rotation.y = headBaseRotY + gx * 0.3;
+    rig.head.rotation.x = headBaseRotX - gy * 0.2;
+    rig.head.rotation.z = headBaseRotZ - gx * 0.04;
 
-    cyanRimLight.intensity = 1.75 + Math.max(0, smoothPtrX) * 0.75 + rxScanIntensity * 1.2;
-    violetRimLight.intensity = 1.25 + Math.max(0, -smoothPtrX) * 0.75 + rxBurstBoost * 1.1;
+    // ── Secondary inertial lag (body → halo → core) ──────────────────────
+    const bx = bodyX.step(gx, dt);
+    const by = bodyY.step(gy, dt);
+    const hx = haloX.step(bx, dt);
+    const hy = haloY.step(by, dt);
+    const sz = swayZ.step(clamp(-velX * 0.05, -0.12, 0.12) * motion, dt);
 
-    // Subtle ground halo pulse synced to ghost hover height
-    const haloScale = 0.94 + hoverBlend * 0.14 + rxBurstBoost * 0.28 - floatY * 0.6;
-    groundHalo.scale.set(haloScale, haloScale, 1);
-    groundHaloMat.opacity = 0.65 + hoverBlend * 0.18 + rxBurstBoost * 0.25;
+    const floatY = Math.sin(elapsed * 1.15) * 0.065 * motion + Math.sin(elapsed * 0.53 + 0.7) * 0.025 * motion;
 
-    // ── Real-time scalloped hem vertex ripple ───────────────────────────────
-    updateHemVertices(elapsed, ptrVelX, ptrVelY, rxBurstBoost);
+    rig.root.position.y = rootBaseY + floatY + lift;
+    rig.root.rotation.y = rootBaseRotY + rootSpin + bx * 0.1;
 
-    // ── Spectral stardust particles (magnetic cursor swirl & bursts) ────────
-    particles.update(
-      dt,
-      elapsed,
-      smoothPtrX * 1.85,
-      smoothPtrY * 1.45,
-      pointerInside,
-      pointerSpeed,
-      reducedMotion
-    );
+    rig.body.rotation.y = bodyBaseRotY + bx * 0.12;
+    rig.body.rotation.x = bodyBaseRotX - by * 0.06 + Math.sin(elapsed * 0.9) * 0.015 * motion;
+    rig.body.rotation.z = bodyBaseRotZ + sz + Math.sin(elapsed * 0.7 + 0.4) * 0.02 * motion;
+
+    rig.shoulders.rotation.y = shouldersBaseRotY + bx * 0.08;
+    rig.shoulders.rotation.z = shouldersBaseRotZ + sz * 0.6;
+    rig.shoulders.position.y = shouldersBaseY + Math.sin(elapsed * 1.15 - 0.6) * 0.02 * motion;
+
+    haloSpin += dt * (0.12 * motion + haloSpinBoost);
+    rig.halo.rotation.z = haloBaseRotZ + haloSpin;
+    rig.halo.rotation.x = haloBaseRotX - hy * 0.14;
+    rig.halo.rotation.y = haloBaseRotY + hx * 0.18;
+    rig.halo.position.y = haloBaseY + Math.sin(elapsed * 1.15 - 0.9) * 0.03 * motion;
+    const hs = haloBaseScale * (1 + haloScaleBoost + hoverBlend * 0.02);
+    rig.halo.scale.set(hs, hs, hs);
+
+    const cs = coreSwing.step(-floatY * 2.2 + lift * -1.5, dt);
+    coreSpin += dt * (0.5 + (coreEnergy - 1) * 2.4) * motion;
+    rig.soulCore.position.y = coreBaseY + cs * 0.25;
+    rig.coreCrystal.rotation.y = crystalBaseRotY + coreSpin;
+
+    // ── Light choreography ──────────────────────────────────────────────
+    keyLight.position.x = -2.4 + smoothPtrX * 1.4;
+    keyLight.position.y = 3.4 + smoothPtrY * 0.9;
+    cyanRim.intensity = 2.0 + Math.max(0, smoothPtrX) * 0.8 + scan * 1.4 + hoverBlend * 0.3;
+    violetRim.intensity = 1.6 + Math.max(0, -smoothPtrX) * 0.8 + (coreEnergy - 1) * 0.9;
+    coreLight.intensity = 0.9 + (coreEnergy - 1) * 2.2 + hoverBlend * 0.35;
+    coreLight.position.y = anchors.coreCenter.y + rig.root.position.y;
+    coreLight.color.copy(U.uEyeColor.value);
+
+    // Ground halo breathes inversely with levitation height
+    const gs = 1 - floatY * 1.4 - lift * 1.2 + hoverBlend * 0.06 + (coreEnergy - 1) * 0.08;
+    groundHalo.scale.set(gs, gs, 1);
+    groundMat.opacity = (0.5 + hoverBlend * 0.12 + pulse * 0.2) * (1 - phase * 0.6) * U.uFade.value;
+
+    // ── Particles (zero allocations — reuses pre-allocated particleState) ──
+    particles.setCore(anchors.coreCenter.x, anchors.coreCenter.y + rig.root.position.y, anchors.coreCenter.z);
+    particleState.pointerX = smoothPtrX * viewHalfWidth;
+    particleState.pointerY = CONTENT_CENTER_Y + smoothPtrY * viewHalfHeight;
+    particleState.pointerEnergy = pointerEnergy;
+    particleState.hover = hoverBlend;
+    particleState.converge = converge;
+    particleState.fade = U.uFade.value;
+    particleState.reducedMotion = reducedMotion;
+    particles.update(dt, particleState);
+
+    // Subtle camera parallax (lookAt reuses three's internal scratch → no alloc)
+    camera.position.x = smoothPtrX * 0.12 * motion;
+    camera.position.y = CONTENT_CENTER_Y + smoothPtrY * 0.08 * motion;
+    camera.lookAt(0, CONTENT_CENTER_Y, 0);
 
     renderer.render(scene, camera);
     rafId = requestAnimationFrame(tick);
-  };
+  }
 
-  // ── 11. EVENT LISTENERS (CONTEXT LOST & DOCUMENT VISIBILITY) ──────────────
+  // ── 9. CONTEXT LOSS & DOCUMENT VISIBILITY ───────────────────────────────
   const handleContextLost = (event: Event) => {
     event.preventDefault();
     isContextLost = true;
@@ -795,46 +559,88 @@ export function createGhostScene(
     callbacks.onContextLost?.();
   };
 
+  const handleContextRestored = () => {
+    if (isDisposed) return;
+    isContextLost = false;
+    // PMREM render-target contents do not survive a context loss → rebuild and rebind.
+    const old = envTarget;
+    envTarget = createStudioEnvMap(renderer);
+    scene.environment = envTarget.texture;
+    rig.root.traverse((obj) => {
+      if (obj instanceof THREE.Mesh) {
+        const mat = obj.material;
+        if (mat && !Array.isArray(mat) && 'envMap' in mat) {
+          const envMat = mat as THREE.MeshStandardMaterial;
+          if (envMat.envMap === old.texture) {
+            envMat.envMap = envTarget.texture;
+            envMat.needsUpdate = true;
+          }
+        }
+      }
+    });
+    old.dispose();
+
+    // Re-sync viewport & render a crisp frame in case the canvas resized while lost.
+    applyDpr();
+    renderer.setSize(stageWidth, stageHeight, false);
+    frameCamera();
+    syncParticleViewport();
+    renderer.compile(scene, camera);
+    renderer.render(scene, camera);
+    callbacks.onReady?.();
+    startLoop();
+  };
+
   const handleVisibilityChange = () => {
     isDocumentHidden = document.hidden;
-    if (isDocumentHidden) {
-      stopLoop();
-    } else {
-      startLoop();
-    }
+    if (isDocumentHidden) stopLoop();
+    else startLoop();
   };
 
   canvas.addEventListener('webglcontextlost', handleContextLost, false);
+  canvas.addEventListener('webglcontextrestored', handleContextRestored, false);
   if (typeof document !== 'undefined') {
     document.addEventListener('visibilitychange', handleVisibilityChange, false);
   }
 
-  // Render first frame immediately so there's zero blank flash, then fire onReady
+  // Sync ground halo & particle fade with initial uFade so frame 0 has zero brightness flash.
+  const initialFade = smooth01(fade);
+  U.uFade.value = initialFade;
+  groundMat.opacity = 0.5 * initialFade;
+  particleState.fade = initialFade;
+  particles.update(0, particleState);
+
+  // Compile all programs up-front so the first interactive frame never hitches.
+  renderer.compile(scene, camera);
   renderer.render(scene, camera);
   callbacks.onReady?.();
   startLoop();
 
-  // ── 12. PUBLIC CONTROLLER API ─────────────────────────────────────────────
+  // ── 10. PUBLIC CONTROLLER API ───────────────────────────────────────────
   return {
     setPointer(nx: number, ny: number, inside: boolean) {
-      targetPointerX = clamp(nx, -1, 1);
-      targetPointerY = clamp(ny, -1, 1);
+      targetPtrX = clamp(nx, -1, 1);
+      targetPtrY = clamp(ny, -1, 1);
       pointerInside = inside;
     },
 
     triggerReaction(reaction?: GhostReaction) {
-      const chosen =
-        reaction ?? REACTION_CYCLE[reactionCycleIndex++ % REACTION_CYCLE.length];
+      if (isDisposed) return;
+      const chosen = reaction ?? REACTION_CYCLE[reactionCycleIndex++ % REACTION_CYCLE.length];
       activeReaction = chosen;
       reactionTime = 0;
+      phaseBurstFired = false;
+      flareBurstFired = false;
 
-      if (chosen === 'spectral-burst') {
-        particles.triggerBurst(reducedMotion ? 1.3 : 3.4);
-      } else if (chosen === 'spin-dash') {
-        particles.triggerBurst(reducedMotion ? 0.8 : 1.9);
+      if (chosen === 'veil-bloom') {
+        particles.triggerBurst(0.4);
+      } else if (chosen === 'astral-scan') {
+        particles.triggerFlash(0.4);
       }
 
       callbacks.onReaction?.(chosen);
+      // If paused (e.g. reduced visibility edge cases), render one frame of feedback.
+      if (!rafId && shouldRun()) startLoop();
     },
 
     setHovering(hovering: boolean) {
@@ -843,24 +649,24 @@ export function createGhostScene(
 
     setReducedMotion(reduced: boolean) {
       reducedMotion = reduced;
+      if (reduced) fade = 1;
     },
 
     setVisible(visible: boolean) {
       isVisible = visible;
-      if (visible) {
-        startLoop();
-      } else {
-        stopLoop();
-      }
+      if (visible) startLoop();
+      else stopLoop();
     },
 
     resize(width: number, height: number) {
       if (isDisposed || width <= 0 || height <= 0) return;
-      camera.aspect = width / height;
-      camera.updateProjectionMatrix();
-      applyDpr(width);
+      stageWidth = width;
+      stageHeight = height;
+      applyDpr();
       renderer.setSize(width, height, false);
-      if (!rafId && shouldRun()) {
+      frameCamera();
+      syncParticleViewport();
+      if (!rafId && !isContextLost) {
         renderer.render(scene, camera);
       }
     },
@@ -871,26 +677,29 @@ export function createGhostScene(
       stopLoop();
 
       canvas.removeEventListener('webglcontextlost', handleContextLost, false);
+      canvas.removeEventListener('webglcontextrestored', handleContextRestored, false);
       if (typeof document !== 'undefined') {
         document.removeEventListener('visibilitychange', handleVisibilityChange, false);
       }
 
+      scene.remove(rig.root);
+      rig.dispose();
       particles.dispose();
-      chainMesh.dispose();
-      studioEnvTarget.dispose();
-
-      for (let i = 0; i < geometries.length; i++) {
-        geometries[i].dispose();
-      }
-      for (let i = 0; i < materials.length; i++) {
-        materials[i].dispose();
-      }
-      for (let i = 0; i < textures.length; i++) {
-        textures[i].dispose();
-      }
+      groundGeo.dispose();
+      groundMat.dispose();
+      groundTexture.dispose();
+      coreLight.dispose();
+      keyLight.dispose();
+      fillLight.dispose();
+      cyanRim.dispose();
+      violetRim.dispose();
+      hemiLight.dispose();
 
       scene.environment = null;
+      envTarget.dispose();
       scene.clear();
+
+      renderer.renderLists.dispose();
       renderer.dispose();
     },
   };

@@ -76,11 +76,19 @@ export function BrandLogo() {
 
 const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 350, damping: 28, mass: 0.6 };
 const REACTION_ORDER: GhostReaction[] = [
-  'hat-tip',
-  'monocle-scan',
-  'spectral-burst',
-  'spin-dash',
+  'veil-bloom',
+  'soul-flare',
+  'astral-scan',
+  'phase-shift',
 ];
+
+/** Per-reaction accent (RGB triplets) used by the click ripple + telemetry pill. */
+const REACTION_ACCENTS: Record<GhostReaction, string> = {
+  'veil-bloom': '226, 232, 255', // silver pearl
+  'soul-flare': '139, 92, 246', // astral violet
+  'astral-scan': '56, 189, 248', // ice cyan
+  'phase-shift': '165, 180, 252', // spectral lavender
+};
 
 interface GhostStageCopy {
   ariaLabel: string;
@@ -91,35 +99,35 @@ function getGhostStageCopy(locale: string): GhostStageCopy {
   if (locale === 'ua') {
     return {
       ariaLabel:
-        'Інтерактивний 3D-маскот Ghostboard Detective. Рухайте курсором, щоб привид стежив поглядом, натисніть або Enter для реакції.',
+        'Інтерактивний 3D-маскот Ghostboard — Астральний Фантом. Рухайте курсором, щоб привид стежив поглядом, натисніть або Enter для реакції.',
       reactions: {
-        'hat-tip': 'Уклін федорою',
-        'monocle-scan': 'Скан моноклем',
-        'spectral-burst': 'Спектральний імпульс',
-        'spin-dash': 'Примарний оберт',
+        'veil-bloom': 'Розквіт вуалі',
+        'soul-flare': 'Спалах душі',
+        'astral-scan': 'Астральний скан',
+        'phase-shift': 'Фазовий зсув',
       },
     };
   }
   if (locale === 'pl') {
     return {
       ariaLabel:
-        'Interaktywna maskotka 3D Ghostboard Detective. Poruszaj kursorem, aby śledziła wzrokiem, kliknij lub naciśnij Enter, aby wywołać reakcję.',
+        'Interaktywna maskotka 3D Ghostboard — Astralny Fantom. Poruszaj kursorem, aby śledziła wzrokiem, kliknij lub naciśnij Enter, aby wywołać reakcję.',
       reactions: {
-        'hat-tip': 'Ukłon fedorą',
-        'monocle-scan': 'Skan monoklem',
-        'spectral-burst': 'Impuls spektralny',
-        'spin-dash': 'Widmowy obrót',
+        'veil-bloom': 'Rozkwit welonu',
+        'soul-flare': 'Rozbłysk duszy',
+        'astral-scan': 'Skan astralny',
+        'phase-shift': 'Przesunięcie fazowe',
       },
     };
   }
   return {
     ariaLabel:
-      'Interactive 3D Ghostboard Detective mascot. Move your pointer to guide its gaze, click or press Enter for a reaction.',
+      'Interactive 3D Ghostboard Astral Phantom mascot. Move your pointer to guide its gaze, click or press Enter for a reaction.',
     reactions: {
-      'hat-tip': 'Fedora Tip',
-      'monocle-scan': 'Monocle Scan',
-      'spectral-burst': 'Spectral Pulse',
-      'spin-dash': 'Phantom Spin',
+      'veil-bloom': 'Veil Bloom',
+      'soul-flare': 'Soul Flare',
+      'astral-scan': 'Astral Scan',
+      'phase-shift': 'Phase Shift',
     },
   };
 }
@@ -153,6 +161,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
 
   const [isReady, setIsReady] = useState(false);
   const [webglFailed, setWebglFailed] = useState(false);
+  const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [activeReaction, setActiveReaction] = useState<ActiveReactionState | null>(null);
 
@@ -201,6 +210,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
 
     if (typeof window === 'undefined' || !('WebGLRenderingContext' in window)) {
       setWebglFailed(true);
+      setWebglUnavailable(true);
       return;
     }
 
@@ -249,7 +259,10 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
             reducedMotion: reducedMotionRef.current,
             callbacks: {
               onReady: () => {
-                if (!cancelled) setIsReady(true);
+                if (!cancelled) {
+                  setWebglFailed(false);
+                  setIsReady(true);
+                }
               },
               onReaction: (reaction) => {
                 if (!cancelled) showReactionFeedback(reaction);
@@ -276,6 +289,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
         } catch {
           if (!cancelled) {
             setWebglFailed(true);
+            setWebglUnavailable(true);
             setIsReady(false);
           }
         }
@@ -283,6 +297,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
       .catch(() => {
         if (!cancelled) {
           setWebglFailed(true);
+          setWebglUnavailable(true);
           setIsReady(false);
         }
       });
@@ -429,7 +444,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
               '--mx': '50%',
               '--my': '50%',
               background:
-                'radial-gradient(circle at var(--mx) var(--my), rgba(56, 189, 248, 0.17) 0%, rgba(139, 92, 246, 0.11) 34%, rgba(255, 255, 255, 0.03) 56%, transparent 74%)',
+                'radial-gradient(circle at var(--mx) var(--my), rgba(56, 189, 248, 0.14) 0%, rgba(139, 92, 246, 0.1) 30%, rgba(226, 232, 255, 0.025) 54%, transparent 72%)',
             } as React.CSSProperties
           }
           className="pointer-events-none absolute inset-0 rounded-full transition-opacity duration-500"
@@ -438,16 +453,16 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
         {/* Subtle Levitation Ground Halo */}
         <div
           aria-hidden="true"
-          className="pointer-events-none absolute bottom-7 sm:bottom-9 left-1/2 -translate-x-1/2 w-44 sm:w-56 h-7 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(56,189,248,0.22)_0%,rgba(139,92,246,0.1)_48%,transparent_75%)] blur-md opacity-75"
+          className="pointer-events-none absolute bottom-6 sm:bottom-8 left-1/2 -translate-x-1/2 w-52 sm:w-64 h-8 rounded-full bg-[radial-gradient(ellipse_at_center,rgba(125,211,252,0.16)_0%,rgba(139,92,246,0.1)_45%,transparent_74%)] blur-lg opacity-70"
         />
 
-        {/* Live Three.js WebGL Canvas */}
-        {!webglFailed && (
+        {/* Live Three.js WebGL Canvas (kept mounted during transient context loss so webglcontextrestored can recover) */}
+        {!webglUnavailable && (
           <canvas
             ref={canvasRef}
             aria-hidden="true"
-            className={`absolute inset-0 w-full h-full block transition-opacity duration-500 ease-out ${
-              isReady ? 'opacity-100' : 'opacity-0'
+            className={`pointer-events-none absolute inset-0 w-full h-full block transition-opacity duration-500 ease-out ${
+              isReady && !webglFailed ? 'opacity-100' : 'opacity-0'
             }`}
           />
         )}
@@ -483,13 +498,14 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
                   ? {
                       scale: [1, 1.07, 0.97, 1],
                       rotateZ:
-                        activeReaction.type === 'spin-dash'
+                        activeReaction.type === 'phase-shift'
                           ? [0, 360]
-                          : activeReaction.type === 'hat-tip'
-                            ? [0, -8, 4, 0]
-                            : [0, 3, -3, 0],
+                          : activeReaction.type === 'astral-scan'
+                            ? [0, -6, 6, 0]
+                            : [0, 2, -2, 0],
+                      opacity: activeReaction.type === 'phase-shift' ? [1, 0.35, 1] : 1,
                     }
-                  : { scale: 1, rotateZ: 0 }
+                  : { scale: 1, rotateZ: 0, opacity: 1 }
               }
               transition={SPRING_SNAPPY}
               style={{
@@ -520,7 +536,11 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
               animate={{ scale: 1.45, opacity: 0 }}
               exit={{ opacity: 0 }}
               transition={{ duration: 0.65, ease: [0.16, 1, 0.3, 1] }}
-              className="pointer-events-none absolute w-48 h-48 sm:w-56 sm:h-56 rounded-full border border-sky-300/35 shadow-[0_0_24px_rgba(56,189,248,0.2)]"
+              style={{
+                borderColor: `rgba(${REACTION_ACCENTS[activeReaction.type]}, 0.38)`,
+                boxShadow: `0 0 28px rgba(${REACTION_ACCENTS[activeReaction.type]}, 0.22), inset 0 0 18px rgba(${REACTION_ACCENTS[activeReaction.type]}, 0.1)`,
+              }}
+              className="pointer-events-none absolute w-48 h-48 sm:w-56 sm:h-56 rounded-full border"
             />
           )}
         </AnimatePresence>
@@ -536,11 +556,15 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
               animate={{ opacity: 1, y: 0, scale: 1 }}
               exit={{ opacity: 0, y: -4, scale: 0.96 }}
               transition={SPRING_SNAPPY}
-              className="pointer-events-none absolute bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0d0f14]/80 backdrop-blur-xl border border-white/[0.1] shadow-[0_8px_24px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.08)]"
+              className="pointer-events-none absolute bottom-3 sm:bottom-5 left-1/2 -translate-x-1/2 z-20 inline-flex items-center gap-2 px-3 py-1 rounded-full bg-[#0d0f12]/80 backdrop-blur-xl border border-white/[0.08] shadow-[0_8px_24px_rgba(0,0,0,0.55),inset_0_1px_0_rgba(255,255,255,0.08)]"
             >
               <span
                 aria-hidden="true"
-                className="w-1.5 h-1.5 rounded-full bg-sky-400 shadow-[0_0_8px_rgba(56,189,248,0.9)]"
+                style={{
+                  backgroundColor: `rgb(${REACTION_ACCENTS[activeReaction.type]})`,
+                  boxShadow: `0 0 10px rgba(${REACTION_ACCENTS[activeReaction.type]}, 0.95)`,
+                }}
+                className="w-1.5 h-1.5 rounded-full"
               />
               <span className="text-[11px] font-mono tracking-wide text-zinc-200 whitespace-nowrap">
                 {reactionLabel}

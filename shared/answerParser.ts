@@ -42,6 +42,75 @@ export interface StructuredAnswerSlots {
   };
 }
 
+const MULTI_NEWLINE_RE = /\n{3,}/g;
+
+// Module-level compiled RegExps for delimiter stripping & phase cleanup
+const TRAILING_SENTINEL_RE = /(?:\r?\n|\s)*(?:<<<\s*END\s*>>>|\[DONE\])\s*$/gi;
+const UNCLOSED_TRIPLE_ANGLE_RE = /(?:\r?\n|\s)*<{3,}[^\n<>]*>{0,2}$/i;
+const LONE_OPEN_ANGLE_LINE_RE = /(?:^|\r?\n)[ \t]*<{1,2}$/;
+const PARTIAL_TAG_KEYWORD_RE =
+  /(?:\r?\n|\s)*<{1,2}[ \t]*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)$/i;
+const PARTIAL_DONE_BRACKET_RE = /(?:\r?\n|\s)*\[(?:D(?:O(?:N(?:E\]?)?)?)?)?$/i;
+const BARE_TRIPLE_ANGLE_TAIL_RE = /(?:^|\s)(?:<{3,}|>{3,})\s*$/g;
+const BARE_TRIPLE_GT_TAIL_RE = /(?:^|\s)>{3,}\s*$/g;
+
+const COMPLETE_META_TAG_RE = /<<<\s*META:[^>]+>>>/gi;
+const COMPLETE_META_TAG_SINGLE_RE = /<<<META:\s*([^>]+)>>>/i;
+const META_STRIP_RE = /<<<META:[^>]+>>>/gi;
+const UNCLOSED_META_TAIL_RE = /(?:^|\n)\s*<{3,}META:[^>]*$/i;
+const PHASE_TAG_CAPTURE_RE = /<<<\s*PHASE_[123]:[A-Za-z0-9_]+\s*>>>/gi;
+const END_TAG_RE = /<<<\s*END\s*>>>/gi;
+const DONE_SENTINEL_RE = /\[DONE\]/gi;
+const LEAD_TRIPLE_LT_RE = /^<{3,}\s*/g;
+const TRAIL_TRIPLE_LT_RE = /\s*<{3,}$/g;
+const LEAD_TRIPLE_GT_RE = /^>{3,}\s*/g;
+const TRAIL_TRIPLE_GT_RE = /\s*>{3,}$/g;
+
+const HAS_PHASE_1_HOOK_RE = /<<<PHASE_1:HOOK>>>/i;
+const PHASE_1_HOOK_SECTION_RE =
+  /<<<PHASE_1:HOOK>>>([\s\S]*?)(?:<<<PHASE_2:PILLARS>>>|<<<PHASE_3:DEEP_DIVE>>>|<<<END>>>|\[DONE\]|$)/i;
+const FALLBACK_HOOK_SECTION_RE =
+  /^([\s\S]*?)(?:<<<PHASE_2:PILLARS>>>|<<<PHASE_3:DEEP_DIVE>>>|<<<END>>>|\[DONE\]|$)/i;
+const PHASE_2_PILLARS_SECTION_RE =
+  /<<<PHASE_2:PILLARS>>>([\s\S]*?)(?:<<<PHASE_3:DEEP_DIVE>>>|<<<END>>>|\[DONE\]|$)/i;
+const PHASE_3_DEEP_DIVE_SECTION_RE =
+  /<<<PHASE_3:DEEP_DIVE>>>([\s\S]*?)(?:<<<END>>>|\[DONE\]|$)/i;
+const INLINE_BULLET_SPLIT_RE = /([^\n])\s*•\s+/g;
+const LINE_BULLET_NORMALIZE_RE = /^\s*•\s+/gm;
+const PILLAR_BULLET_PREFIX_RE = /^[•\-\*]\s*/;
+const TRAILING_SENTINEL_OR_END_RE = /\s*(?:<<<END>>>|\[DONE\])\s*$/gi;
+const TRAILING_SENTINEL_COMPACT_RE = /(?:<<<END>>>|\[DONE\])\s*$/gi;
+const HAS_DONE_RE = /\[DONE\]/i;
+const HAS_END_TAG_RE = /<<<END>>>/i;
+const HAS_PHASE_PREFIX_RE = /<<<PHASE_/i;
+
+const MAX_PARSER_LRU = 128;
+const MAX_TOKENIZER_LRU = 256;
+
+function parserLruGet<V>(cache: Map<string, V>, key: string): V | undefined {
+  const val = cache.get(key);
+  if (val !== undefined) {
+    cache.delete(key);
+    cache.set(key, val);
+  }
+  return val;
+}
+
+function parserLruSet<V>(cache: Map<string, V>, key: string, val: V, limit: number): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, val);
+}
+
+const cleanStreamTextCache = new Map<string, string>();
+const tokenizeInlineCache = new Map<string, InlineToken[]>();
+const parseBlocksCache = new Map<string, Block[]>();
+const parseAnswerCache = new Map<string, ParsedAnswer>();
+
 /**
  * Extracts fenced code blocks (including unclosed trailing fences during token streaming)
  * out of prose so code never leaks into spoken Hook/Pillars or gets shredded by line splitting.
@@ -76,7 +145,7 @@ export function extractFencedCodeBlocks(text: string): { prose: string; codeBloc
 
   const prose = proseParts
     .join('')
-    .replace(/\n{3,}/g, '\n\n')
+    .replace(MULTI_NEWLINE_RE, '\n\n')
     .trim();
 
   return { prose, codeBlocks };
@@ -89,31 +158,34 @@ export function extractFencedCodeBlocks(text: string): { prose: string; codeBloc
  */
 export function stripTrailingPartialDelimiter(text: string): string {
   if (!text) return '';
+  if (!text.includes('<') && !text.includes('>') && !text.includes('[')) {
+    return text.trim();
+  }
   return text
-    .replace(/(?:\r?\n|\s)*(?:<<<\s*END\s*>>>|\[DONE\])\s*$/gi, '')
-    .replace(/(?:\r?\n|\s)*<{3,}[^\n<>]*>{0,2}$/i, '')
-    .replace(/(?:^|\r?\n)[ \t]*<{1,2}$/, '')
-    .replace(
-      /(?:\r?\n|\s)*<{1,2}[ \t]*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)$/i,
-      ''
-    )
-    .replace(/(?:\r?\n|\s)*\[(?:D(?:O(?:N(?:E\]?)?)?)?)?$/i, '')
-    .replace(/(?:^|\s)(?:<{3,}|>{3,})\s*$/g, '')
+    .replace(TRAILING_SENTINEL_RE, '')
+    .replace(UNCLOSED_TRIPLE_ANGLE_RE, '')
+    .replace(LONE_OPEN_ANGLE_LINE_RE, '')
+    .replace(PARTIAL_TAG_KEYWORD_RE, '')
+    .replace(PARTIAL_DONE_BRACKET_RE, '')
+    .replace(BARE_TRIPLE_ANGLE_TAIL_RE, '')
     .trim();
 }
 
 function cleanPhaseContent(str: string): string {
   if (!str) return '';
   let cleaned = stripTrailingPartialDelimiter(str);
+  if (!cleaned.includes('<') && !cleaned.includes('>') && !cleaned.includes('[')) {
+    return cleaned;
+  }
   cleaned = cleaned
-    .replace(/<<<\s*META:[^>]+>>>/gi, '')
-    .replace(/<<<\s*PHASE_[123]:[A-Za-z0-9_]+\s*>>>/gi, '')
-    .replace(/<<<\s*END\s*>>>/gi, '')
-    .replace(/\[DONE\]/gi, '')
-    .replace(/^<{3,}\s*/g, '')
-    .replace(/\s*<{3,}$/g, '')
-    .replace(/^>{3,}\s*/g, '')
-    .replace(/\s*>{3,}$/g, '');
+    .replace(COMPLETE_META_TAG_RE, '')
+    .replace(PHASE_TAG_CAPTURE_RE, '')
+    .replace(END_TAG_RE, '')
+    .replace(DONE_SENTINEL_RE, '')
+    .replace(LEAD_TRIPLE_LT_RE, '')
+    .replace(TRAIL_TRIPLE_LT_RE, '')
+    .replace(LEAD_TRIPLE_GT_RE, '')
+    .replace(TRAIL_TRIPLE_GT_RE, '');
   return cleaned.trim();
 }
 
@@ -135,7 +207,7 @@ export function parseDualStreamDelimiters(rawText: string): {
   let pillars: string[] = [];
   let deepDive = '';
 
-  const metaMatch = rawText.match(/<<<META:\s*([^>]+)>>>/i);
+  const metaMatch = rawText.match(COMPLETE_META_TAG_SINGLE_RE);
   if (metaMatch) {
     const parts = metaMatch[1].split('|').map((p) => p.trim());
     meta = {
@@ -146,69 +218,63 @@ export function parseDualStreamDelimiters(rawText: string): {
     };
   }
 
-  const textForPhases = rawText
-    .replace(/<<<META:[^>]+>>>/gi, '')
-    .replace(/(?:^|\n)\s*<{3,}META:[^>]*$/i, '');
+  const textForPhases = rawText.includes('META:')
+    ? rawText.replace(META_STRIP_RE, '').replace(UNCLOSED_META_TAIL_RE, '')
+    : rawText;
 
-  const hasPhase1 = /<<<PHASE_1:HOOK>>>/i.test(textForPhases);
+  const hasPhase1 = HAS_PHASE_1_HOOK_RE.test(textForPhases);
   if (hasPhase1) {
-    const hookMatch = textForPhases.match(
-      /<<<PHASE_1:HOOK>>>([\s\S]*?)(?:<<<PHASE_2:PILLARS>>>|<<<PHASE_3:DEEP_DIVE>>>|<<<END>>>|\[DONE\]|$)/i
-    );
+    const hookMatch = textForPhases.match(PHASE_1_HOOK_SECTION_RE);
     if (hookMatch) {
       hook = cleanPhaseContent(hookMatch[1]);
     }
   } else {
-    const fallbackMatch = textForPhases.match(
-      /^([\s\S]*?)(?:<<<PHASE_2:PILLARS>>>|<<<PHASE_3:DEEP_DIVE>>>|<<<END>>>|\[DONE\]|$)/i
-    );
+    const fallbackMatch = textForPhases.match(FALLBACK_HOOK_SECTION_RE);
     if (fallbackMatch) {
       hook = cleanPhaseContent(fallbackMatch[1]);
     }
   }
 
   const extractedCodeBlocks: string[] = [];
-  const hookExtracted = extractFencedCodeBlocks(hook);
-  hook = hookExtracted.prose;
-  if (hookExtracted.codeBlocks.length > 0) {
-    extractedCodeBlocks.push(...hookExtracted.codeBlocks);
+  if (hook.includes('```')) {
+    const hookExtracted = extractFencedCodeBlocks(hook);
+    hook = hookExtracted.prose;
+    if (hookExtracted.codeBlocks.length > 0) {
+      extractedCodeBlocks.push(...hookExtracted.codeBlocks);
+    }
   }
 
-  const pillarsMatch = textForPhases.match(
-    /<<<PHASE_2:PILLARS>>>([\s\S]*?)(?:<<<PHASE_3:DEEP_DIVE>>>|<<<END>>>|\[DONE\]|$)/i
-  );
+  const pillarsMatch = textForPhases.match(PHASE_2_PILLARS_SECTION_RE);
   if (pillarsMatch) {
     const pillarsExtracted = extractFencedCodeBlocks(pillarsMatch[1]);
     if (pillarsExtracted.codeBlocks.length > 0) {
       extractedCodeBlocks.push(...pillarsExtracted.codeBlocks);
     }
     const rawPillars = cleanPhaseContent(pillarsExtracted.prose)
-      .replace(/([^\n])\s*•\s+/g, '$1\n- ')
-      .replace(/^\s*•\s+/gm, '- ');
+      .replace(INLINE_BULLET_SPLIT_RE, '$1\n- ')
+      .replace(LINE_BULLET_NORMALIZE_RE, '- ');
     pillars = rawPillars
       .split('\n')
       .map((line) => {
         const cleaned = line
-          .replace(/^[•\-\*]\s*/, '')
-          .replace(/\s*(?:<<<END>>>|\[DONE\])\s*$/gi, '')
-          .replace(/<<<\s*PHASE_[123]:[A-Za-z0-9_]+\s*>>>/gi, '')
-          .replace(/<<<\s*END\s*>>>/gi, '');
+          .replace(PILLAR_BULLET_PREFIX_RE, '')
+          .replace(TRAILING_SENTINEL_OR_END_RE, '')
+          .replace(PHASE_TAG_CAPTURE_RE, '')
+          .replace(END_TAG_RE, '');
         return cleanPhaseContent(cleaned);
       })
       .filter(
         (line) =>
           line.length > 0 &&
-          !/\[DONE\]/i.test(line) &&
-          !/<<<END>>>/i.test(line) &&
-          !/<<<PHASE_/i.test(line)
+          !HAS_DONE_RE.test(line) &&
+          !HAS_END_TAG_RE.test(line) &&
+          !HAS_PHASE_PREFIX_RE.test(line)
       );
   }
 
-  const deepDiveMatch = textForPhases.match(
-    /<<<PHASE_3:DEEP_DIVE>>>([\s\S]*?)(?:<<<END>>>|\[DONE\]|$)/i
-  );
+  const deepDiveMatch = textForPhases.match(PHASE_3_DEEP_DIVE_SECTION_RE);
   if (deepDiveMatch) {
-    const rawDeepDive = deepDiveMatch[1].replace(/(?:<<<END>>>|\[DONE\])\s*$/gi, '');
+    const rawDeepDive = deepDiveMatch[1].replace(TRAILING_SENTINEL_COMPACT_RE, '');
     deepDive = cleanPhaseContent(rawDeepDive);
   }
   if (extractedCodeBlocks.length > 0) {
@@ -333,6 +399,63 @@ export interface ParsedAnswer {
 }
 
 const PHASE_TAG = /<<<\s*PHASE[-_]?[1-4]/i;
+const IGNORE_LEADING_RE = /^\s*<<<\s*IGNORE\s*>>>/i;
+const PHASE_4_CHECK_RE = /<<<\s*PHASE[-_]?4/i;
+const PHASE_3_CHECK_RE = /<<<\s*PHASE[-_]?3/i;
+const PHASE_2_CHECK_RE = /<<<\s*PHASE[-_]?2/i;
+const PHASE_1_CHECK_RE = /<<<\s*PHASE[-_]?1/i;
+const TRAP_SECTION_RE = /<<<\s*PHASE[-_]?4\s*:?\s*TRAP\s*>>>([\s\S]*?)(?:<<<END>>>|\[DONE\]|$)/i;
+const Q_LINE_RE = /(?:^|\n)\s*(?:Q|Question)\s*:\s*([^\n]+)/i;
+const A_LINE_RE = /(?:^|\n)\s*(?:A|Answer)\s*:\s*([\s\S]+)/i;
+const Q_PREFIX_RE = /^(?:Q|Question)\s*:\s*/i;
+const A_PREFIX_RE = /^(?:A|Answer)\s*:\s*/i;
+const TRAILING_PIPE_RE = /\|{1,2}$/;
+const PHASE_4_STRIP_TAIL_RE = /<<<\s*PHASE[-_]?4\s*:?[A-Za-z0-9_\- ]*>>>[\s\S]*/i;
+
+const CLEAN_META_ALL_RE = /<<<\s*META:[^>]*>>>/gi;
+const CLEAN_IGNORE_ALL_RE = /<<<\s*IGNORE\s*>>>/gi;
+const CLEAN_PHASE1_RE = /<<<\s*PHASE[-_]?1:[A-Za-z0-9_\-]*\s*>>>/gi;
+const CLEAN_PHASE29_RE = /<<<\s*PHASE[-_]?[2-9]:[A-Za-z0-9_\-]*\s*>>>/gi;
+const CLEAN_PHASE_ANY_RE = /<<<\s*PHASE[-_]?[A-Za-z0-9_\-:]*\s*>>>/gi;
+const LEADING_WS_RE = /^\s+/;
+
+const MD_BOLD_PAIRS_RE = /\*\*([^*\n]+)\*\*/g;
+const MD_BOLD_EMPTY_RE = /\*\*/g;
+const MD_DANGLING_STAR_RE = /(^|\s)\*(?=\S)/g;
+const MD_BACKTICK_RE = /`/g;
+
+const BILINGUAL_RE = /(\([^()\n]{2,120}\))/g;
+const CYRILLIC_HINT_RE = /(\([^()\n]*[а-яіїєґА-ЯІЇЄҐёЁ][^()\n]*\))/g;
+
+const NORM_PHASE_ANY_RE = /PHASE[-_]?[1-4]/i;
+const NORM_PHASE_1_RE = /<<<\s*PHASE[-_]?1\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi;
+const NORM_PHASE_2_RE = /<<<\s*PHASE[-_]?2\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi;
+const NORM_PHASE_3_RE = /<<<\s*PHASE[-_]?3\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi;
+const NORM_PHASE_4_RE = /<<<\s*PHASE[-_]?4\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi;
+
+const CRLF_RE = /\r\n?/g;
+const TRAILING_H_WS_RE = /[ \t]+$/;
+const FENCE_LANG_RE = /^([A-Za-z0-9_+#.-]+)/;
+const SAME_LINE_WS_TEXT_RE = /^[ \t]+([^\n])/;
+const SAME_LINE_ANY_TEXT_RE = /^[ \t]*([^\n])/;
+const BLOCK_FENCE_OPEN_RE = /^\s*```\s*([\w+#.-]*)\s*$/;
+const BLOCK_FENCE_CLOSE_RE = /^\s*```\s*$/;
+const BLOCK_HEADING_RE = /^\s*#{1,4}\s+/;
+const BLOCK_LIST_TEST_RE = /^\s*(?:[-•]|\*(?=\s)|\d+[.)])\s+/;
+const BLOCK_LIST_STRIP_RE = /^\s*(?:[-•*]|\d+[.)])\s+/;
+
+const STREAM_OPEN_FENCE_RE = /(?:^|(?<=\r?\n))[ \t]*(`{3,})([a-zA-Z0-9_-]*)[ \t]*(?:\r?\n|$)/g;
+const TRAILING_NEWLINE_RE = /\r?\n$/;
+const closeFenceRegexCache = new Map<number, RegExp>();
+
+function getCloseFenceRegex(fenceLen: number): RegExp {
+  let re = closeFenceRegexCache.get(fenceLen);
+  if (!re) {
+    re = new RegExp(`(?:^|(?<=\\r?\\n))[ \\t]*\`{${fenceLen},}[ \\t]*(?:\\r?\\n|$)`, 'g');
+    closeFenceRegexCache.set(fenceLen, re);
+  }
+  return re;
+}
 
 /** Removes the `[ANSWER CONTEXT ...]` and `[CONTINUATION REFINEMENT ...]` blocks appended to questions. */
 export function stripQuestionContext(question: string): string {
@@ -352,21 +475,21 @@ export function stripQuestionContext(question: string): string {
  */
 export function holdUnclosedTagBuffer(raw: string): string {
   if (!raw) return '';
+  if (!raw.includes('<') && !raw.includes('>') && !raw.includes('[')) {
+    return raw;
+  }
   return raw
-    .replace(/(?:\r?\n|\s)*(?:<<<\s*END\s*>>>|\[DONE\])\s*$/gi, '')
+    .replace(TRAILING_SENTINEL_RE, '')
     // Unclosed `<<<...` tag only (0–2 closing `>` chars, never crossing `>` or newlines,
     // and handling non-alnum domain names like `C++` or `Node.js`).
-    .replace(/(?:\r?\n|\s)*<{3,}[^\n<>]*>{0,2}$/i, '')
+    .replace(UNCLOSED_TRIPLE_ANGLE_RE, '')
     // Lone `<` or `<<` at start of buffer or start of a new line (preserves inline C++ `std::cout <<`).
-    .replace(/(?:^|\r?\n)[ \t]*<{1,2}$/, '')
+    .replace(LONE_OPEN_ANGLE_LINE_RE, '')
     // Inline `<` or `<<` only when immediately followed by a real tag keyword prefix.
-    .replace(
-      /(?:\r?\n|\s)*<{1,2}[ \t]*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)$/i,
-      ''
-    )
-    .replace(/(?:\r?\n|\s)*\[(?:D(?:O(?:N(?:E\]?)?)?)?)?$/i, '')
+    .replace(PARTIAL_TAG_KEYWORD_RE, '')
+    .replace(PARTIAL_DONE_BRACKET_RE, '')
     // Bare trailing `>>>` only when preceded by start-of-string or whitespace.
-    .replace(/(?:^|\s)>{3,}\s*$/g, '');
+    .replace(BARE_TRIPLE_GT_TAIL_RE, '');
 }
 
 /**
@@ -375,17 +498,32 @@ export function holdUnclosedTagBuffer(raw: string): string {
  */
 export function cleanStreamText(raw: string): string {
   if (!raw) return '';
-  return holdUnclosedTagBuffer(raw)
-    .replace(/<<<\s*META:[^>]*>>>/gi, '')
-    .replace(/<<<\s*IGNORE\s*>>>/gi, '')
-    .replace(/<<<\s*PHASE[-_]?1:[A-Za-z0-9_\-]*\s*>>>/gi, '')
-    .replace(/<<<\s*PHASE[-_]?[2-9]:[A-Za-z0-9_\-]*\s*>>>/gi, '\n\n')
-    .replace(/<<<\s*PHASE[-_]?[A-Za-z0-9_\-:]*\s*>>>/gi, '')
-    .replace(/<<<\s*END\s*>>>/gi, '')
-    .replace(/\[DONE\]/gi, '')
-    .replace(/(?:\r?\n|\s)*(?:<{3,}|>{3,})\s*$/g, '')
-    .replace(/^\s+/, '')
-    .replace(/\n{3,}/g, '\n\n');
+  if (raw.length <= 16384) {
+    const cached = parserLruGet(cleanStreamTextCache, raw);
+    if (cached !== undefined) return cached;
+  }
+
+  let res: string;
+  if (!raw.includes('<') && !raw.includes('>') && !raw.includes('[')) {
+    res = raw.replace(LEADING_WS_RE, '').replace(MULTI_NEWLINE_RE, '\n\n');
+  } else {
+    res = holdUnclosedTagBuffer(raw)
+      .replace(CLEAN_META_ALL_RE, '')
+      .replace(CLEAN_IGNORE_ALL_RE, '')
+      .replace(CLEAN_PHASE1_RE, '')
+      .replace(CLEAN_PHASE29_RE, '\n\n')
+      .replace(CLEAN_PHASE_ANY_RE, '')
+      .replace(END_TAG_RE, '')
+      .replace(DONE_SENTINEL_RE, '')
+      .replace(BARE_TRIPLE_ANGLE_TAIL_RE, '')
+      .replace(LEADING_WS_RE, '')
+      .replace(MULTI_NEWLINE_RE, '\n\n');
+  }
+
+  if (raw.length <= 16384) {
+    parserLruSet(cleanStreamTextCache, raw, res, MAX_PARSER_LRU);
+  }
+  return res;
 }
 
 /**
@@ -393,10 +531,11 @@ export function cleanStreamText(raw: string): string {
  */
 export function stripRawMarkdownAsterisks(text: string): string {
   if (!text) return '';
+  if (!text.includes('*')) return text;
   return text
-    .replace(/\*\*([^*\n]+)\*\*/g, '$1')
-    .replace(/\*\*/g, '')
-    .replace(/(^|\s)\*(?=\S)/g, '$1');
+    .replace(MD_BOLD_PAIRS_RE, '$1')
+    .replace(MD_BOLD_EMPTY_RE, '')
+    .replace(MD_DANGLING_STAR_RE, '$1');
 }
 
 /**
@@ -408,15 +547,17 @@ export function splitBilingualSegments(
   bilingualMode = false
 ): Array<{ text: string; isHint: boolean }> {
   if (!text) return [];
-  const pattern = bilingualMode
-    ? /(\([^()\n]{2,120}\))/g
-    : /(\([^()\n]*[а-яіїєґА-ЯІЇЄҐёЁ][^()\n]*\))/g;
+  if (!text.includes('(')) return [{ text, isHint: false }];
+
+  const pattern = bilingualMode ? BILINGUAL_RE : CYRILLIC_HINT_RE;
+  pattern.lastIndex = 0;
 
   const segments: Array<{ text: string; isHint: boolean }> = [];
   let lastIndex = 0;
+  let match: RegExpExecArray | null;
 
-  for (const match of text.matchAll(pattern)) {
-    const idx = match.index ?? 0;
+  while ((match = pattern.exec(text)) !== null) {
+    const idx = match.index;
     if (idx > lastIndex) {
       segments.push({ text: text.slice(lastIndex, idx), isHint: false });
     }
@@ -432,59 +573,71 @@ export function splitBilingualSegments(
 }
 
 export function parseAnswer(raw: string): ParsedAnswer {
-  const text = holdUnclosedTagBuffer(raw ?? '');
+  const input = raw ?? '';
+  const canCache = input.length <= 20480;
+  if (canCache) {
+    const cached = parserLruGet(parseAnswerCache, input);
+    if (cached !== undefined) return cached;
+  }
+
+  const text = holdUnclosedTagBuffer(input);
   // Test the raw buffer: holdUnclosedTagBuffer() strips a *complete* trailing tag, which
   // would erase a bare `<<<IGNORE>>>` guardrail response before we could detect it.
-  if (/^\s*<<<\s*IGNORE\s*>>>/i.test(raw ?? '')) {
-    return { mode: 'plain', ignored: true, hook: '', pillars: [], deepDive: '', plain: '', phase: 0 };
+  if (IGNORE_LEADING_RE.test(input)) {
+    const ignoredRes: ParsedAnswer = { mode: 'plain', ignored: true, hook: '', pillars: [], deepDive: '', plain: '', phase: 0 };
+    if (canCache) parserLruSet(parseAnswerCache, input, ignoredRes, MAX_PARSER_LRU);
+    return ignoredRes;
   }
 
   let phase: ParsedAnswer['phase'] = 0;
-  if (/<<<\s*PHASE[-_]?4/i.test(text)) phase = 4;
-  else if (/<<<\s*PHASE[-_]?3/i.test(text)) phase = 3;
-  else if (/<<<\s*PHASE[-_]?2/i.test(text)) phase = 2;
-  else if (/<<<\s*PHASE[-_]?1/i.test(text)) phase = 1;
+  if (PHASE_4_CHECK_RE.test(text)) phase = 4;
+  else if (PHASE_3_CHECK_RE.test(text)) phase = 3;
+  else if (PHASE_2_CHECK_RE.test(text)) phase = 2;
+  else if (PHASE_1_CHECK_RE.test(text)) phase = 1;
 
   const plain = cleanStreamText(text).trim();
 
   let followUpTrap: { question: string; answer: string } | undefined = undefined;
-  const trapMatch = text.match(/<<<\s*PHASE[-_]?4\s*:?\s*TRAP\s*>>>([\s\S]*?)(?:<<<END>>>|\[DONE\]|$)/i);
-  if (trapMatch) {
-    const rawTrap = holdUnclosedTagBuffer(trapMatch[1])
-      .replace(/(?:\r?\n|\s)*(?:<<<END>>>|\[DONE\])\s*$/gi, '')
-      .trim();
-    if (rawTrap) {
-      let question = '';
-      let answer = '';
-      if (rawTrap.includes('|||')) {
-        const [qPart, ...aParts] = rawTrap.split('|||');
-        question = qPart.replace(/^(?:Q|Question)\s*:\s*/i, '').trim();
-        answer = aParts.join('|||').replace(/^(?:A|Answer)\s*:\s*/i, '').trim();
-      } else {
-        const qMatch = rawTrap.match(/(?:^|\n)\s*(?:Q|Question)\s*:\s*([^\n]+)/i);
-        const aMatch = rawTrap.match(/(?:^|\n)\s*(?:A|Answer)\s*:\s*([\s\S]+)/i);
-        question = qMatch ? qMatch[1].replace(/\|{1,2}$/, '').trim() : '';
-        answer = aMatch ? aMatch[1].trim() : '';
+  if (phase === 4) {
+    const trapMatch = text.match(TRAP_SECTION_RE);
+    if (trapMatch) {
+      const rawTrap = holdUnclosedTagBuffer(trapMatch[1])
+        .replace(TRAILING_SENTINEL_RE, '')
+        .trim();
+      if (rawTrap) {
+        let question = '';
+        let answer = '';
+        if (rawTrap.includes('|||')) {
+          const [qPart, ...aParts] = rawTrap.split('|||');
+          question = qPart.replace(Q_PREFIX_RE, '').trim();
+          answer = aParts.join('|||').replace(A_PREFIX_RE, '').trim();
+        } else {
+          const qMatch = rawTrap.match(Q_LINE_RE);
+          const aMatch = rawTrap.match(A_LINE_RE);
+          question = qMatch ? qMatch[1].replace(TRAILING_PIPE_RE, '').trim() : '';
+          answer = aMatch ? aMatch[1].trim() : '';
 
-        if (!question && !answer && rawTrap.trim()) {
-          const lines = rawTrap.split('\n').map((l) => l.trim()).filter(Boolean);
-          if (lines.length > 0) question = lines[0].replace(/\|{1,2}$/, '').trim();
-          if (lines.length > 1) answer = lines.slice(1).join(' ');
+          if (!question && !answer && rawTrap.trim()) {
+            const lines = rawTrap.split('\n').map((l) => l.trim()).filter(Boolean);
+            if (lines.length > 0) question = lines[0].replace(TRAILING_PIPE_RE, '').trim();
+            if (lines.length > 1) answer = lines.slice(1).join(' ');
+          }
         }
-      }
 
-      if (question || answer) {
-        followUpTrap = {
-          question: stripRawMarkdownAsterisks(question),
-          answer: stripRawMarkdownAsterisks(answer),
-        };
+        if (question || answer) {
+          followUpTrap = {
+            question: stripRawMarkdownAsterisks(question),
+            answer: stripRawMarkdownAsterisks(answer),
+          };
+        }
       }
     }
   }
 
+  let result: ParsedAnswer;
   if (!PHASE_TAG.test(text)) {
     const parsed = parseDualStreamDelimiters(text);
-    return {
+    result = {
       mode: 'plain',
       ignored: false,
       meta: parsed.meta,
@@ -495,48 +648,68 @@ export function parseAnswer(raw: string): ParsedAnswer {
       plain,
       phase,
     };
+  } else {
+    const parsed = parseDualStreamDelimiters(normalizePhaseTags(text));
+    const cleanDeepDive = holdUnclosedTagBuffer(parsed.deepDive)
+      .replace(PHASE_4_STRIP_TAIL_RE, '')
+      .trim();
+
+    result = {
+      mode: 'phased',
+      ignored: false,
+      meta: parsed.meta,
+      hook: holdUnclosedTagBuffer(parsed.hook),
+      pillars: parsed.pillars.map((p) => holdUnclosedTagBuffer(p)).filter(Boolean),
+      deepDive: cleanDeepDive,
+      followUpTrap,
+      plain,
+      phase,
+    };
   }
 
-  const parsed = parseDualStreamDelimiters(normalizePhaseTags(text));
-  const cleanDeepDive = holdUnclosedTagBuffer(parsed.deepDive)
-    .replace(/<<<\s*PHASE[-_]?4\s*:?[A-Za-z0-9_\- ]*>>>[\s\S]*/i, '')
-    .trim();
-
-  return {
-    mode: 'phased',
-    ignored: false,
-    meta: parsed.meta,
-    hook: holdUnclosedTagBuffer(parsed.hook),
-    pillars: parsed.pillars.map((p) => holdUnclosedTagBuffer(p)).filter(Boolean),
-    deepDive: cleanDeepDive,
-    followUpTrap,
-    plain,
-    phase,
-  };
+  if (canCache) parserLruSet(parseAnswerCache, input, result, MAX_PARSER_LRU);
+  return result;
 }
 
 /** Maps tolerant tag spellings (`PHASE-1:Hook`, `<<< PHASE_2 : PILLARS >>>`) to the canonical form. */
 export function normalizePhaseTags(text: string): string {
+  if (!text || !text.includes('<') || !NORM_PHASE_ANY_RE.test(text)) return text;
   return text
-    .replace(/<<<\s*PHASE[-_]?1\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_1:HOOK>>>')
-    .replace(/<<<\s*PHASE[-_]?2\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_2:PILLARS>>>')
-    .replace(/<<<\s*PHASE[-_]?3\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_3:DEEP_DIVE>>>')
-    .replace(/<<<\s*PHASE[-_]?4\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_4:TRAP>>>');
+    .replace(NORM_PHASE_1_RE, '<<<PHASE_1:HOOK>>>')
+    .replace(NORM_PHASE_2_RE, '<<<PHASE_2:PILLARS>>>')
+    .replace(NORM_PHASE_3_RE, '<<<PHASE_3:DEEP_DIVE>>>')
+    .replace(NORM_PHASE_4_RE, '<<<PHASE_4:TRAP>>>');
 }
 
 const INLINE_RE = /\*\*([^*\n][^\n]*?)\*\*|`([^`\n]+)`|(?<![*\w])\*([^*\s][^*\n]*?)\*(?![*\w])/g;
 
 /** Tokenizes inline markdown. Unclosed markers (mid-stream) are dropped rather than shown. */
 export function tokenizeInline(src: string): InlineToken[] {
+  if (!src) return [];
+  if (!src.includes('*') && !src.includes('`')) {
+    return [{ type: 'text', value: src }];
+  }
+
+  const canCache = src.length <= 2048;
+  if (canCache) {
+    const cached = parserLruGet(tokenizeInlineCache, src);
+    if (cached !== undefined) return cached;
+  }
+
   const out: InlineToken[] = [];
-  if (!src) return out;
   let last = 0;
   const pushText = (value: string) => {
-    const cleaned = value.replace(/\*\*/g, '').replace(/(^|\s)\*(?=\S)/g, '$1').replace(/`/g, '');
+    const cleaned = value
+      .replace(MD_BOLD_EMPTY_RE, '')
+      .replace(MD_DANGLING_STAR_RE, '$1')
+      .replace(MD_BACKTICK_RE, '');
     if (cleaned) out.push({ type: 'text', value: cleaned });
   };
-  for (const m of src.matchAll(INLINE_RE)) {
-    const idx = m.index ?? 0;
+
+  INLINE_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = INLINE_RE.exec(src)) !== null) {
+    const idx = m.index;
     if (idx > last) pushText(src.slice(last, idx));
     if (m[1] !== undefined) out.push({ type: 'strong', value: m[1] });
     else if (m[2] !== undefined) out.push({ type: 'code', value: m[2] });
@@ -544,6 +717,8 @@ export function tokenizeInline(src: string): InlineToken[] {
     last = idx + m[0].length;
   }
   if (last < src.length) pushText(src.slice(last));
+
+  if (canCache) parserLruSet(tokenizeInlineCache, src, out, MAX_TOKENIZER_LRU);
   return out;
 }
 
@@ -552,12 +727,15 @@ export function tokenizeInline(src: string): InlineToken[] {
  */
 export function normalizeCollapsedMarkdown(src: string): string {
   if (!src) return '';
-  const text = src.replace(/\r\n?/g, '\n');
+  if (!src.includes('\r') && !src.includes('•') && !src.includes('```')) {
+    return src;
+  }
+  const text = src.includes('\r') ? src.replace(CRLF_RE, '\n') : src;
 
   const splitInlineBullets = (chunk: string): string =>
-    chunk
-      .replace(/([^\n])\s*•\s+/g, '$1\n- ')
-      .replace(/^[ \t]*•\s+/gm, '- ');
+    chunk.includes('•')
+      ? chunk.replace(INLINE_BULLET_SPLIT_RE, '$1\n- ').replace(LINE_BULLET_NORMALIZE_RE, '- ')
+      : chunk;
 
   let out = '';
   let i = 0;
@@ -575,7 +753,7 @@ export function normalizeCollapsedMarkdown(src: string): string {
     if (!inFence) {
       out += splitInlineBullets(before);
       if (out.length > 0 && !out.endsWith('\n')) {
-        out = out.replace(/[ \t]+$/, '');
+        out = out.replace(TRAILING_H_WS_RE, '');
         if (out.length > 0 && !out.endsWith('\n')) {
           out += '\n\n';
         }
@@ -583,13 +761,13 @@ export function normalizeCollapsedMarkdown(src: string): string {
       out += '```';
       let afterIdx = fenceIdx + 3;
       const restAfterOpen = text.slice(afterIdx);
-      const langMatch = restAfterOpen.match(/^([A-Za-z0-9_+#.-]+)/);
+      const langMatch = restAfterOpen.match(FENCE_LANG_RE);
       if (langMatch) {
         out += langMatch[1];
         afterIdx += langMatch[1].length;
       }
       const afterLang = text.slice(afterIdx);
-      const sameLineRest = afterLang.match(/^[ \t]+([^\n])/);
+      const sameLineRest = afterLang.match(SAME_LINE_WS_TEXT_RE);
       if (sameLineRest) {
         const wsLen = afterLang.indexOf(sameLineRest[1]);
         out += '\n';
@@ -602,7 +780,7 @@ export function normalizeCollapsedMarkdown(src: string): string {
     } else {
       out += before;
       if (out.length > 0 && !out.endsWith('\n')) {
-        out = out.replace(/[ \t]+$/, '');
+        out = out.replace(TRAILING_H_WS_RE, '');
         if (out.length > 0 && !out.endsWith('\n')) {
           out += '\n';
         }
@@ -610,7 +788,7 @@ export function normalizeCollapsedMarkdown(src: string): string {
       out += '```';
       let afterIdx = fenceIdx + 3;
       const afterClose = text.slice(afterIdx);
-      const sameLineRest = afterClose.match(/^[ \t]*([^\n])/);
+      const sameLineRest = afterClose.match(SAME_LINE_ANY_TEXT_RE);
       if (sameLineRest) {
         const wsLen = afterClose.indexOf(sameLineRest[1]);
         out += '\n';
@@ -626,8 +804,14 @@ export function normalizeCollapsedMarkdown(src: string): string {
 
 /** Splits a deep-dive / plain body into code fences, bullets, headings and paragraphs. */
 export function parseBlocks(src: string): Block[] {
+  if (!src) return [];
+  const canCache = src.length <= 16384;
+  if (canCache) {
+    const cached = parserLruGet(parseBlocksCache, src);
+    if (cached !== undefined) return cached;
+  }
+
   const blocks: Block[] = [];
-  if (!src) return blocks;
   const lines = normalizeCollapsedMarkdown(src).split('\n');
   let i = 0;
   let para: string[] = [];
@@ -639,14 +823,14 @@ export function parseBlocks(src: string): Block[] {
   };
   while (i < lines.length) {
     const line = lines[i];
-    const fence = line.match(/^\s*```\s*([\w+#.-]*)\s*$/);
+    const fence = line.includes('```') ? line.match(BLOCK_FENCE_OPEN_RE) : null;
     if (fence) {
       flushPara();
       const code: string[] = [];
       i++;
       let closed = false;
       while (i < lines.length) {
-        if (/^\s*```\s*$/.test(lines[i])) {
+        if (BLOCK_FENCE_CLOSE_RE.test(lines[i])) {
           closed = true;
           i++;
           break;
@@ -659,23 +843,26 @@ export function parseBlocks(src: string): Block[] {
     }
     if (!line.trim()) {
       flushPara();
-    } else if (/^\s*#{1,4}\s+/.test(line)) {
+    } else if (BLOCK_HEADING_RE.test(line)) {
       flushPara();
-      blocks.push({ type: 'h', tokens: tokenizeInline(line.replace(/^\s*#{1,4}\s+/, '')) });
-    } else if (/^\s*(?:[-•]|\*(?=\s)|\d+[.)])\s+/.test(line)) {
+      blocks.push({ type: 'h', tokens: tokenizeInline(line.replace(BLOCK_HEADING_RE, '')) });
+    } else if (BLOCK_LIST_TEST_RE.test(line)) {
       flushPara();
-      blocks.push({ type: 'li', tokens: tokenizeInline(line.replace(/^\s*(?:[-•*]|\d+[.)])\s+/, '')) });
+      blocks.push({ type: 'li', tokens: tokenizeInline(line.replace(BLOCK_LIST_STRIP_RE, '')) });
     } else {
       para.push(line.trim());
     }
     i++;
   }
   flushPara();
-  return blocks.filter((b) => (b.type === 'code' ? b.code.length > 0 || b.open : b.tokens.length > 0));
+  const filtered = blocks.filter((b) => (b.type === 'code' ? b.code.length > 0 || b.open : b.tokens.length > 0));
+  if (canCache) parserLruSet(parseBlocksCache, src, filtered, MAX_PARSER_LRU);
+  return filtered;
 }
 
 /** Concatenated code of every fenced block (for the 1-click Copy button). */
 export function extractCode(deepDive: string): string {
+  if (!deepDive || !deepDive.includes('```')) return '';
   return parseBlocks(deepDive)
     .filter((b): b is Extract<Block, { type: 'code' }> => b.type === 'code')
     .map((b) => b.code)
@@ -729,15 +916,19 @@ export interface MarkdownSection {
  * and preserves explanations before and after code blocks.
  */
 export function parseStreamingMarkdown(raw: string, isStreaming: boolean): MarkdownSection[] {
-  if (!raw || !raw.trim()) return [];
-  const sections: MarkdownSection[] = [];
+  if (!raw) return [];
+  const trimmed = raw.trim();
+  if (!trimmed) return [];
+  if (!raw.includes('```')) {
+    return [{ type: 'text', content: trimmed }];
+  }
 
-  const openFenceRegex = /(?:^|(?<=\r?\n))[ \t]*(`{3,})([a-zA-Z0-9_-]*)[ \t]*(?:\r?\n|$)/g;
+  const sections: MarkdownSection[] = [];
   let currentIndex = 0;
 
   while (currentIndex < raw.length) {
-    openFenceRegex.lastIndex = currentIndex;
-    const openMatch = openFenceRegex.exec(raw);
+    STREAM_OPEN_FENCE_RE.lastIndex = currentIndex;
+    const openMatch = STREAM_OPEN_FENCE_RE.exec(raw);
 
     if (!openMatch) {
       const remainingText = raw.slice(currentIndex).trim();
@@ -757,7 +948,7 @@ export function parseStreamingMarkdown(raw: string, isStreaming: boolean): Markd
     const language = openMatch[2] || 'typescript';
     const matchedFull = openMatch[0];
 
-    const hasNewline = /\r?\n$/.test(matchedFull);
+    const hasNewline = TRAILING_NEWLINE_RE.test(matchedFull);
     if (!hasNewline && openMatch.index + matchedFull.length >= raw.length) {
       if (isStreaming) {
         sections.push({
@@ -776,10 +967,7 @@ export function parseStreamingMarkdown(raw: string, isStreaming: boolean): Markd
     }
 
     const contentStart = openMatch.index + matchedFull.length;
-    const closeFenceRegex = new RegExp(
-      `(?:^|(?<=\\r?\\n))[ \\t]*\`{${fenceLen},}[ \\t]*(?:\\r?\\n|$)`,
-      'g'
-    );
+    const closeFenceRegex = getCloseFenceRegex(fenceLen);
     closeFenceRegex.lastIndex = contentStart;
     const closeMatch = closeFenceRegex.exec(raw);
 

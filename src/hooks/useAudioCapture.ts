@@ -1,4 +1,4 @@
-import { useState, useRef, useCallback, useEffect } from 'react';
+import { useState, useRef, useCallback, useEffect, useMemo } from 'react';
 import { toast } from 'sonner';
 import { TabAudioCapture } from '@/lib/tabAudioCapture';
 import type { CandidateProfile } from '@/components/CandidateProfileModal';
@@ -87,6 +87,10 @@ interface UseAudioCaptureOptions {
   candidateProfileRef?: React.MutableRefObject<CandidateProfile>;
   /** When false, RMS/VU levels stay in volumeRef + ghostboard:audio_volume events without triggering React state re-renders */
   trackVolumeInState?: boolean;
+  /** When false, interim/live transcript updates notify leaf subscribers & refs without re-rendering parent state */
+  trackTranscriptInState?: boolean;
+  /** When false, 1Hz session duration ticks notify leaf subscribers & ref without re-rendering parent state */
+  trackDurationInState?: boolean;
 }
 
 function getAudioCaptureStrings(locale?: string) {
@@ -129,15 +133,23 @@ export function useAudioCapture({
   setSessionDuration,
   candidateProfileRef,
   trackVolumeInState = true,
+  trackTranscriptInState = true,
+  trackDurationInState = true,
 }: UseAudioCaptureOptions) {
-  const stringsRef = useRef(getAudioCaptureStrings(locale));
-  stringsRef.current = getAudioCaptureStrings(locale);
+  const strings = useMemo(() => getAudioCaptureStrings(locale), [locale]);
+  const stringsRef = useRef(strings);
+  stringsRef.current = strings;
   const [isCapturing, setIsCapturing] = useState(false);
   const [liveVolume, setLiveVolume] = useState<number>(0);
   const [interviewerVolume, setInterviewerVolume] = useState<number>(0);
   const [candidateVolume, setCandidateVolume] = useState<number>(0);
   const trackVolumeInStateRef = useRef<boolean>(trackVolumeInState);
   trackVolumeInStateRef.current = trackVolumeInState;
+  const trackTranscriptInStateRef = useRef<boolean>(trackTranscriptInState);
+  trackTranscriptInStateRef.current = trackTranscriptInState;
+  const trackDurationInStateRef = useRef<boolean>(trackDurationInState);
+  trackDurationInStateRef.current = trackDurationInState;
+
   const volumeRef = useRef<{ volume: number; interviewer: number; candidate: number }>({
     volume: 0,
     interviewer: 0,
@@ -145,8 +157,68 @@ export function useAudioCapture({
   });
   const [sttStatus, setSttStatus] = useState<'connected' | 'reconnecting' | 'idle' | 'disconnected'>('idle');
   const [hasTabAudio, setHasTabAudio] = useState<boolean>(true);
-  const [liveTranscript, setLiveTranscript] = useState<string>('');
-  const [candidateLiveTranscript, setCandidateLiveTranscript] = useState<string>('');
+  const [liveTranscriptState, setLiveTranscriptState] = useState<string>('');
+  const [candidateLiveTranscriptState, setCandidateLiveTranscriptState] = useState<string>('');
+  const liveTranscriptRef = useRef<string>('');
+  const candidateLiveTranscriptRef = useRef<string>('');
+  const sessionDurationRef = useRef<number>(sessionDuration);
+  sessionDurationRef.current = sessionDuration;
+
+  const transcriptListenersRef = useRef<Set<() => void>>(new Set());
+  const durationListenersRef = useRef<Set<() => void>>(new Set());
+
+  const subscribeLiveTranscripts = useCallback((listener: () => void) => {
+    transcriptListenersRef.current.add(listener);
+    return () => {
+      transcriptListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const subscribeSessionDuration = useCallback((listener: () => void) => {
+    durationListenersRef.current.add(listener);
+    return () => {
+      durationListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const notifyTranscriptListeners = useCallback(() => {
+    transcriptListenersRef.current.forEach((cb) => cb());
+  }, []);
+
+  const setLiveTranscript = useCallback(
+    (next: React.SetStateAction<string>) => {
+      const resolved = typeof next === 'function' ? next(liveTranscriptRef.current) : next;
+      if (resolved === liveTranscriptRef.current) return;
+      liveTranscriptRef.current = resolved;
+      notifyTranscriptListeners();
+      if (trackTranscriptInStateRef.current) {
+        setLiveTranscriptState(resolved);
+      }
+    },
+    [notifyTranscriptListeners]
+  );
+
+  const setCandidateLiveTranscript = useCallback(
+    (next: React.SetStateAction<string>) => {
+      const resolved = typeof next === 'function' ? next(candidateLiveTranscriptRef.current) : next;
+      if (resolved === candidateLiveTranscriptRef.current) return;
+      candidateLiveTranscriptRef.current = resolved;
+      notifyTranscriptListeners();
+      if (trackTranscriptInStateRef.current) {
+        setCandidateLiveTranscriptState(resolved);
+      }
+    },
+    [notifyTranscriptListeners]
+  );
+
+  // Sync imperative transcript refs when a modal opts into React state tracking
+  useEffect(() => {
+    if (trackTranscriptInState) {
+      setLiveTranscriptState(liveTranscriptRef.current);
+      setCandidateLiveTranscriptState(candidateLiveTranscriptRef.current);
+    }
+  }, [trackTranscriptInState]);
+
   const [candidateSpeechHistory, setCandidateSpeechHistory] = useState<Array<{ id: string; text: string; timestamp: number }>>([]);
   
   // Audio source: 'tab' (Meeting tab + mic mix) vs 'mic' (Microphone only)
@@ -179,7 +251,7 @@ export function useAudioCapture({
       }
     }
     return true;
-  }, []);
+  }, [setCandidateLiveTranscript]);
 
   const toggleCandidateMic = useCallback(async () => {
     const next: AudioCaptureMode =
@@ -379,6 +451,7 @@ export function useAudioCapture({
     captureEpochRef.current++;
     isCapturingRef.current = false;
     transcriptSyncRef.current?.reset();
+    inFlightTokenFetchRef.current = null;
     setIsCapturing(false);
     setLiveVolume(0);
     setInterviewerVolume(0);
@@ -421,7 +494,7 @@ export function useAudioCapture({
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'STATUS', isCapturing: false }),
     }).catch(() => {});
-  }, []);
+  }, [setCandidateLiveTranscript, setLiveTranscript]);
 
   useEffect(() => {
     return () => {
@@ -555,7 +628,11 @@ export function useAudioCapture({
       sessionTimerRef.current = setInterval(() => {
         if (captureEpochRef.current !== myEpoch) return;
         const elapsed = Math.floor((Date.now() - sessionStartTimeRef.current) / 1000);
-        setSessionDuration(elapsed);
+        sessionDurationRef.current = elapsed;
+        durationListenersRef.current.forEach((cb) => cb());
+        if (trackDurationInStateRef.current) {
+          setSessionDuration(elapsed);
+        }
 
         if (userPlanRef.current === 'free') {
           if (elapsed >= 890 && !warnedAboutLimitRef.current) {
@@ -579,7 +656,7 @@ export function useAudioCapture({
         toast.error((err as { message?: string })?.message || stringsRef.current.connectErrorFallback);
       }
     }
-  }, [onLiveTranscript, onTrialLimitReached, onUtteranceEnd, setShowTrialLimitModal, setSessionDuration, stopCapture, userPlanRef, speechLanguageRef, candidateProfileRef, getDynamicDeepgramKey]);
+  }, [onLiveTranscript, onTrialLimitReached, onUtteranceEnd, setCandidateLiveTranscript, setLiveTranscript, setShowTrialLimitModal, setSessionDuration, stopCapture, userPlanRef, speechLanguageRef, candidateProfileRef, getDynamicDeepgramKey]);
 
   const handleManualReconnect = useCallback(() => {
     if (!isCapturingRef.current) {
@@ -609,7 +686,7 @@ export function useAudioCapture({
   const clearCandidateHistory = useCallback(() => {
     setCandidateSpeechHistory([]);
     setCandidateLiveTranscript('');
-  }, []);
+  }, [setCandidateLiveTranscript]);
 
   return {
     isCapturing,
@@ -620,10 +697,15 @@ export function useAudioCapture({
     volumeRef,
     sttStatus,
     hasTabAudio,
-    liveTranscript,
+    liveTranscript: liveTranscriptState,
+    liveTranscriptRef,
     setLiveTranscript,
-    candidateLiveTranscript,
+    candidateLiveTranscript: candidateLiveTranscriptState,
+    candidateLiveTranscriptRef,
     setCandidateLiveTranscript,
+    subscribeLiveTranscripts,
+    sessionDurationRef,
+    subscribeSessionDuration,
     candidateSpeechHistory,
     clearCandidateHistory,
     repickTabAudio,

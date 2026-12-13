@@ -11,7 +11,7 @@ interface Props {
   t: HomeTranslations;
 }
 
-export function FooterSmartCta({ t }: Props) {
+export const FooterSmartCta = React.memo(function FooterSmartCta({ t }: Props) {
   const { locale } = useLocale();
   const cleanBadge = t.footerCta.badge.replace(/^[●•]\s*/, '');
   const cleanPrimaryCta = t.footerCta.primaryButton.replace(/\s*→\s*$/, '');
@@ -81,5 +81,5 @@ export function FooterSmartCta({ t }: Props) {
       </div>
     </section>
   );
-}
+});
 export default FooterSmartCta;

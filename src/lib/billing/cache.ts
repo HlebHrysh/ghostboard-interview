@@ -1,6 +1,6 @@
 import { Redis } from '@upstash/redis';
 import type { Plan } from '@/lib/plans';
-import { invalidateSessionUserCache, invalidateUserAcrossInstances } from '@/lib/serverDb';
+import { invalidateUserAcrossInstances } from '@/lib/serverDb';
 import {
   getCachedUserByEmail,
   getCachedUserById,
@@ -202,9 +202,9 @@ export async function invalidateAndRefreshUserL1Caches(params: {
     ? getCachedUserByEmail(normalizedEmail)
     : null;
 
-  // 1. Purge stale L1 sessionUserCache locally AND broadcast Redis invalidation across instances BEFORE re-populating L1 caches
-  invalidateSessionUserCache(undefined, params.userId);
-  await invalidateUserAcrossInstances(params.userId);
+  // 1. Purge stale local L1 caches synchronously and trigger cross-instance Redis invalidation.
+  //    Must initiate before re-populating L1 `setCachedUser`, since `invalidateUserAcrossInstances` calls `removeCachedUser` synchronously.
+  const invPromise = invalidateUserAcrossInstances(params.userId);
 
   // 2. Update L1 billing entitlement cache immediately (<1ms).
   setL1BillingEntitlement(entitlement);
@@ -237,23 +237,22 @@ export async function invalidateAndRefreshUserL1Caches(params: {
     );
   }
 
-  // 4. Mirror into Upstash Redis for cross-instance propagation when available.
+  // 4. Wait for Redis invalidation + entitlement propagation in parallel.
   const redis = getBillingRedis();
-  if (redis) {
-    try {
-      await redis.set(
-        `${REDIS_ENTITLEMENT_PREFIX}${params.userId}`,
-        entitlement,
-        { ex: 86_400 },
-      );
-    } catch (err) {
-      log.warn(
-        'Failed to propagate L1 entitlement update to Redis',
-        { userId: params.userId },
-        err,
-      );
-    }
-  }
+  await Promise.all([
+    invPromise,
+    redis
+      ? redis
+          .set(`${REDIS_ENTITLEMENT_PREFIX}${params.userId}`, entitlement, { ex: 86_400 })
+          .catch((err) => {
+            log.warn(
+              'Failed to propagate L1 entitlement update to Redis',
+              { userId: params.userId },
+              err,
+            );
+          })
+      : Promise.resolve(),
+  ]);
 
   return entitlement;
 }

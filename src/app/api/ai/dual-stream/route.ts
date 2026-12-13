@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { consumeUserTrialQuestion, getSessionUser, DbUser } from '@/lib/serverDb';
+import { BoundedCache } from '@/lib/boundedCache';
 import { logger } from '@/lib/logger';
 import {
   getCleanGeminiKey,
@@ -58,7 +59,13 @@ interface RecentQuestionRecord {
   question: string;
   timestamp: number;
 }
-const recentQuestionCache = new Map<string, RecentQuestionRecord>();
+const recentQuestionCache = new BoundedCache<string, RecentQuestionRecord>({
+  maxEntries: 1000,
+  ttlMs: 60_000,
+});
+const SSE_ENCODER = new TextEncoder();
+const SSE_DONE_BYTES = SSE_ENCODER.encode('data: [DONE]\n\n');
+const META_STREAM_RE = /<<<META:\s*([^>]+)>>>/i;
 
 const DualStreamPayloadSchema = z.object({
   question: z.string().trim().min(1, 'Question cannot be empty').max(3000),
@@ -188,7 +195,10 @@ export async function POST(req: NextRequest) {
       req.nextUrl.searchParams.get('demo') === '1' ||
       req.headers.get('x-ghostboard-demo') === 'true';
 
-    const realUser = token ? await getSessionUser(token) : null;
+    const [realUser, rawBody] = await Promise.all([
+      token ? getSessionUser(token) : Promise.resolve(null),
+      req.json().catch(() => ({})),
+    ]);
     if (!realUser && isDemo && !isDev) {
       return NextResponse.json(
         { error: 'Unauthorized. Demo mode requires authentication in production.', code: 'AUTH_REQUIRED' },
@@ -231,19 +241,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (isUnauthenticatedDemo) {
-      const demoHourlyLimit = await checkRateLimit(req, 12, 3600000, 'dual_stream_demo_hourly');
-      if (!demoHourlyLimit.allowed) {
-        return NextResponse.json(
-          {
-            error: `Demo hourly limit reached. Please wait ${demoHourlyLimit.retryAfterSec}s or sign up for full access.`,
-            code: 'RATE_LIMITED',
-          },
-          { status: 429, headers: { ...corsHeaders, 'Retry-After': String(demoHourlyLimit.retryAfterSec) } }
-        );
-      }
-    }
-
     const effectivePlan = resolveEffectivePlan(user as Parameters<typeof resolveEffectivePlan>[0]);
     const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
     const trialQuestionsUsed = Number(
@@ -260,22 +257,38 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    if (!isPro && user.id !== 'demo-guest-user') {
-      const freePatchRl = await checkKeyRateLimit(user.id, 18, 60_000, 'dual_stream_free_patches');
-      if (!freePatchRl.allowed) {
-        return NextResponse.json(
-          { error: `Free tier burst limit reached. Retry in ${freePatchRl.retryAfterSec}s.` },
-          { status: 429, headers: { 'Retry-After': String(freePatchRl.retryAfterSec) } }
-        );
-      }
+    const [demoHourlyLimit, freePatchRl, rateLimit] = await Promise.all([
+      isUnauthenticatedDemo
+        ? checkRateLimit(req, 12, 3600000, 'dual_stream_demo_hourly')
+        : Promise.resolve(null),
+      !isPro && user.id !== 'demo-guest-user'
+        ? checkKeyRateLimit(user.id, 18, 60_000, 'dual_stream_free_patches')
+        : Promise.resolve(null),
+      checkRateLimit(
+        req,
+        isDemo ? 5 : 40,
+        60000,
+        isDemo ? 'dual_stream_demo' : 'dual_stream_ai'
+      ),
+    ]);
+
+    if (demoHourlyLimit && !demoHourlyLimit.allowed) {
+      return NextResponse.json(
+        {
+          error: `Demo hourly limit reached. Please wait ${demoHourlyLimit.retryAfterSec}s or sign up for full access.`,
+          code: 'RATE_LIMITED',
+        },
+        { status: 429, headers: { ...corsHeaders, 'Retry-After': String(demoHourlyLimit.retryAfterSec) } }
+      );
     }
 
-    const rateLimit = await checkRateLimit(
-      req,
-      isDemo ? 5 : 40,
-      60000,
-      isDemo ? 'dual_stream_demo' : 'dual_stream_ai'
-    );
+    if (freePatchRl && !freePatchRl.allowed) {
+      return NextResponse.json(
+        { error: `Free tier burst limit reached. Retry in ${freePatchRl.retryAfterSec}s.` },
+        { status: 429, headers: { 'Retry-After': String(freePatchRl.retryAfterSec) } }
+      );
+    }
+
     if (!rateLimit.allowed) {
       return NextResponse.json(
         {
@@ -286,8 +299,6 @@ export async function POST(req: NextRequest) {
         { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
       );
     }
-
-    const rawBody = await req.json().catch(() => ({}));
 
     // Normalize modifier aliases before validation
     const effectiveModifier =
@@ -351,18 +362,6 @@ export async function POST(req: NextRequest) {
       }
     }
     if (isFullOrRestSlot) {
-      if (recentQuestionCache.size >= 1000) {
-        for (const [uid, entry] of recentQuestionCache.entries()) {
-          if (requestStartTime - entry.timestamp > 60_000) {
-            recentQuestionCache.delete(uid);
-          }
-        }
-        while (recentQuestionCache.size >= 1000) {
-          const oldest = recentQuestionCache.keys().next().value;
-          if (!oldest) break;
-          recentQuestionCache.delete(oldest);
-        }
-      }
       recentQuestionCache.set(user.id, { question: finalQuestion, timestamp: requestStartTime });
     }
 
@@ -460,10 +459,19 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    const encoder = new TextEncoder();
-
     // Establish true Server-Sent Events stream without buffering
     let streamClosed = false;
+    const streamAbortController = new AbortController();
+    const onRequestAbort = () => {
+      streamClosed = true;
+      streamAbortController.abort();
+    };
+    if (req.signal.aborted) {
+      streamAbortController.abort();
+    } else {
+      req.signal.addEventListener('abort', onRequestAbort, { once: true });
+    }
+
     const readableStream = new ReadableStream({
       async start(controller) {
         let firstTokenTimestamp: number | null = null;
@@ -472,17 +480,19 @@ export async function POST(req: NextRequest) {
         let metaDispatched = false;
 
         const safeEnqueue = (chunk: Uint8Array) => {
-          if (streamClosed || req.signal.aborted) return;
+          if (streamClosed || streamAbortController.signal.aborted) return;
           try {
             controller.enqueue(chunk);
           } catch {
             streamClosed = true;
+            streamAbortController.abort();
           }
         };
 
         const safeClose = () => {
           if (streamClosed) return;
           streamClosed = true;
+          req.signal.removeEventListener('abort', onRequestAbort);
           try {
             controller.close();
           } catch {}
@@ -490,111 +500,132 @@ export async function POST(req: NextRequest) {
 
         const sendEvent = (event: string, data: unknown) => {
           safeEnqueue(
-            encoder.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
+            SSE_ENCODER.encode(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`)
           );
         };
 
-        const rawMaxTokens = getMaxOutputTokensForPatchSlot(
-          patchSlot as PatchTargetSlot,
-          effectiveDirectorModifier
-        );
-        const maxTokens = isUnauthenticatedDemo ? Math.min(rawMaxTokens, 450) : rawMaxTokens;
+        try {
+          const rawMaxTokens = getMaxOutputTokensForPatchSlot(
+            patchSlot as PatchTargetSlot,
+            effectiveDirectorModifier
+          );
+          const maxTokens = isUnauthenticatedDemo ? Math.min(rawMaxTokens, 450) : rawMaxTokens;
 
-        const winner = await runHedgedStreamRace({
-          contents,
-          systemInstruction: systemPrompt,
-          systemPrompt,
-          normalizedQuestion: finalQuestion,
-          userPrompt: userQuestionText,
-          history,
-          maxTokens,
-          temperature: 0.25,
-          signal: req.signal,
-        });
+          const winner = await runHedgedStreamRace({
+            contents,
+            systemInstruction: systemPrompt,
+            systemPrompt,
+            normalizedQuestion: finalQuestion,
+            userPrompt: userQuestionText,
+            history,
+            maxTokens,
+            temperature: 0.25,
+            signal: streamAbortController.signal,
+          });
 
-        if (streamClosed || req.signal.aborted) {
-          safeClose();
-          return;
-        }
-
-        const effectiveFallbackLang =
-          outputLanguage === 'auto' ? langTag.toLowerCase() : outputLanguage;
-
-        if (!winner) {
-          if (patchSlot === 'speculative_hook') {
-            safeEnqueue(encoder.encode('data: [DONE]\n\n'));
+          if (streamClosed || streamAbortController.signal.aborted) {
             safeClose();
             return;
           }
-          activeModelUsed = 'emergency-fallback';
+
+          const effectiveFallbackLang =
+            outputLanguage === 'auto' ? langTag.toLowerCase() : outputLanguage;
+
+          if (!winner) {
+            if (patchSlot === 'speculative_hook') {
+              safeEnqueue(SSE_DONE_BYTES);
+              safeClose();
+              return;
+            }
+            activeModelUsed = 'emergency-fallback';
+            firstTokenTimestamp = Date.now();
+            sendEvent('telemetry', {
+              type: 'TTFT',
+              ttftMs: 50,
+              model: activeModelUsed,
+              timestamp: firstTokenTimestamp,
+            });
+            const emergencyCard = buildEmergencyCoachingCard(finalQuestion, effectiveFallbackLang);
+            sendEvent('meta', {
+              domain,
+              level,
+              language: langTag,
+              raw: `Emergency Offline Hint | ${domain} | ${langTag}`,
+            });
+            sendEvent('chunk', {
+              text: emergencyCard,
+              model: activeModelUsed,
+            });
+            sendEvent('done', {
+              text: emergencyCard,
+              ttftMs: 50,
+              totalMs: Date.now() - requestStartTime,
+              model: activeModelUsed,
+            });
+            safeEnqueue(SSE_DONE_BYTES);
+            safeClose();
+            return;
+          }
+
+          activeModelUsed = winner.model;
           firstTokenTimestamp = Date.now();
+          const initialTtftMs = firstTokenTimestamp - requestStartTime;
           sendEvent('telemetry', {
             type: 'TTFT',
-            ttftMs: 50,
+            ttftMs: initialTtftMs,
             model: activeModelUsed,
             timestamp: firstTokenTimestamp,
           });
-          const emergencyCard = buildEmergencyCoachingCard(finalQuestion, effectiveFallbackLang);
-          sendEvent('meta', {
-            domain,
-            level,
-            language: langTag,
-            raw: `Emergency Offline Hint | ${domain} | ${langTag}`,
-          });
-          sendEvent('chunk', {
-            text: emergencyCard,
-            model: activeModelUsed,
-          });
-          sendEvent('done', {
-            text: emergencyCard,
-            ttftMs: 50,
-            totalMs: Date.now() - requestStartTime,
-            model: activeModelUsed,
-          });
-          safeEnqueue(encoder.encode('data: [DONE]\n\n'));
-          safeClose();
-          return;
-        }
 
-        activeModelUsed = winner.model;
-        firstTokenTimestamp = Date.now();
-        const initialTtftMs = firstTokenTimestamp - requestStartTime;
-        sendEvent('telemetry', {
-          type: 'TTFT',
-          ttftMs: initialTtftMs,
-          model: activeModelUsed,
-          timestamp: firstTokenTimestamp,
-        });
+          const checkMeta = (text: string) => {
+            if (!metaDispatched && text.includes('>>>')) {
+              const metaMatch = text.match(META_STREAM_RE);
+              if (metaMatch) {
+                metaDispatched = true;
+                const parts = metaMatch[1].split('|').map((p) => p.trim());
+                sendEvent('meta', {
+                  domain: parts[0] || domain,
+                  level: parts[1] || level,
+                  language: parts[2] || langTag,
+                  raw: metaMatch[1].trim(),
+                });
+              }
+            }
+          };
 
-        const checkMeta = (text: string) => {
-          if (!metaDispatched) {
-            const metaMatch = text.match(/<<<META:\s*([^>]+)>>>/i);
-            if (metaMatch) {
-              metaDispatched = true;
-              const parts = metaMatch[1].split('|').map((p) => p.trim());
-              sendEvent('meta', {
-                domain: parts[0] || domain,
-                level: parts[1] || level,
-                language: parts[2] || langTag,
-                raw: metaMatch[1].trim(),
+          try {
+            for await (const chunk of iterateHedgedStreamChunks(winner, streamAbortController.signal)) {
+              if (streamClosed || streamAbortController.signal.aborted) break;
+              fullGeneratedText += chunk;
+              checkMeta(fullGeneratedText);
+              sendEvent('chunk', {
+                text: chunk,
+                model: activeModelUsed,
               });
             }
+          } catch (streamErr) {
+            log.warn(`[DualStream] Stream pump error on ${winner.model}`, undefined, streamErr);
+            if (!streamClosed && !streamAbortController.signal.aborted && patchSlot !== 'speculative_hook') {
+              const emergencyCard = buildEmergencyCoachingCard(finalQuestion, effectiveFallbackLang);
+              sendEvent('chunk', {
+                text: emergencyCard,
+                model: 'emergency-fallback',
+              });
+              fullGeneratedText = emergencyCard;
+            }
           }
-        };
 
-        try {
-          for await (const chunk of iterateHedgedStreamChunks(winner, req.signal)) {
-            if (streamClosed || req.signal.aborted) break;
-            fullGeneratedText += chunk;
-            checkMeta(fullGeneratedText);
-            sendEvent('chunk', {
-              text: chunk,
-              model: activeModelUsed,
-            });
+          if (streamClosed || streamAbortController.signal.aborted) {
+            safeClose();
+            return;
           }
-        } catch (streamErr) {
-          log.warn(`[DualStream] Stream pump error on ${winner.model}`, undefined, streamErr);
-          if (!streamClosed && !req.signal.aborted && patchSlot !== 'speculative_hook') {
+
+          if (!fullGeneratedText.trim()) {
+            if (patchSlot === 'speculative_hook') {
+              safeEnqueue(SSE_DONE_BYTES);
+              safeClose();
+              return;
+            }
             const emergencyCard = buildEmergencyCoachingCard(finalQuestion, effectiveFallbackLang);
             sendEvent('chunk', {
               text: emergencyCard,
@@ -602,72 +633,57 @@ export async function POST(req: NextRequest) {
             });
             fullGeneratedText = emergencyCard;
           }
-        }
 
-        if (streamClosed || req.signal.aborted) {
-          safeClose();
-          return;
-        }
+          // Parse structured output phases
+          const totalDurationMs = Date.now() - requestStartTime;
+          const ttftMs = firstTokenTimestamp ? firstTokenTimestamp - requestStartTime : totalDurationMs;
 
-        if (!fullGeneratedText.trim()) {
-          if (patchSlot === 'speculative_hook') {
-            safeEnqueue(encoder.encode('data: [DONE]\n\n'));
-            safeClose();
-            return;
-          }
-          const emergencyCard = buildEmergencyCoachingCard(finalQuestion, effectiveFallbackLang);
-          sendEvent('chunk', {
-            text: emergencyCard,
-            model: 'emergency-fallback',
+          const structured = parseStructuredGhostboardOutput(fullGeneratedText);
+
+          const finalMetaRaw =
+            structured.meta?.raw || `${domain} | ${level} | ${langTag}`;
+
+          const finalPillars = structured.pillars;
+          const resolvedHook =
+            patchSlot === 'rest_after_hook'
+              ? structured.hook || preGeneratedHook || ''
+              : patchSlot === 'deep_dive'
+              ? ''
+              : structured.hook || fullGeneratedText.slice(0, 160);
+          const resolvedDeepDive =
+            patchSlot === 'deep_dive'
+              ? structured.deepDive || structured.hook
+              : structured.deepDive;
+
+          // Final structured completion event
+          sendEvent('complete', {
+            id: `ds-${Date.now()}`,
+            model: activeModelUsed,
+            patchSlot,
+            ttftMs,
+            totalDurationMs,
+            rawText: fullGeneratedText,
+            structured: {
+              meta: finalMetaRaw,
+              domain: structured.meta?.domain || domain,
+              level: structured.meta?.level || level,
+              language: structured.meta?.language || langTag,
+              hook: resolvedHook,
+              pillars: finalPillars,
+              deepDive: resolvedDeepDive,
+              followUpTrap: structured.followUpTrap,
+            },
           });
-          fullGeneratedText = emergencyCard;
+          safeEnqueue(SSE_DONE_BYTES);
+          safeClose();
+        } finally {
+          req.signal.removeEventListener('abort', onRequestAbort);
         }
-
-        // Parse structured output phases
-        const totalDurationMs = Date.now() - requestStartTime;
-        const ttftMs = firstTokenTimestamp ? firstTokenTimestamp - requestStartTime : totalDurationMs;
-
-        const structured = parseStructuredGhostboardOutput(fullGeneratedText);
-
-        const finalMetaRaw =
-          structured.meta?.raw || `${domain} | ${level} | ${langTag}`;
-
-        const finalPillars = structured.pillars;
-        const resolvedHook =
-          patchSlot === 'rest_after_hook'
-            ? structured.hook || preGeneratedHook || ''
-            : patchSlot === 'deep_dive'
-            ? ''
-            : structured.hook || fullGeneratedText.slice(0, 160);
-        const resolvedDeepDive =
-          patchSlot === 'deep_dive'
-            ? structured.deepDive || structured.hook
-            : structured.deepDive;
-
-        // Final structured completion event
-        sendEvent('complete', {
-          id: `ds-${Date.now()}`,
-          model: activeModelUsed,
-          patchSlot,
-          ttftMs,
-          totalDurationMs,
-          rawText: fullGeneratedText,
-          structured: {
-            meta: finalMetaRaw,
-            domain: structured.meta?.domain || domain,
-            level: structured.meta?.level || level,
-            language: structured.meta?.language || langTag,
-            hook: resolvedHook,
-            pillars: finalPillars,
-            deepDive: resolvedDeepDive,
-            followUpTrap: structured.followUpTrap,
-          },
-        });
-        safeEnqueue(encoder.encode('data: [DONE]\n\n'));
-        safeClose();
       },
       cancel() {
         streamClosed = true;
+        streamAbortController.abort();
+        req.signal.removeEventListener('abort', onRequestAbort);
       },
     });
 

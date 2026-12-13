@@ -44,13 +44,46 @@ const TRACKER_STOPWORDS = new Set([
   'когда', 'где', 'куда', 'почему', 'только', 'лишь'
 ]);
 
+const TRIM_EDGE_PUNCT_RE =
+  /^[\s*•\-–—#\d\.\),;:!?"'()[\]{}]+|[\s*•\-–—#\d\.\),;:!?"'()[\]{}]+$/g;
+const BOLD_ANCHOR_RE = /^\s*(?:[•\-–—*#\d\.\)\s]*)\*\*([^*]+)\*\*/;
+const TRAILING_DASH_COLON_RE = /[:–—\-]+$/;
+const LEADING_BULLET_STRIP_RE = /^[•\-–—*#\d\.\)\s]+/;
+const WHITESPACE_SPLIT_RE = /\s+/;
+const ANCHOR_SPLIT_RE = /[\s,;:!?"'()[\]{}]+/;
+const CONTENT_SPLIT_RE = /[\s,;:!?"'()[\]{}*•\-–—]+/;
+
+// Ukrainian / Russian inflection suffixes (ordered longest to shortest)
+const SLAVIC_SUFFIXES = [
+  'ування', 'овання', 'іння', 'ення', 'ований', 'уваний', 'ованих', 'уваних',
+  'увати', 'ювати', 'ити', 'іти', 'ати', 'яти', 'ому', 'ого', 'ими', 'ами',
+  'ями', 'ою', 'ею', 'ій', 'ей', 'ів', 'ях', 'ах', 'их', 'им', 'ом', 'ем',
+  'ям', 'ам', 'ий', 'ій', 'ти', 'ка', 'ки', 'ку', 'ок',
+  'е', 'є', 'а', 'я', 'и', 'і', 'у', 'ю', 'м',
+];
+
+const ENGLISH_SUFFIXES = ['tion', 'ment', 'able', 'ing', 'ed', 'es', 'er', 'est', 'ly', 's'];
+
+const MAX_STEM_CACHE = 512;
+const stemCache = new Map<string, string>();
+
+interface CachedPillarEntry {
+  anchors: PillarAnchor[];
+  anchorStems: string[][];
+  contentWords: string[][];
+  contentStems: string[][];
+}
+
+const MAX_PILLAR_CACHE = 64;
+const pillarMetaCache = new Map<string, CachedPillarEntry>();
+
 /**
  * Strips punctuation and returns a clean, lowercased token.
  */
 export function normalizeVoiceToken(raw: string): string {
   return raw
     .toLowerCase()
-    .replace(/^[\s*•\-–—#\d\.\),;:!?"'()[\]{}]+|[\s*•\-–—#\d\.\),;:!?"'()[\]{}]+$/g, '')
+    .replace(TRIM_EDGE_PUNCT_RE, '')
     .trim();
 }
 
@@ -63,38 +96,62 @@ export function isContentWord(word: string): boolean {
 }
 
 /**
- * Strips grammatical inflection endings down to base stems for Slavic and English.
+ * Strips grammatical inflection endings down to base stems for a pre-normalized token.
  */
-function stripInflection(word: string): string {
-  let w = normalizeVoiceToken(word);
+function stripNormalizedInflection(w: string): string {
   if (w.length < 5) return w;
 
-  // Ukrainian / Russian inflection suffixes (ordered longest to shortest)
-  const slavicSuffixes = [
-    'ування', 'овання', 'іння', 'ення', 'ований', 'уваний', 'ованих', 'уваних',
-    'увати', 'ювати', 'ити', 'іти', 'ати', 'яти', 'ому', 'ого', 'ими', 'ами',
-    'ями', 'ою', 'ею', 'ій', 'ей', 'ів', 'ях', 'ах', 'их', 'им', 'ом', 'ем',
-    'ям', 'ам', 'ий', 'ій', 'ти', 'ка', 'ки', 'ку', 'ок',
-    'е', 'є', 'а', 'я', 'и', 'і', 'у', 'ю', 'м'
-  ];
+  const cached = stemCache.get(w);
+  if (cached !== undefined) return cached;
 
-  for (const suf of slavicSuffixes) {
-    if (w.endsWith(suf) && w.length - suf.length >= 4) {
-      w = w.slice(0, -suf.length);
+  let stemmed = w;
+  for (let i = 0; i < SLAVIC_SUFFIXES.length; i++) {
+    const suf = SLAVIC_SUFFIXES[i];
+    if (stemmed.endsWith(suf) && stemmed.length - suf.length >= 4) {
+      stemmed = stemmed.slice(0, -suf.length);
       break;
     }
   }
 
-  // English inflection suffixes
-  const englishSuffixes = ['tion', 'ment', 'able', 'ing', 'ed', 'es', 'er', 'est', 'ly', 's'];
-  for (const suf of englishSuffixes) {
-    if (w.endsWith(suf) && w.length - suf.length >= 4) {
-      w = w.slice(0, -suf.length);
+  for (let i = 0; i < ENGLISH_SUFFIXES.length; i++) {
+    const suf = ENGLISH_SUFFIXES[i];
+    if (stemmed.endsWith(suf) && stemmed.length - suf.length >= 4) {
+      stemmed = stemmed.slice(0, -suf.length);
       break;
     }
   }
 
-  return w;
+  if (stemCache.size >= MAX_STEM_CACHE) {
+    const oldest = stemCache.keys().next().value;
+    if (oldest !== undefined) stemCache.delete(oldest);
+  }
+  stemCache.set(w, stemmed);
+  return stemmed;
+}
+
+function areNormalizedTokensMatching(s: string, stemS: string, a: string, stemA: string): boolean {
+  if (!s || !a) return false;
+  if (s === a) return true;
+
+  const minLen = s.length < a.length ? s.length : a.length;
+  if (minLen < 4) return false;
+
+  if (s.startsWith(a) || a.startsWith(s)) {
+    return true;
+  }
+
+  if (stemS === stemA) {
+    return true;
+  }
+
+  if (stemS.startsWith(stemA) || stemA.startsWith(stemS)) {
+    const minStemLen = stemS.length < stemA.length ? stemS.length : stemA.length;
+    if (minStemLen >= 4 && Math.abs(stemS.length - stemA.length) <= 2) {
+      return true;
+    }
+  }
+
+  return false;
 }
 
 /**
@@ -118,59 +175,37 @@ export function areTokensMatching(spokenToken: string, anchorToken: string): boo
     return false;
   }
 
-  // Direct prefix containment (e.g. "partitions" starts with "partition")
   if (s.startsWith(a) || a.startsWith(s)) {
     return true;
   }
 
-  // Stem comparison
-  const stemS = stripInflection(s);
-  const stemA = stripInflection(a);
-
-  if (stemS === stemA) {
-    return true;
-  }
-
-  if (stemS.startsWith(stemA) || stemA.startsWith(stemS)) {
-    const minStemLen = Math.min(stemS.length, stemA.length);
-    if (minStemLen >= 4 && Math.abs(stemS.length - stemA.length) <= 2) {
-      return true;
-    }
-  }
-
-  return false;
+  const stemS = stripNormalizedInflection(s);
+  const stemA = stripNormalizedInflection(a);
+  return areNormalizedTokensMatching(s, stemS, a, stemA);
 }
 
-/**
- * Extracts anchor text and normalized tokens from an array of pillar bullets.
- *
- * Looks for leading `**Bold Anchor**` in each bullet, or falls back to
- * the first 4 meaningful words.
- */
-export function extractPillarAnchors(pillars: string[]): PillarAnchor[] {
-  if (!Array.isArray(pillars)) return [];
-
+function computePillarAnchors(pillars: string[]): PillarAnchor[] {
   return pillars.map((pillar, index) => {
     const raw = (pillar || '').trim();
 
     // 1. Look for **Bold Anchor** pattern at the beginning of the bullet
-    const boldMatch = raw.match(/^\s*(?:[•\-–—*#\d\.\)\s]*)\*\*([^*]+)\*\*/);
+    const boldMatch = raw.match(BOLD_ANCHOR_RE);
     let anchorText = '';
 
     if (boldMatch && boldMatch[1]) {
-      anchorText = boldMatch[1].replace(/[:–—\-]+$/, '').trim();
+      anchorText = boldMatch[1].replace(TRAILING_DASH_COLON_RE, '').trim();
     } else {
       // Fallback: strip leading bullet characters and extract first 4 meaningful words
-      const cleaned = raw.replace(/^[•\-–—*#\d\.\)\s]+/, '').trim();
-      const words = cleaned.split(/\s+/).filter(isContentWord);
+      const cleaned = raw.replace(LEADING_BULLET_STRIP_RE, '').trim();
+      const words = cleaned.split(WHITESPACE_SPLIT_RE).filter(isContentWord);
       anchorText = words.slice(0, 4).join(' ');
       if (!anchorText) {
-        anchorText = cleaned.split(/\s+/).slice(0, 4).join(' ');
+        anchorText = cleaned.split(WHITESPACE_SPLIT_RE).slice(0, 4).join(' ');
       }
     }
 
     // 2. Tokenize anchor text into normalized significant tokens
-    const rawWords = anchorText.split(/[\s,;:!?"'()[\]{}]+/).filter(Boolean);
+    const rawWords = anchorText.split(ANCHOR_SPLIT_RE).filter(Boolean);
     let tokens = rawWords
       .map(normalizeVoiceToken)
       .filter((w) => w.length >= 2 && !TRACKER_STOPWORDS.has(w));
@@ -189,13 +224,47 @@ export function extractPillarAnchors(pillars: string[]): PillarAnchor[] {
 }
 
 /**
+ * Extracts anchor text and normalized tokens from an array of pillar bullets.
+ *
+ * Looks for leading `**Bold Anchor**` in each bullet, or falls back to
+ * the first 4 meaningful words.
+ */
+export function extractPillarAnchors(pillars: string[]): PillarAnchor[] {
+  if (!Array.isArray(pillars)) return [];
+  return getCachedPillarMeta(pillars).anchors;
+}
+
+/**
  * Extracts all content words in sequence from a text string.
  */
 function extractContentWordsInSequence(text: string): string[] {
   return text
-    .split(/[\s,;:!?"'()[\]{}*•\-–—]+/)
+    .split(CONTENT_SPLIT_RE)
     .map(normalizeVoiceToken)
     .filter((w) => w.length >= 2 && !TRACKER_STOPWORDS.has(w));
+}
+
+function getCachedPillarMeta(pillars: string[]): CachedPillarEntry {
+  const key = pillars.join('\x00');
+  const cached = pillarMetaCache.get(key);
+  if (cached !== undefined) {
+    pillarMetaCache.delete(key);
+    pillarMetaCache.set(key, cached);
+    return cached;
+  }
+
+  const anchors = computePillarAnchors(pillars);
+  const anchorStems = anchors.map((a) => a.tokens.map(stripNormalizedInflection));
+  const contentWords = pillars.map((p) => extractContentWordsInSequence(p || ''));
+  const contentStems = contentWords.map((words) => words.map(stripNormalizedInflection));
+
+  const entry: CachedPillarEntry = { anchors, anchorStems, contentWords, contentStems };
+  if (pillarMetaCache.size >= MAX_PILLAR_CACHE) {
+    const oldest = pillarMetaCache.keys().next().value;
+    if (oldest !== undefined) pillarMetaCache.delete(oldest);
+  }
+  pillarMetaCache.set(key, entry);
+  return entry;
 }
 
 /**
@@ -217,16 +286,26 @@ export function matchSpokenTranscriptToPillars(
   }
 
   const completedSet = new Set<number>(alreadyCompletedIndices);
-  const anchors = extractPillarAnchors(pillars);
-
   const cleanTranscript = (candidateTranscript || '').trim();
-  if (cleanTranscript.length > 0) {
+
+  if (cleanTranscript.length > 0 && completedSet.size < pillars.length) {
+    const { anchors, anchorStems, contentWords, contentStems } = getCachedPillarMeta(pillars);
+
     const transcriptTokens = cleanTranscript
-      .split(/[\s,;:!?"'()[\]{}*•\-–—]+/)
+      .split(CONTENT_SPLIT_RE)
       .map(normalizeVoiceToken)
       .filter(Boolean);
+    const transcriptStems = transcriptTokens.map(stripNormalizedInflection);
 
-    const transcriptContentWords = transcriptTokens.filter((w) => w.length >= 2 && !TRACKER_STOPWORDS.has(w));
+    const transcriptContentTokens: string[] = [];
+    const transcriptContentStems: string[] = [];
+    for (let t = 0; t < transcriptTokens.length; t++) {
+      const tok = transcriptTokens[t];
+      if (tok.length >= 2 && !TRACKER_STOPWORDS.has(tok)) {
+        transcriptContentTokens.push(tok);
+        transcriptContentStems.push(transcriptStems[t]);
+      }
+    }
 
     for (let i = 0; i < pillars.length; i++) {
       if (completedSet.has(i)) {
@@ -234,13 +313,22 @@ export function matchSpokenTranscriptToPillars(
       }
 
       const anchor = anchors[i];
+      const aStems = anchorStems[i];
       let isCompleted = false;
 
       // Condition A: At least 50% of anchor tokens detected in candidate transcript
       if (anchor && anchor.tokens.length > 0) {
         let matchedCount = 0;
-        for (const aToken of anchor.tokens) {
-          const found = transcriptTokens.some((tToken) => areTokensMatching(tToken, aToken));
+        for (let aIdx = 0; aIdx < anchor.tokens.length; aIdx++) {
+          const aToken = anchor.tokens[aIdx];
+          const aStem = aStems[aIdx];
+          let found = false;
+          for (let tIdx = 0; tIdx < transcriptTokens.length; tIdx++) {
+            if (areNormalizedTokensMatching(transcriptTokens[tIdx], transcriptStems[tIdx], aToken, aStem)) {
+              found = true;
+              break;
+            }
+          }
           if (found) {
             matchedCount++;
           }
@@ -253,20 +341,24 @@ export function matchSpokenTranscriptToPillars(
       }
 
       // Condition B: 3 consecutive content words from this pillar appear in candidate speech
-      if (!isCompleted && transcriptContentWords.length >= 3) {
-        const pillarContentWords = extractContentWordsInSequence(pillars[i] || '');
+      if (!isCompleted && transcriptContentTokens.length >= 3) {
+        const pillarContentWords = contentWords[i];
+        const pillarStems = contentStems[i];
         if (pillarContentWords.length >= 3) {
           for (let pIdx = 0; pIdx <= pillarContentWords.length - 3; pIdx++) {
             const p0 = pillarContentWords[pIdx];
             const p1 = pillarContentWords[pIdx + 1];
             const p2 = pillarContentWords[pIdx + 2];
+            const ps0 = pillarStems[pIdx];
+            const ps1 = pillarStems[pIdx + 1];
+            const ps2 = pillarStems[pIdx + 2];
 
             // Scan candidate content words for this exact 3-word sequence (with stem matching)
-            for (let tIdx = 0; tIdx <= transcriptContentWords.length - 3; tIdx++) {
+            for (let tIdx = 0; tIdx <= transcriptContentTokens.length - 3; tIdx++) {
               if (
-                areTokensMatching(transcriptContentWords[tIdx], p0) &&
-                areTokensMatching(transcriptContentWords[tIdx + 1], p1) &&
-                areTokensMatching(transcriptContentWords[tIdx + 2], p2)
+                areNormalizedTokensMatching(transcriptContentTokens[tIdx], transcriptContentStems[tIdx], p0, ps0) &&
+                areNormalizedTokensMatching(transcriptContentTokens[tIdx + 1], transcriptContentStems[tIdx + 1], p1, ps1) &&
+                areNormalizedTokensMatching(transcriptContentTokens[tIdx + 2], transcriptContentStems[tIdx + 2], p2, ps2)
               ) {
                 isCompleted = true;
                 break;

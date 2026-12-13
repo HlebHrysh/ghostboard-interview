@@ -1,14 +1,28 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { AlertTriangle, RotateCcw, Home, ArrowLeft, Copy, Check } from "lucide-react";
-import { toast } from "sonner";
 import { SubpageStripesContainer } from "@/components/ui/SubpageStripesContainer";
 import { GhostDetectiveLogo } from "@/components/ui/GhostDetectiveLogo";
 import { useLocale } from "@/contexts/LocaleContext";
-import { getSystemPagesI18n } from "@/lib/systemPagesI18n";
+import type { SystemPagesDictionary } from "@/lib/systemPagesI18n";
+
+const DEFAULT_ERROR_COPY: SystemPagesDictionary["errorPage"] = {
+  statusText: "STATUS: FAILSAFE_QUARANTINE (500)",
+  badgeText: "ENGINE_FAILSAFE_TRIGGERED",
+  title: "Internal failure isolated",
+  description:
+    "An unexpected error occurred in the interface. Your local settings are preserved. Try restarting the process.",
+  tryAgain: "Try again",
+  goBack: "Go back",
+  goHome: "Home",
+  copyError: "Copy error",
+  copied: "Copied",
+  copiedToast: "Error details copied to clipboard",
+  footer: "© 2026 Ghostboard · Autonomous In-Flight Resilience",
+};
 
 export default function ErrorPage({
   error,
@@ -21,8 +35,22 @@ export default function ErrorPage({
 }) {
   const router = useRouter();
   const { locale } = useLocale();
-  const copy = getSystemPagesI18n(locale).errorPage;
-  const [copied, setCopied] = React.useState(false);
+  const [copy, setCopy] = useState<SystemPagesDictionary["errorPage"]>(DEFAULT_ERROR_COPY);
+  const [copied, setCopied] = useState(false);
+
+  useEffect(() => {
+    if (locale === "en") {
+      setCopy(DEFAULT_ERROR_COPY);
+      return;
+    }
+    let cancelled = false;
+    void import("@/lib/systemPagesI18n").then((m) => {
+      if (!cancelled) setCopy(m.getSystemPagesI18n(locale).errorPage);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [locale]);
 
   useEffect(() => {
     console.error("Ghostboard Application Error:", error);
@@ -42,6 +70,7 @@ export default function ErrorPage({
       if (typeof navigator !== "undefined" && navigator.clipboard?.writeText) {
         await navigator.clipboard.writeText(details);
         setCopied(true);
+        const { toast } = await import("sonner");
         toast.success(copy.copiedToast);
         window.setTimeout(() => setCopied(false), 2000);
       }

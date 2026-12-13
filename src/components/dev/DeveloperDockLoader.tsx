@@ -106,15 +106,19 @@ export function DeveloperDockLoader({
         effectivePlan: initialEffectivePlan ?? 'lifetime',
       };
     }
-    const cached = readCachedDevSession();
-    if (cached && cached.fresh && isDevRole(cached.role)) {
-      return {
-        role: cached.role,
-        effectivePlan: initialEffectivePlan ?? 'lifetime',
-      };
-    }
     return null;
   });
+
+  useEffect(() => {
+    if (hasExplicitDevRole || isCompanionPath(pathname)) return;
+    const cached = readCachedDevSession();
+    if (cached && cached.fresh && isDevRole(cached.role)) {
+      setDevSession({
+        role: cached.role,
+        effectivePlan: initialEffectivePlan ?? 'lifetime',
+      });
+    }
+  }, [hasExplicitDevRole, initialEffectivePlan, pathname]);
 
   const hasProbedOnceRef = useRef<boolean>(hasExplicitDevRole);
   const prevPathnameRef = useRef<string | null>(pathname ?? null);

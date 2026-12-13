@@ -3,7 +3,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import Link from 'next/link';
 import { useRouter, useSearchParams } from 'next/navigation';
-import { motion } from 'framer-motion';
 import {
   Check,
   ChevronDown,
@@ -29,7 +28,7 @@ import {
   type SupportedLocale,
 } from '@/lib/geoLang';
 import { useLocale } from '@/contexts/LocaleContext';
-import { getPricingTranslations } from '@/lib/pricingI18n';
+import type { PricingPageI18n } from '@/lib/pricingI18n';
 import { trackFunnelEvent } from '@/lib/croTelemetry';
 import {
   formatMoney,
@@ -40,6 +39,8 @@ import {
 interface PricingClientProps {
   initialPlans: Record<string, BillingPlanDefinition | undefined>;
   initialFreeQuotas: FreeTierQuotaSpec;
+  initialLocale?: SupportedLocale;
+  initialTranslations?: PricingPageI18n;
 }
 
 const PRICING_TOASTS: Record<SupportedLocale, { activated: string; error: string }> = {
@@ -138,11 +139,59 @@ function getProviderLabel(
   return 'Encrypted Checkout (Stripe · Apple Pay · Google Pay · Visa / Mastercard)';
 }
 
-export function PricingClient({ initialPlans, initialFreeQuotas }: PricingClientProps) {
+export function PricingClient({
+  initialPlans,
+  initialFreeQuotas,
+  initialLocale = 'en',
+  initialTranslations,
+}: PricingClientProps) {
   const router = useRouter();
   const searchParams = useSearchParams();
   const { t, locale } = useLocale();
-  const p = getPricingTranslations(locale);
+  const [pState, setPState] = useState<PricingPageI18n | null>(initialTranslations ?? null);
+
+  useEffect(() => {
+    if (initialTranslations && locale === initialLocale) {
+      setPState(initialTranslations);
+      return;
+    }
+    let cancelled = false;
+    import('@/lib/pricingI18n')
+      .then((mod) => {
+        if (!cancelled) {
+          setPState(mod.getPricingTranslations(locale));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [locale, initialLocale, initialTranslations]);
+
+  const p: PricingPageI18n = pState ?? {
+    plans: {
+      free: { badge: 'Starter Coach', name: 'Free Trial', subtitle: 'Starter preview', period: '/ 15 min demo', features: [] },
+      sprint: { badge: '7-Day Sprint', name: 'Interview Sprint', subtitle: 'Intensive', period: '/ 7 days', features: [] },
+      pro: { badge: 'Unlimited', name: 'Ghostboard Pro', subtitle: 'PRO', period: '/ month', features: [] },
+      life: { badge: 'One-Time', name: 'Lifetime Founder', subtitle: 'LIFETIME', popular: 'Founder Pass', features: [] },
+    },
+    matrix: { title: 'Plan Comparison', headers: { feature: 'Feature', free: 'Free', pro: 'Pro', life: 'Lifetime' }, rows: [] },
+    faq: { title: 'FAQ', items: [] },
+    guarantee: { badge: '7-Day Guarantee', title: 'Risk-Free Guarantee', subtitle: '', items: [], refundLinkLabel: 'Refund Policy' },
+    manage: {
+      badge: 'Active Subscription',
+      title: 'Manage Subscription',
+      currentPlanLabel: 'Current Plan',
+      expiresLabel: 'Expires',
+      providerLabel: 'Provider',
+      openPortalBtn: 'Open Billing Portal',
+      cancelBtn: 'Cancel',
+      cancelConfirmToast: '',
+      settingsLinkLabel: 'Settings',
+      supportHint: '',
+    },
+    ctaBottom: { title: 'Ready to start?', desc: '', btn: 'Start Free' },
+  };
   const toasts = PRICING_TOASTS[locale] || PRICING_TOASTS.en;
   const isUa = locale === 'ua';
   const isPl = locale === 'pl';
@@ -593,38 +642,24 @@ export function PricingClient({ initialPlans, initialFreeQuotas }: PricingClient
                   type="button"
                   onClick={() => setBillingCycle('monthly')}
                   aria-pressed={billingCycle === 'monthly'}
-                  className={`relative z-10 px-5 py-2 rounded-full transition-colors cursor-pointer font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
+                  className={`relative z-10 px-5 py-2 rounded-full transition-all cursor-pointer font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
                     billingCycle === 'monthly'
-                      ? 'text-[#050507] font-bold'
+                      ? 'bg-[#FAFAFA] text-[#050507] font-bold shadow-[0_2px_12px_rgba(255,255,255,0.2)]'
                       : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  {billingCycle === 'monthly' && (
-                    <motion.div
-                      layoutId="billing-pill"
-                      transition={{ type: 'spring', stiffness: 350, damping: 28, mass: 0.6 }}
-                      className="absolute inset-0 bg-[#FAFAFA] rounded-full -z-10 shadow-[0_2px_12px_rgba(255,255,255,0.2)]"
-                    />
-                  )}
                   {t.pricing.monthly}
                 </button>
                 <button
                   type="button"
                   onClick={() => setBillingCycle('annual')}
                   aria-pressed={billingCycle === 'annual'}
-                  className={`relative z-10 px-5 py-2 rounded-full transition-colors cursor-pointer font-medium flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
+                  className={`relative z-10 px-5 py-2 rounded-full transition-all cursor-pointer font-medium flex items-center gap-1.5 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-400 ${
                     billingCycle === 'annual'
-                      ? 'text-[#050507] font-bold'
+                      ? 'bg-[#FAFAFA] text-[#050507] font-bold shadow-[0_2px_12px_rgba(255,255,255,0.2)]'
                       : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  {billingCycle === 'annual' && (
-                    <motion.div
-                      layoutId="billing-pill"
-                      transition={{ type: 'spring', stiffness: 350, damping: 28, mass: 0.6 }}
-                      className="absolute inset-0 bg-[#FAFAFA] rounded-full -z-10 shadow-[0_2px_12px_rgba(255,255,255,0.2)]"
-                    />
-                  )}
                   <span>{t.pricing.annual}</span>
                   <span
                     className={`text-xs px-2 py-0.5 rounded-full font-bold uppercase ${
@@ -956,7 +991,7 @@ export function PricingClient({ initialPlans, initialFreeQuotas }: PricingClient
           {sprintPlan && freeTierBanner}
 
           {/* Risk-Free Guarantee & Cancel Anytime Section */}
-          <section className="mb-20 gb-iridescent-card rounded-3xl p-6 sm:p-8 border border-emerald-400/20">
+          <section className="gb-deferred-section mb-20 gb-iridescent-card rounded-3xl p-6 sm:p-8 border border-emerald-400/20">
             <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 pb-6 border-b border-white/[0.08]">
               <div className="space-y-1.5 max-w-2xl">
                 <div className="inline-flex items-center gap-1.5 text-[11px] font-mono uppercase tracking-wider text-emerald-200 px-3 py-1 rounded-full bg-emerald-500/12 border border-emerald-400/25">
@@ -995,7 +1030,7 @@ export function PricingClient({ initialPlans, initialFreeQuotas }: PricingClient
           </section>
 
           {/* Feature Matrix */}
-          <div className="mb-24">
+          <div className="gb-deferred-section mb-24">
             <h2 className="text-2xl sm:text-3xl font-extrabold font-display gb-display-heading text-center mb-8 tracking-tight">
               {p.matrix.title}
             </h2>
@@ -1038,7 +1073,7 @@ export function PricingClient({ initialPlans, initialFreeQuotas }: PricingClient
           </div>
 
           {/* FAQ Accordion */}
-          <div className="max-w-3xl mx-auto mb-20">
+          <div className="gb-deferred-section max-w-3xl mx-auto mb-20">
             <h2 className="text-2xl sm:text-3xl font-extrabold font-display gb-display-heading text-center mb-8 tracking-tight">
               {p.faq.title}
             </h2>

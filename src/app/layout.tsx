@@ -1,12 +1,8 @@
 import type { Metadata, Viewport } from "next";
 import { Inter, Manrope, JetBrains_Mono } from "next/font/google";
 import "./globals.css";
-import { ThemedToaster } from '@/components/ui/ThemedToaster';
-import { FloatingThemeToggle } from '@/components/singularity/FloatingThemeToggle';
-import { CommandPalette } from '@/components/singularity/CommandPalette';
-import { GhostFx } from '@/components/ui/GhostFx';
 import { ServerLocaleProvider } from '@/components/ui/ServerLocaleProvider';
-import { ServiceWorkerRegister } from '@/components/pwa/ServiceWorkerRegister';
+import { GlobalOverlaysLoader } from '@/components/pwa/GlobalOverlaysLoader';
 import { DeveloperDockLoader } from '@/components/dev/DeveloperDockLoader';
 import dynamic from 'next/dynamic';
 
@@ -30,18 +26,24 @@ const inter = Inter({
   variable: "--font-inter",
   subsets: ["latin", "cyrillic"],
   display: "swap",
+  preload: true,
+  adjustFontFallback: true,
 });
 
 const manrope = Manrope({
   variable: "--font-manrope",
   subsets: ["latin", "cyrillic"],
   display: "swap",
+  preload: true,
+  adjustFontFallback: true,
 });
 
 const jetbrainsMono = JetBrains_Mono({
   variable: "--font-jetbrains",
   subsets: ["latin", "cyrillic"],
   display: "swap",
+  preload: false,
+  adjustFontFallback: true,
 });
 
 const SITE_URL = (process.env.NEXT_PUBLIC_SITE_URL || 'https://ghostboard.ai').replace(/\/$/, '');
@@ -87,7 +89,6 @@ export const metadata: Metadata = {
   },
 };
 
-
 export default function RootLayout({
   children,
 }: Readonly<{
@@ -103,19 +104,15 @@ export default function RootLayout({
       <head>
         <script
           dangerouslySetInnerHTML={{
-            __html: `(function(){try{var d=document.documentElement;var m=document.cookie.match(/(?:^|; )gb_locale=([^;]+)/);var loc=m&&decodeURIComponent(m[1]);if(!loc){try{loc=localStorage.getItem("ghostboard_lang")}catch(e){}}if(loc==="ua"||loc==="uk"){d.lang="uk"}else if(loc==="en"||loc==="pl"||loc==="de"||loc==="fr"||loc==="es"||loc==="pt"||loc==="it"||loc==="cs"||loc==="nl"){d.lang=loc}var t=localStorage.getItem("gb-theme");if(t!=="light"&&t!=="dark"){t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"}d.dataset.theme=t;d.classList.toggle("dark",t!=="light");var sync=function(){var cur=d.dataset.theme==="light"?"light":"dark";var c=cur==="light"?"#f5f5f7":"#000000";var csVal=cur==="light"?"light dark":"dark light";document.querySelectorAll('meta[name="theme-color"]').forEach(function(meta){if(meta.getAttribute("content")!==c)meta.setAttribute("content",c)});document.querySelectorAll('meta[name="color-scheme"]').forEach(function(meta){if(meta.getAttribute("content")!==csVal)meta.setAttribute("content",csVal)})};sync();if(typeof MutationObserver!=="undefined"&&document.head&&!window.__gbHeadThemeObs){window.__gbHeadThemeObs=true;new MutationObserver(sync).observe(document.head,{childList:true,subtree:true,attributes:true,attributeFilter:["content"]})}}catch(e){}})()`,
+            __html: `(function(){try{var d=document.documentElement;var m=document.cookie.match(/(?:^|; )gb_locale=([^;]+)/);var loc=m&&decodeURIComponent(m[1]);if(!loc){try{loc=localStorage.getItem("ghostboard_lang")}catch(e){}}if(loc==="ua"||loc==="uk"){d.lang="uk"}else if(loc==="en"||loc==="pl"||loc==="de"||loc==="fr"||loc==="es"||loc==="pt"||loc==="it"||loc==="cs"||loc==="nl"){d.lang=loc}var t=localStorage.getItem("gb-theme");if(t!=="light"&&t!=="dark"){t=matchMedia("(prefers-color-scheme: light)").matches?"light":"dark"}d.dataset.theme=t;d.classList.toggle("dark",t!=="light");var sync=function(){var cur=d.dataset.theme==="light"?"light":"dark";var c=cur==="light"?"#f5f5f7":"#000000";var csVal=cur==="light"?"light dark":"dark light";document.querySelectorAll('meta[name="theme-color"]').forEach(function(meta){if(meta.getAttribute("content")!==c)meta.setAttribute("content",c)});document.querySelectorAll('meta[name="color-scheme"]').forEach(function(meta){if(meta.getAttribute("content")!==csVal)meta.setAttribute("content",csVal)})};sync();if(typeof MutationObserver!=="undefined"&&document.head&&!window.__gbHeadThemeObs){window.__gbHeadThemeObs=true;var obs=new MutationObserver(sync);obs.observe(document.head,{childList:true});var done=function(){obs.disconnect()};if(document.readyState==="complete"){setTimeout(done,300)}else{window.addEventListener("load",function(){sync();setTimeout(done,300)},{once:true});setTimeout(done,4000)}}}catch(e){}})()`,
           }}
         />
       </head>
       <body className="gb-void-theme min-h-screen w-full overflow-x-clip antialiased bg-black text-[#FAFAFA] font-sans">
         <ServerLocaleProvider>
-          <CommandPalette />
-          <FloatingThemeToggle />
-          <GhostFx />
+          <GlobalOverlaysLoader />
           {children}
         </ServerLocaleProvider>
-        <ServiceWorkerRegister />
-        <ThemedToaster />
         <DeveloperDockLoader />
         {process.env.NODE_ENV === 'development' && process.env.NEXT_PUBLIC_QA_MODE === 'true' && <QaTestDock />}
       </body>

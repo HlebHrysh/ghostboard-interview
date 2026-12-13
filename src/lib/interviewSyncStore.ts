@@ -296,7 +296,8 @@ const mutations = {
   },
 
   setLiveTranscript(text: string): Mutation {
-    return { persist: false, apply: (s) => { s.liveTranscript = text; touch(s); } };
+    const bounded = text.length > 4000 ? text.slice(-4000) : text;
+    return { persist: false, apply: (s) => { s.liveTranscript = bounded; touch(s); } };
   },
 
   setCapturingStatus(isCapturing: boolean): Mutation {
@@ -354,9 +355,47 @@ const globalForSync = globalThis as unknown as {
 };
 
 const SYNC_FILE = '/tmp/ghostboard_interview_sync.json';
+const MAX_SUBSCRIBERS_PER_USER = 20;
+const syncSubscribers = new Map<string, Set<() => void>>();
+
+export function subscribeSyncState(userId: string | undefined, callback: () => void): () => void {
+  const key = normalizeUserId(userId);
+  let subs = syncSubscribers.get(key);
+  if (!subs) {
+    if (syncSubscribers.size >= 1000) {
+      syncSubscribers.clear();
+    }
+    subs = new Set<() => void>();
+    syncSubscribers.set(key, subs);
+  }
+  if (subs.size >= MAX_SUBSCRIBERS_PER_USER) {
+    const oldest = subs.values().next().value;
+    if (oldest) subs.delete(oldest);
+  }
+  subs.add(callback);
+  return () => {
+    const cur = syncSubscribers.get(key);
+    if (!cur) return;
+    cur.delete(callback);
+    if (cur.size === 0) syncSubscribers.delete(key);
+  };
+}
+
+function notifySyncSubscribers(userId?: string): void {
+  const subs = syncSubscribers.get(normalizeUserId(userId));
+  if (!subs || subs.size === 0) return;
+  for (const cb of subs) {
+    try {
+      cb();
+    } catch {}
+  }
+}
+
+let persistTimer: ReturnType<typeof setTimeout> | null = null;
+let pendingPersistState: InterviewSyncState | null = null;
 
 function loadPersistedState(): InterviewSyncState | null {
-  if (isProduction()) return null;
+  if (isProduction() || process.env.VITEST) return null;
   try {
     if (fs.existsSync(SYNC_FILE)) {
       const data = fs.readFileSync(SYNC_FILE, 'utf8');
@@ -384,10 +423,21 @@ function loadPersistedState(): InterviewSyncState | null {
 }
 
 function savePersistedState(state: InterviewSyncState) {
-  if (isProduction()) return;
-  try {
-    fs.writeFileSync(SYNC_FILE, JSON.stringify(state), { encoding: 'utf8', mode: 0o600 });
-  } catch {}
+  if (isProduction() || process.env.VITEST) return;
+  pendingPersistState = cloneSyncState(state);
+  if (persistTimer) return;
+  persistTimer = setTimeout(() => {
+    persistTimer = null;
+    const toWrite = pendingPersistState;
+    pendingPersistState = null;
+    if (!toWrite) return;
+    void fs.promises
+      .writeFile(SYNC_FILE, JSON.stringify(toWrite), { encoding: 'utf8', mode: 0o600 })
+      .catch(() => {});
+  }, 200);
+  if (typeof persistTimer.unref === 'function') {
+    persistTimer.unref();
+  }
 }
 
 function resolveLocalState(userId?: string): InterviewSyncState {
@@ -417,6 +467,7 @@ function applyLocal(m: Mutation, userId?: string): InterviewSyncState {
   const state = resolveLocalState(userId);
   m.apply(state);
   if (m.persist && normalizeUserId(userId) === 'default') savePersistedState(state);
+  notifySyncSubscribers(userId);
   return state;
 }
 
@@ -546,12 +597,12 @@ async function applyRedis(m: Mutation, userId?: string): Promise<InterviewSyncSt
     }
 
     expireZombieCapture(working);
-    const preWorking = cloneSyncState(working);
-    const preMutationTs = Math.max(preWorking.updatedAt || 0, preWorking.lastUpdated || 0);
+    const preWorking = !lock.acquired ? cloneSyncState(working) : null;
+    const preMutationTs = preWorking ? Math.max(preWorking.updatedAt || 0, preWorking.lastUpdated || 0) : 0;
     m.apply(working);
 
     // CAS fallback if lock acquisition timed out under contention
-    if (!lock.acquired) {
+    if (!lock.acquired && preWorking) {
       try {
         const latestRemote = await loadRedisState(userId);
         const latestRemoteTs = Math.max(latestRemote.updatedAt || 0, latestRemote.lastUpdated || 0);
@@ -588,6 +639,7 @@ async function applyRedis(m: Mutation, userId?: string): Promise<InterviewSyncSt
 
     Object.assign(local, working);
     if (m.persist && normalizeUserId(userId) === 'default') savePersistedState(local);
+    notifySyncSubscribers(userId);
     return local;
   } finally {
     await lock.release();

@@ -8,6 +8,20 @@ const log = logger.child({ component: 'adminGuard' });
 
 const ADMIN_TOKEN_MAX_AGE_MS = 24 * 60 * 60 * 1000; // 24 hours
 const encoder = new TextEncoder();
+const HEX_BYTE_TABLE = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0'));
+const DIGITS_REGEX = /^\d+$/;
+const SIGNATURE_HEX_REGEX = /^[0-9a-f]{64}$/i;
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const hmacKeyCache = new Map<string, Promise<CryptoKey>>();
+
+function bytesToHex(buf: ArrayBuffer): string {
+  const bytes = new Uint8Array(buf);
+  let out = '';
+  for (let i = 0; i < bytes.length; i++) {
+    out += HEX_BYTE_TABLE[bytes[i]];
+  }
+  return out;
+}
 
 // ── Admin session revocation (logout invalidation) ─────────────────────
 // Admin tokens are stateless HMAC tokens, so logout must add the token to a
@@ -46,14 +60,12 @@ async function redisRestCommand(command: (string | number)[]): Promise<unknown> 
 
 async function hashAdminToken(token: string): Promise<string> {
   const digest = await crypto.subtle.digest('SHA-256', encoder.encode(token));
-  return Array.from(new Uint8Array(digest))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  return bytesToHex(digest);
 }
 
 function adminTokenExpiry(token: string): number {
   const rawTs = token.split('.')[1] ?? '';
-  if (!/^\d+$/.test(rawTs)) return Date.now() + ADMIN_TOKEN_MAX_AGE_MS;
+  if (!DIGITS_REGEX.test(rawTs)) return Date.now() + ADMIN_TOKEN_MAX_AGE_MS;
   const ts = Number(rawTs);
   return Number.isSafeInteger(ts) ? ts + ADMIN_TOKEN_MAX_AGE_MS : Date.now() + ADMIN_TOKEN_MAX_AGE_MS;
 }
@@ -67,9 +79,10 @@ export async function revokeAdminToken(token?: string | null): Promise<boolean> 
   const ttlSec = Math.max(1, Math.ceil((expiresAt - Date.now()) / 1000));
   const hash = await hashAdminToken(token);
   revokedAdminTokens.set(hash, expiresAt);
-  // Opportunistic GC of expired denylist entries
-  const now = Date.now();
-  for (const [k, exp] of revokedAdminTokens) if (exp <= now) revokedAdminTokens.delete(k);
+  if (revokedAdminTokens.size > 256) {
+    // BoundedCache handles LRU + TTL; prune expired entries periodically when large
+    revokedAdminTokens.pruneExpired();
+  }
   if (isRevocationRedisConfigured()) {
     try {
       await redisRestCommand(['SET', `${REVOKED_ADMIN_PREFIX}${hash}`, '1', 'EX', ttlSec]);
@@ -132,19 +145,34 @@ export function getAdminSecret(): string {
 /**
  * Derives an independent 256-bit HMAC signing key via domain-separated SHA-256
  * instead of directly reusing raw admin password bytes.
+ * Memoized by secret + usages to eliminate per-request WebCrypto key derivation overhead.
  */
 async function getHmacKey(secret: string, usages: KeyUsage[]): Promise<CryptoKey> {
-  const derivedBytes = await crypto.subtle.digest(
-    'SHA-256',
-    encoder.encode(`ghostboard:admin-hmac-v1:${secret}`)
-  );
-  return await crypto.subtle.importKey(
-    'raw',
-    derivedBytes,
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    usages
-  );
+  const cacheKey = `${usages.join(',')}:${secret}`;
+  let pending = hmacKeyCache.get(cacheKey);
+  if (!pending) {
+    pending = (async () => {
+      const derivedBytes = await crypto.subtle.digest(
+        'SHA-256',
+        encoder.encode(`ghostboard:admin-hmac-v1:${secret}`)
+      );
+      return await crypto.subtle.importKey(
+        'raw',
+        derivedBytes,
+        { name: 'HMAC', hash: 'SHA-256' },
+        false,
+        usages
+      );
+    })().catch((err) => {
+      hmacKeyCache.delete(cacheKey);
+      throw err;
+    });
+    if (hmacKeyCache.size > 16) {
+      hmacKeyCache.clear();
+    }
+    hmacKeyCache.set(cacheKey, pending);
+  }
+  return await pending;
 }
 
 /**
@@ -156,9 +184,7 @@ export async function createAdminToken(): Promise<string> {
   const timestamp = Date.now().toString();
   const key = await getHmacKey(secret, ['sign']);
   const signatureBuffer = await crypto.subtle.sign('HMAC', key, encoder.encode(`admin:${timestamp}`));
-  const signature = Array.from(new Uint8Array(signatureBuffer))
-    .map((b) => b.toString(16).padStart(2, '0'))
-    .join('');
+  const signature = bytesToHex(signatureBuffer);
   return `admin.${timestamp}.${signature}`;
 }
 
@@ -171,7 +197,7 @@ export async function verifyAdminToken(token?: string | null): Promise<boolean> 
   if (parts.length !== 3 || parts[0] !== 'admin') return false;
 
   const [, timestampStr, signature] = parts;
-  if (!/^\d+$/.test(timestampStr)) return false;
+  if (!DIGITS_REGEX.test(timestampStr)) return false;
   const timestamp = Number(timestampStr);
   if (!Number.isSafeInteger(timestamp)) return false;
 
@@ -181,7 +207,7 @@ export async function verifyAdminToken(token?: string | null): Promise<boolean> 
     return false;
   }
 
-  if (typeof signature !== 'string' || !/^[0-9a-f]{64}$/i.test(signature)) {
+  if (typeof signature !== 'string' || !SIGNATURE_HEX_REGEX.test(signature)) {
     return false;
   }
 
@@ -222,7 +248,7 @@ export function sanitizeAdminUser<T extends object>(
  */
 export async function requireAdmin(req: NextRequest): Promise<NextResponse | null> {
   const method = req.method.toUpperCase();
-  if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method) && !validateStrictSameOrigin(req)) {
+  if (MUTATING_METHODS.has(method) && !validateStrictSameOrigin(req)) {
     return NextResponse.json(
       { error: 'Forbidden: Origin mismatch' },
       { status: 403, headers: { 'Cache-Control': 'no-store' } }

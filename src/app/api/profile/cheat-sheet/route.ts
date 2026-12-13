@@ -557,7 +557,7 @@ export async function POST(req: NextRequest) {
     const isUa = body.locale === 'ua' || !body.locale;
 
     // Include recent interview session topics so regeneration adapts to user's actual interview history
-    const recentSessions = user ? await getUserInterviewSessions(user.id).catch(() => []) : [];
+    const recentSessions = user ? await getUserInterviewSessions(user.id, { take: 5 }).catch(() => []) : [];
     const recentTopics: string[] = [];
     for (const s of recentSessions.slice(0, 5)) {
       if (Array.isArray(s.items)) {

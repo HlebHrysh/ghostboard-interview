@@ -23,6 +23,16 @@ const COUNTRY_LOCALE_MAP: Record<string, SupportedLocale> = {
   NL: 'nl', BE: 'nl', SR: 'nl',
 };
 
+const LANG_PREFIXES: Record<string, SupportedLocale> = {
+  uk: 'ua', pl: 'pl', de: 'de', fr: 'fr', es: 'es', pt: 'pt', it: 'it', cs: 'cs', sk: 'cs', nl: 'nl',
+};
+const UK_ACCEPT_LANG_RE = /uk([-_][a-zA-Z]{2})?([\s;,]|$)/i;
+const LANG_SPLIT_RE = /[-_]/;
+const GEO_HEADERS = {
+  'Cache-Control': 'private, max-age=3600',
+  Vary: 'Accept-Language, x-vercel-ip-country, cf-ipcountry, x-country-code, cloudfront-viewer-country, geoip-country-code, x-appengine-country',
+};
+
 export async function GET(req: NextRequest) {
   // Check standard Geo-IP headers supplied by modern cloud providers & CDNs
   const countryHeader =
@@ -37,7 +47,7 @@ export async function GET(req: NextRequest) {
 
   // Check Accept-Language header as supplementary hint
   const acceptLang = req.headers.get('accept-language') || '';
-  const prefersUk = /uk([-_][a-zA-Z]{2})?([\s;,]|$)/i.test(acceptLang);
+  const prefersUk = UK_ACCEPT_LANG_RE.test(acceptLang);
 
   // Map country to locale
   let suggestedLang: SupportedLocale = 'en';
@@ -48,12 +58,9 @@ export async function GET(req: NextRequest) {
     suggestedLang = 'ua';
   } else {
     // Try to infer from Accept-Language header
-    const langPrefixes: Record<string, SupportedLocale> = {
-      uk: 'ua', pl: 'pl', de: 'de', fr: 'fr', es: 'es', pt: 'pt', it: 'it', cs: 'cs', sk: 'cs', nl: 'nl',
-    };
-    const firstLang = acceptLang.split(',')[0]?.split(';')[0]?.trim().toLowerCase().split(/[-_]/)[0];
-    if (firstLang && langPrefixes[firstLang]) {
-      suggestedLang = langPrefixes[firstLang];
+    const firstLang = acceptLang.split(',')[0]?.split(';')[0]?.trim().toLowerCase().split(LANG_SPLIT_RE)[0];
+    if (firstLang && LANG_PREFIXES[firstLang]) {
+      suggestedLang = LANG_PREFIXES[firstLang];
     }
   }
 
@@ -65,10 +72,6 @@ export async function GET(req: NextRequest) {
       isUkraine,
       suggestedLang,
     },
-    {
-      headers: {
-        'Cache-Control': 'private, max-age=3600',
-      },
-    }
+    { headers: GEO_HEADERS }
   );
 }

@@ -11,6 +11,78 @@ import { syncStore } from '@/lib/interviewSyncStore';
 
 const log = logger.child({ component: 'interviewCopilot' });
 
+const COPILOT_LANG_DIRECTIVES: Record<string, string> = {
+  uk: `OUTPUT LANGUAGE: STRICTLY UKRAINIAN (Українська мова).
+      - ALWAYS formulate all answer fields ("startHook", "quickAnswer", "hints", "deliveryTip") strictly in NATURAL, CONVERSATIONAL UKRAINIAN.
+      - NEVER output in Russian!
+      - Keep standard English technical terms intact (e.g. FastAPI, PostgreSQL, Celery, Redis, SQL, Docker, REST).`,
+  en: `OUTPUT LANGUAGE: STRICTLY ENGLISH (Natural, Clear Technical English at B2 level).
+      - Formulate ALL answer fields strictly in CLEAR, NATURAL, CONVERSATIONAL TECHNICAL ENGLISH (B2 level).
+      - Keep sentences direct, punchy, confident, and easy to speak during an interview.`,
+  ru: `OUTPUT LANGUAGE: STRICTLY RUSSIAN (Русский язык).
+      - Formulate ALL answer fields strictly in CLEAR, NATURAL, CONVERSATIONAL TECHNICAL RUSSIAN (B2 level).
+      - Keep standard English technical terms intact (e.g. FastAPI, PostgreSQL, Celery, Redis, Docker, REST).`,
+  pl: `OUTPUT LANGUAGE: STRICTLY POLISH (język polski).
+      - Formulate ALL answer fields in natural, conversational Polish (B2 level). Keep English technical terms intact.`,
+  de: `OUTPUT LANGUAGE: STRICTLY GERMAN (Deutsch).
+      - Formulate ALL answer fields in natural, clear German (B2 level). Keep English technical terms intact.`,
+  fr: `OUTPUT LANGUAGE: STRICTLY FRENCH (Français).
+      - Formulate ALL answer fields in natural, clear French (B2 level). Keep English technical terms intact.`,
+  es: `OUTPUT LANGUAGE: STRICTLY SPANISH (Español).
+      - Formulate ALL answer fields in natural, clear Spanish (B2 level). Keep English technical terms intact.`,
+  pt: `OUTPUT LANGUAGE: STRICTLY PORTUGUESE (Português).
+      - Formulate ALL answer fields in natural, clear Portuguese (B2 level). Keep English technical terms intact.`,
+  it: `OUTPUT LANGUAGE: STRICTLY ITALIAN (Italiano).
+      - Formulate ALL answer fields in natural, clear Italian (B2 level). Keep English technical terms intact.`,
+  cs: `OUTPUT LANGUAGE: STRICTLY CZECH (Čeština).
+      - Formulate ALL answer fields in natural, clear Czech (B2 level). Keep English technical terms intact.`,
+  nl: `OUTPUT LANGUAGE: STRICTLY DUTCH (Nederlands).
+      - Formulate ALL answer fields in natural, clear Dutch (B2 level). Keep English technical terms intact.`,
+  bilingual: `OUTPUT LANGUAGE: BILINGUAL DUAL-STREAM PROMPTER MODE.
+      - Primary spoken fields ("startHook", "quickAnswer", "hints", "deliveryTip") must be formulated in NATURAL, CONVERSATIONAL TECHNICAL ENGLISH (B2 level - effortless to speak aloud).
+      - In addition, provide concise native hints/gist in Ukrainian in parentheses or in "nativeTranslation" so the candidate can instantly grasp the essence without cognitive fatigue.`,
+  bilingual_uk: `OUTPUT LANGUAGE: BILINGUAL (ENGLISH + UKRAINIAN).
+      - Primary spoken fields must be in CLEAR TECHNICAL ENGLISH (B2 level).
+      - Accompany with Ukrainian context in parentheses or nativeTranslation.`,
+  bilingual_ru: `OUTPUT LANGUAGE: BILINGUAL (ENGLISH + RUSSIAN).
+      - Primary spoken fields must be in CLEAR TECHNICAL ENGLISH (B2 level).
+      - Accompany with Russian context in parentheses or nativeTranslation.`,
+};
+
+const COPILOT_RESPONSE_SCHEMA = {
+  type: 'OBJECT',
+  properties: {
+    question: { type: 'STRING' },
+    startHook: { type: 'STRING' },
+    quickAnswer: { type: 'STRING' },
+    nativeTranslation: { type: 'STRING', nullable: true },
+    hints: {
+      type: 'ARRAY',
+      items: { type: 'STRING' },
+    },
+    codeSnippet: { type: 'STRING', nullable: true },
+    deliveryTip: { type: 'STRING', nullable: true },
+    tag: { type: 'STRING' },
+    confidenceScore: { type: 'NUMBER' },
+    docReference: { type: 'STRING', nullable: true },
+  },
+  required: ['question', 'startHook', 'quickAnswer', 'hints', 'tag', 'confidenceScore'],
+};
+
+const INTRO_QUESTION_RE =
+  /про себе|досвід|розкажи про|сильн.*сторон|хто ти|вас звати|резюме|tell.*about yourself|introduce yourself|your background|strengths/i;
+const NULLISH_FIELD_RE = /^(?:null|none|undefined|n\/a)$/i;
+const JSON_FENCE_RE = /^\s*```(?:json)?\s*|\s*```\s*$/gi;
+const JSON_OBJECT_RE = /\{[\s\S]*\}/;
+const BEARER_PREFIX_RE = /^Bearer\s+/i;
+
+function sanitizeOptionalField(val: unknown): string | undefined {
+  if (typeof val !== 'string') return undefined;
+  const trimmed = val.trim();
+  if (!trimmed || NULLISH_FIELD_RE.test(trimmed)) return undefined;
+  return trimmed;
+}
+
 export const CopilotPayloadSchema = z.object({
   question: z.string().trim().min(1, 'Question cannot be empty').max(3000, 'Question exceeds maximum length'),
   locale: z.string().optional().default('auto'),
@@ -51,9 +123,21 @@ export async function POST(req: NextRequest) {
 
     const token =
       req.cookies.get("ghostboard_session")?.value ||
-      req.headers.get("authorization")?.replace(/^Bearer\s+/i, '');
+      req.headers.get("authorization")?.replace(BEARER_PREFIX_RE, '');
 
-    const user = token ? await getSessionUser(token) : null;
+    if (!token) {
+      return NextResponse.json(
+        { error: "Unauthorized. Please login to use Copilot.", code: "AUTH_REQUIRED" },
+        { status: 401 }
+      );
+    }
+
+    // Parallelize auth lookup, rate limit check, and request JSON parsing
+    const [user, rateLimit, rawBody] = await Promise.all([
+      getSessionUser(token),
+      checkRateLimit(req, 25, 60000, 'copilot_ai'),
+      req.json().catch(() => ({})),
+    ]);
 
     if (!user) {
       return NextResponse.json(
@@ -69,23 +153,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const effectivePlan = resolveEffectivePlan(user);
-    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
-
-    if (!isPro) {
-      const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
-      if (!trial.allowed) {
-        return NextResponse.json(
-          { 
-            error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Please upgrade to Pro or Lifetime Plan.`,
-            code: "TRIAL_LIMIT_REACHED"
-          },
-          { status: 403 }
-        );
-      }
-    }
-
-    const rateLimit = await checkRateLimit(req, 25, 60000, 'copilot_ai');
     if (!rateLimit.allowed) {
       return NextResponse.json(
         { error: `Ліміт запитів до ШІ перевищено. Зачекайте ${rateLimit.retryAfterSec} сек.` },
@@ -93,12 +160,37 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rawBody = await req.json().catch(() => ({}));
+    const effectivePlan = resolveEffectivePlan(user);
+    const isPro = effectivePlan === 'pro' || effectivePlan === 'lifetime' || effectivePlan === 'emergency';
+
+    if (!isPro && Number(user.trialQuestionsUsed || 0) >= FREE_TRIAL_QUESTIONS) {
+      return NextResponse.json(
+        {
+          error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Please upgrade to Pro or Lifetime Plan.`,
+          code: "TRIAL_LIMIT_REACHED"
+        },
+        { status: 403 }
+      );
+    }
+
     const parseResult = CopilotPayloadSchema.safeParse(rawBody);
 
     if (!parseResult.success) {
       const errorMsg = parseResult.error.issues.map((e) => e.message).join(', ');
       return NextResponse.json({ error: errorMsg }, { status: 400 });
+    }
+
+    if (!isPro) {
+      const trial = await consumeUserTrialQuestion(user.id, FREE_TRIAL_QUESTIONS);
+      if (!trial.allowed) {
+        return NextResponse.json(
+          {
+            error: `Trial limit reached (${FREE_TRIAL_QUESTIONS} questions). Please upgrade to Pro or Lifetime Plan.`,
+            code: "TRIAL_LIMIT_REACHED"
+          },
+          { status: 403 }
+        );
+      }
     }
 
     const {
@@ -119,45 +211,7 @@ export async function POST(req: NextRequest) {
     const safeRawQuestion = question.trim().slice(0, 2500);
     const normalizedQuestion = normalizeTechnicalSpeech(safeRawQuestion);
     const heuristic = isolateTargetQuestionHeuristics(normalizedQuestion);
-    
-    // Language directive map for all 11 supported locales
-    const LANG_DIRECTIVES: Record<string, string> = {
-      uk: `OUTPUT LANGUAGE: STRICTLY UKRAINIAN (Українська мова).
-      - ALWAYS formulate all answer fields ("startHook", "quickAnswer", "hints", "deliveryTip") strictly in NATURAL, CONVERSATIONAL UKRAINIAN.
-      - NEVER output in Russian!
-      - Keep standard English technical terms intact (e.g. FastAPI, PostgreSQL, Celery, Redis, SQL, Docker, REST).`,
-      en: `OUTPUT LANGUAGE: STRICTLY ENGLISH (Natural, Clear Technical English at B2 level).
-      - Formulate ALL answer fields strictly in CLEAR, NATURAL, CONVERSATIONAL TECHNICAL ENGLISH (B2 level).
-      - Keep sentences direct, punchy, confident, and easy to speak during an interview.`,
-      ru: `OUTPUT LANGUAGE: STRICTLY RUSSIAN (Русский язык).
-      - Formulate ALL answer fields strictly in CLEAR, NATURAL, CONVERSATIONAL TECHNICAL RUSSIAN (B2 level).
-      - Keep standard English technical terms intact (e.g. FastAPI, PostgreSQL, Celery, Redis, Docker, REST).`,
-      pl: `OUTPUT LANGUAGE: STRICTLY POLISH (język polski).
-      - Formulate ALL answer fields in natural, conversational Polish (B2 level). Keep English technical terms intact.`,
-      de: `OUTPUT LANGUAGE: STRICTLY GERMAN (Deutsch).
-      - Formulate ALL answer fields in natural, clear German (B2 level). Keep English technical terms intact.`,
-      fr: `OUTPUT LANGUAGE: STRICTLY FRENCH (Français).
-      - Formulate ALL answer fields in natural, clear French (B2 level). Keep English technical terms intact.`,
-      es: `OUTPUT LANGUAGE: STRICTLY SPANISH (Español).
-      - Formulate ALL answer fields in natural, clear Spanish (B2 level). Keep English technical terms intact.`,
-      pt: `OUTPUT LANGUAGE: STRICTLY PORTUGUESE (Português).
-      - Formulate ALL answer fields in natural, clear Portuguese (B2 level). Keep English technical terms intact.`,
-      it: `OUTPUT LANGUAGE: STRICTLY ITALIAN (Italiano).
-      - Formulate ALL answer fields in natural, clear Italian (B2 level). Keep English technical terms intact.`,
-      cs: `OUTPUT LANGUAGE: STRICTLY CZECH (Čeština).
-      - Formulate ALL answer fields in natural, clear Czech (B2 level). Keep English technical terms intact.`,
-      nl: `OUTPUT LANGUAGE: STRICTLY DUTCH (Nederlands).
-      - Formulate ALL answer fields in natural, clear Dutch (B2 level). Keep English technical terms intact.`,
-      bilingual: `OUTPUT LANGUAGE: BILINGUAL DUAL-STREAM PROMPTER MODE.
-      - Primary spoken fields ("startHook", "quickAnswer", "hints", "deliveryTip") must be formulated in NATURAL, CONVERSATIONAL TECHNICAL ENGLISH (B2 level - effortless to speak aloud).
-      - In addition, provide concise native hints/gist in Ukrainian in parentheses or in "nativeTranslation" so the candidate can instantly grasp the essence without cognitive fatigue.`,
-      bilingual_uk: `OUTPUT LANGUAGE: BILINGUAL (ENGLISH + UKRAINIAN).
-      - Primary spoken fields must be in CLEAR TECHNICAL ENGLISH (B2 level).
-      - Accompany with Ukrainian context in parentheses or nativeTranslation.`,
-      bilingual_ru: `OUTPUT LANGUAGE: BILINGUAL (ENGLISH + RUSSIAN).
-      - Primary spoken fields must be in CLEAR TECHNICAL ENGLISH (B2 level).
-      - Accompany with Russian context in parentheses or nativeTranslation.`,
-    };
+    const LANG_DIRECTIVES = COPILOT_LANG_DIRECTIVES;
 
     // Determine effective output language
     let effectiveOutputLang = outputLanguage || 'uk';
@@ -396,37 +450,11 @@ Return ONLY valid JSON matching this schema:
   "docReference": null
 } `;
 
-    const isIntroQuestion = /про себе|досвід|розкажи про|сильн.*сторон|хто ти|вас звати|резюме|tell.*about yourself|introduce yourself|your background|strengths/i.test(normalizedQuestion);
+    const isIntroQuestion = INTRO_QUESTION_RE.test(normalizedQuestion);
 
     if (geminiApiKey) {
       try {
         const wantsCode = refinement === 'code';
-        const sanitizeOptionalField = (val: unknown): string | undefined => {
-          if (typeof val !== 'string') return undefined;
-          const trimmed = val.trim();
-          if (!trimmed || /^(?:null|none|undefined|n\/a)$/i.test(trimmed)) return undefined;
-          return trimmed;
-        };
-
-        const responseSchema = {
-          type: 'OBJECT',
-          properties: {
-            question: { type: 'STRING' },
-            startHook: { type: 'STRING' },
-            quickAnswer: { type: 'STRING' },
-            nativeTranslation: { type: 'STRING', nullable: true },
-            hints: {
-              type: 'ARRAY',
-              items: { type: 'STRING' },
-            },
-            codeSnippet: { type: 'STRING', nullable: true },
-            deliveryTip: { type: 'STRING', nullable: true },
-            tag: { type: 'STRING' },
-            confidenceScore: { type: 'NUMBER' },
-            docReference: { type: 'STRING', nullable: true },
-          },
-          required: ['question', 'startHook', 'quickAnswer', 'hints', 'tag', 'confidenceScore'],
-        };
 
         const result = await callGeminiWithFallback({
           models: FLASH_MODELS,
@@ -436,7 +464,7 @@ Return ONLY valid JSON matching this schema:
           signal: req.signal,
           generationConfig: {
             responseMimeType: 'application/json',
-            responseSchema,
+            responseSchema: COPILOT_RESPONSE_SCHEMA,
             temperature: 0.2,
             maxOutputTokens: (isConcise || refinement === 'shorter') ? 320 : wantsCode ? 950 : 520,
           },
@@ -444,8 +472,8 @@ Return ONLY valid JSON matching this schema:
 
         if (result.ok && result.text) {
           // Tolerate ```json fences or stray text around the JSON object
-          const rawText = result.text.replace(/^\s*```(?:json)?\s*|\s*```\s*$/gi, '').trim();
-          const jsonMatch = rawText.match(/\{[\s\S]*\}/);
+          const rawText = result.text.replace(JSON_FENCE_RE, '').trim();
+          const jsonMatch = rawText.match(JSON_OBJECT_RE);
           const parsed = JSON.parse(jsonMatch ? jsonMatch[0] : rawText);
           if (!parsed?.quickAnswer && !parsed?.startHook) {
             throw new Error('Gemini returned empty answer');

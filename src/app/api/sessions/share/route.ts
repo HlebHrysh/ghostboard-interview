@@ -1,5 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { prisma, getSessionUser } from '@/lib/serverDb';
+import { prisma, getSessionUser, invalidateUserInterviewSessionsCache } from '@/lib/serverDb';
 import { checkRateLimit, validateOrigin } from '@/lib/rateLimit';
 import { failDbInProduction } from '@/lib/envGuard';
 import { extractSessionToken } from '@/lib/devGuard';
@@ -65,6 +65,7 @@ export async function POST(req: NextRequest) {
             publicSlug: newSlug,
           }
         });
+        invalidateUserInterviewSessionsCache(user.id);
 
         return NextResponse.json({ slug: newSlug });
       } catch (dbErr) {

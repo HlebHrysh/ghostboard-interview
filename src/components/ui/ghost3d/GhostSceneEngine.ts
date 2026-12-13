@@ -129,10 +129,22 @@ export function createGhostScene(
   let cameraDistance = 6;
   let viewHalfHeight = 1.8;
   let viewHalfWidth = 1.8;
+  let adaptiveMaxDpr = 2;
+  let activeDpr = 1;
+  let slowFrameCount = 0;
+
+  const computeTargetDpr = () => {
+    const raw = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
+    const isSmallOrLowPower =
+      stageWidth < 480 ||
+      (typeof navigator !== 'undefined' && (navigator.hardwareConcurrency || 8) <= 4);
+    const baseCap = isSmallOrLowPower ? 1.5 : 2;
+    return Math.min(raw, baseCap, adaptiveMaxDpr);
+  };
 
   const applyDpr = () => {
-    const raw = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    renderer.setPixelRatio(Math.min(raw, stageWidth < 480 ? 1.5 : 2));
+    activeDpr = computeTargetDpr();
+    renderer.setPixelRatio(activeDpr);
   };
 
   /** Fit the whole sculpture (wisps → halo, petals) into FILL_RATIO of the stage. */
@@ -299,7 +311,7 @@ export function createGhostScene(
   let lastTime = 0;
   let elapsed = 0;
   let fade = reducedMotion ? 1 : 0.14;
-  let motion = reducedMotion ? 0.15 : 1;
+  let motion = reducedMotion ? 0 : 1;
   let isVisible = true;
   let isDocumentHidden = typeof document !== 'undefined' ? document.hidden : false;
   let isDisposed = false;
@@ -308,11 +320,58 @@ export function createGhostScene(
   U.uFade.value = fade;
   U.uMotion.value = motion;
 
-  const shouldRun = () => isVisible && !isDocumentHidden && !isDisposed && !isContextLost;
+  const shouldRun = () =>
+    isVisible && !isDocumentHidden && !isDisposed && !isContextLost && !reducedMotion;
+
+  const renderStaticPose = () => {
+    if (!isVisible || isDocumentHidden || isDisposed || isContextLost) return;
+    U.uMotion.value = 0;
+    U.uFade.value = 1;
+    U.uHover.value = isHovering ? 1 : 0;
+    U.uBloom.value = 0;
+    U.uReactionPulse.value = 0;
+    U.uScanProgress.value = 0;
+    U.uPhase.value = 0;
+    U.uCoreEnergy.value = 1 + (isHovering ? 0.25 : 0);
+    U.uBlink.value = 0;
+    U.uEyeMood.value = 0;
+    U.uEyeColor.value.copy(eyeBase);
+    U.uGaze.value.set(0, 0);
+
+    rig.root.position.y = rootBaseY;
+    rig.root.rotation.y = rootBaseRotY;
+    rig.body.rotation.set(bodyBaseRotX, bodyBaseRotY, bodyBaseRotZ);
+    rig.head.rotation.set(headBaseRotX, headBaseRotY, headBaseRotZ);
+    rig.shoulders.position.y = shouldersBaseY;
+    rig.shoulders.rotation.y = shouldersBaseRotY;
+    rig.shoulders.rotation.z = shouldersBaseRotZ;
+    rig.halo.position.y = haloBaseY;
+    rig.halo.rotation.set(haloBaseRotX, haloBaseRotY, haloBaseRotZ);
+    rig.halo.scale.set(haloBaseScale, haloBaseScale, haloBaseScale);
+    rig.soulCore.position.y = coreBaseY;
+    rig.coreCrystal.rotation.y = crystalBaseRotY;
+    groundHalo.scale.set(1, 1, 1);
+    groundMat.opacity = 0.5 + (isHovering ? 0.12 : 0);
+    camera.position.set(0, CONTENT_CENTER_Y, cameraDistance);
+    camera.lookAt(0, CONTENT_CENTER_Y, 0);
+
+    particles.setCore(anchors.coreCenter.x, anchors.coreCenter.y + rootBaseY, anchors.coreCenter.z);
+    particleState.pointerX = 0;
+    particleState.pointerY = CONTENT_CENTER_Y;
+    particleState.pointerEnergy = 0;
+    particleState.hover = isHovering ? 1 : 0;
+    particleState.converge = 0;
+    particleState.fade = 1;
+    particleState.reducedMotion = true;
+    particles.update(0, particleState);
+
+    renderer.render(scene, camera);
+  };
 
   const startLoop = () => {
     if (rafId || !shouldRun()) return;
     lastTime = 0;
+    slowFrameCount = 0;
     rafId = requestAnimationFrame(tick);
   };
 
@@ -547,7 +606,24 @@ export function createGhostScene(
     camera.position.y = CONTENT_CENTER_Y + smoothPtrY * 0.08 * motion;
     camera.lookAt(0, CONTENT_CENTER_Y, 0);
 
+    const renderStart = performance.now();
     renderer.render(scene, camera);
+    const renderMs = performance.now() - renderStart;
+
+    // Adaptive DPR protection: step down resolution if GPU render exceeds 16ms budget repeatedly
+    if (renderMs > 16.5 && activeDpr > 1) {
+      slowFrameCount += 1;
+      if (slowFrameCount >= 10) {
+        slowFrameCount = 0;
+        adaptiveMaxDpr = activeDpr > 1.5 ? 1.5 : activeDpr > 1.25 ? 1.25 : 1;
+        applyDpr();
+        renderer.setSize(stageWidth, stageHeight, false);
+        syncParticleViewport();
+      }
+    } else if (slowFrameCount > 0) {
+      slowFrameCount -= 1;
+    }
+
     rafId = requestAnimationFrame(tick);
   }
 
@@ -612,7 +688,11 @@ export function createGhostScene(
 
   // Compile all programs up-front so the first interactive frame never hitches.
   renderer.compile(scene, camera);
-  renderer.render(scene, camera);
+  if (reducedMotion) {
+    renderStaticPose();
+  } else {
+    renderer.render(scene, camera);
+  }
   callbacks.onReady?.();
   startLoop();
 
@@ -627,6 +707,11 @@ export function createGhostScene(
     triggerReaction(reaction?: GhostReaction) {
       if (isDisposed) return;
       const chosen = reaction ?? REACTION_CYCLE[reactionCycleIndex++ % REACTION_CYCLE.length];
+      callbacks.onReaction?.(chosen);
+      if (reducedMotion) {
+        renderStaticPose();
+        return;
+      }
       activeReaction = chosen;
       reactionTime = 0;
       phaseBurstFired = false;
@@ -638,36 +723,52 @@ export function createGhostScene(
         particles.triggerFlash(0.4);
       }
 
-      callbacks.onReaction?.(chosen);
       // If paused (e.g. reduced visibility edge cases), render one frame of feedback.
       if (!rafId && shouldRun()) startLoop();
     },
 
     setHovering(hovering: boolean) {
       isHovering = hovering;
+      if (reducedMotion) {
+        renderStaticPose();
+      }
     },
 
     setReducedMotion(reduced: boolean) {
       reducedMotion = reduced;
-      if (reduced) fade = 1;
+      if (reduced) {
+        fade = 1;
+        motion = 0;
+        activeReaction = null;
+        stopLoop();
+        renderStaticPose();
+      } else {
+        startLoop();
+      }
     },
 
     setVisible(visible: boolean) {
       isVisible = visible;
-      if (visible) startLoop();
-      else stopLoop();
+      if (visible) {
+        if (reducedMotion) renderStaticPose();
+        else startLoop();
+      } else {
+        stopLoop();
+      }
     },
 
     resize(width: number, height: number) {
       if (isDisposed || width <= 0 || height <= 0) return;
+      if (width === stageWidth && height === stageHeight) return;
       stageWidth = width;
       stageHeight = height;
       applyDpr();
       renderer.setSize(width, height, false);
       frameCamera();
       syncParticleViewport();
-      if (!rafId && !isContextLost) {
-        renderer.render(scene, camera);
+      if (!rafId && !isContextLost && isVisible && !isDocumentHidden) {
+        if (reducedMotion) renderStaticPose();
+        else renderer.render(scene, camera);
       }
     },
 

@@ -10,9 +10,11 @@ export async function GET(req: NextRequest) {
   const authError = await requireAdmin(req);
   if (authError) return authError;
 
-  const users = await getAllUsers();
-  const sessions = await getAllSessions();
-  const payments = await getAllPayments();
+  const [users, sessions, payments] = await Promise.all([
+    getAllUsers({ includeHeavyFields: false }),
+    getAllSessions({ includeItems: false }),
+    getAllPayments(),
+  ]);
 
   const totalUsers = users.length;
   const proUsers = users.filter((u) => u.plan === 'pro').length;

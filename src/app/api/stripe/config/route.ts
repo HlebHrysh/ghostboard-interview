@@ -6,13 +6,17 @@ import { requireAdmin } from '@/lib/adminGuard';
 import { logger } from '@/lib/logger';
 
 const log = logger.child({ component: 'stripeConfig' });
+const NO_STORE_HEADERS = { 'Cache-Control': 'private, no-store, max-age=0' };
 
-function updateEnvFile(keyName: string, value: string) {
+async function updateEnvFile(keyName: string, value: string): Promise<void> {
+  process.env[keyName] = value;
   try {
     const envPath = path.join(process.cwd(), '.env.local');
     let currentContent = '';
-    if (fs.existsSync(envPath)) {
-      currentContent = fs.readFileSync(envPath, 'utf8');
+    try {
+      currentContent = await fs.promises.readFile(envPath, 'utf8');
+    } catch (readErr) {
+      if ((readErr as NodeJS.ErrnoException)?.code !== 'ENOENT') throw readErr;
     }
     const lines = currentContent.split('\n').filter((l) => l.trim().length > 0);
     let updated = false;
@@ -26,11 +30,10 @@ function updateEnvFile(keyName: string, value: string) {
     if (!updated) {
       newLines.push(`${keyName}=${value}`);
     }
-    fs.writeFileSync(envPath, newLines.join('\n') + '\n', 'utf8');
+    await fs.promises.writeFile(envPath, newLines.join('\n') + '\n', 'utf8');
   } catch (err: unknown) {
     log.warn('Could not persist setting to .env.local; running in-memory', { keyName }, err);
   }
-  process.env[keyName] = value;
 }
 
 export async function GET(req: NextRequest) {
@@ -51,14 +54,17 @@ export async function GET(req: NextRequest) {
     return `${key.slice(0, 7)}...${key.slice(-4)}`;
   };
 
-  return NextResponse.json({
-    isConfigured,
-    mode: isLive ? 'live' : isTest ? 'test' : 'sandbox',
-    maskedSecretKey: mask(secretKey),
-    maskedPublishableKey: mask(publishableKey),
-    maskedWebhookSecret: mask(webhookSecret),
-    readyForPayments: isConfigured,
-  });
+  return NextResponse.json(
+    {
+      isConfigured,
+      mode: isLive ? 'live' : isTest ? 'test' : 'sandbox',
+      maskedSecretKey: mask(secretKey),
+      maskedPublishableKey: mask(publishableKey),
+      maskedWebhookSecret: mask(webhookSecret),
+      readyForPayments: isConfigured,
+    },
+    { headers: NO_STORE_HEADERS }
+  );
 }
 
 export async function POST(req: NextRequest) {
@@ -89,7 +95,7 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      updateEnvFile('STRIPE_SECRET_KEY', cleanSecret);
+      await updateEnvFile('STRIPE_SECRET_KEY', cleanSecret);
     }
 
     if (publishableKey && typeof publishableKey === 'string') {
@@ -100,7 +106,7 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      updateEnvFile('NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', cleanPub);
+      await updateEnvFile('NEXT_PUBLIC_STRIPE_PUBLISHABLE_KEY', cleanPub);
     }
 
     if (webhookSecret && typeof webhookSecret === 'string') {
@@ -111,7 +117,7 @@ export async function POST(req: NextRequest) {
           { status: 400 }
         );
       }
-      updateEnvFile('STRIPE_WEBHOOK_SECRET', cleanWh);
+      await updateEnvFile('STRIPE_WEBHOOK_SECRET', cleanWh);
     }
 
     return NextResponse.json({

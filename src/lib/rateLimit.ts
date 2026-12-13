@@ -91,14 +91,22 @@ export function getClientIp(req: NextRequest): string {
   return '127.0.0.1';
 }
 
+let cachedExtensionIdsRaw: string | undefined;
+let cachedExtensionIdsSet = new Set<string>();
+
 function getAllowedExtensionIds(): Set<string> {
   const raw = process.env.ALLOWED_EXTENSION_IDS || '';
-  return new Set(
+  if (raw === cachedExtensionIdsRaw) {
+    return cachedExtensionIdsSet;
+  }
+  cachedExtensionIdsRaw = raw;
+  cachedExtensionIdsSet = new Set(
     raw
       .split(',')
       .map((s) => s.trim().toLowerCase())
       .filter((s) => /^[a-z0-9_-]{8,64}$/.test(s))
   );
+  return cachedExtensionIdsSet;
 }
 
 export function isTrustedDesktopOrExtensionOrigin(
@@ -143,9 +151,21 @@ export function isTrustedDesktopOrExtensionOrigin(
   }
 }
 
+const DEV_LOCAL_HOST_SET = new Set([
+  'localhost',
+  'localhost:3000',
+  'localhost:3001',
+  'localhost:5173',
+  '127.0.0.1',
+  '127.0.0.1:3000',
+  '127.0.0.1:3001',
+  '127.0.0.1:5173',
+]);
+const BEARER_HEADER_REGEX = /^Bearer\s+\S+/i;
+
 function isUrlOriginAllowed(
   rawUrl: string,
-  allowedHosts: string[],
+  requestHost: string,
   strictSameOrigin: boolean,
   allowExtensionSites: boolean
 ): boolean {
@@ -172,7 +192,16 @@ function isUrlOriginAllowed(
       return false;
     }
 
-    return allowedHosts.includes(hostLower);
+    if (requestHost && hostLower === requestHost) {
+      return true;
+    }
+    if (!strictSameOrigin && hostLower === 'tauri.localhost') {
+      return true;
+    }
+    if (process.env.NODE_ENV !== 'production' && DEV_LOCAL_HOST_SET.has(hostLower)) {
+      return true;
+    }
+    return false;
   } catch {
     return false;
   }
@@ -208,7 +237,7 @@ export function validateOrigin(
     }
     // Mutating requests without Origin AND without Referer:
     // allow Bearer-authenticated desktop/CLI clients, reject cookie/anonymous browser-like calls in prod.
-    const hasBearer = Boolean(req.headers.get('authorization')?.match(/^Bearer\s+\S+/i));
+    const hasBearer = Boolean(req.headers.get('authorization')?.match(BEARER_HEADER_REGEX));
     if (hasBearer) {
       return true;
     }
@@ -219,35 +248,14 @@ export function validateOrigin(
   }
 
   const host = (req.headers.get('host') || req.nextUrl.host || '').trim().toLowerCase();
-  const devLocalHosts =
-    process.env.NODE_ENV !== 'production'
-      ? [
-          'localhost',
-          'localhost:3000',
-          'localhost:3001',
-          'localhost:5173',
-          '127.0.0.1',
-          '127.0.0.1:3000',
-          '127.0.0.1:3001',
-          '127.0.0.1:5173',
-        ]
-      : [];
-
-  const allowedHosts = Array.from(
-    new Set(
-      [host, ...(strictSameOrigin ? [] : ['tauri.localhost']), ...devLocalHosts].filter(
-        Boolean
-      )
-    )
-  );
 
   // If Origin header is present, validate it authoritatively (a spoofed Referer cannot rescue a bad Origin)
   if (origin) {
-    return isUrlOriginAllowed(origin, allowedHosts, strictSameOrigin, allowExtensionSites);
+    return isUrlOriginAllowed(origin, host, strictSameOrigin, allowExtensionSites);
   }
 
   if (referer) {
-    return isUrlOriginAllowed(referer, allowedHosts, strictSameOrigin, allowExtensionSites);
+    return isUrlOriginAllowed(referer, host, strictSameOrigin, allowExtensionSites);
   }
 
   return false;

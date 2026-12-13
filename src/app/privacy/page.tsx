@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import React from 'react';
 import { LegalDocumentView } from '@/components/ui/LegalDocumentView';
+import { resolveServerLocale } from '@/components/ui/ServerLocaleProvider';
+import { getLegalTranslations } from '@/lib/legalI18n';
 
 export const metadata: Metadata = {
   title: 'Privacy Policy',
@@ -11,6 +13,14 @@ export const metadata: Metadata = {
   },
 };
 
-export default function PrivacyPage() {
-  return <LegalDocumentView kind="privacy" />;
+export default async function PrivacyPage() {
+  const { locale } = await resolveServerLocale();
+  const initialPrivacy = getLegalTranslations(locale).privacy;
+  return (
+    <LegalDocumentView
+      kind="privacy"
+      initialLocale={locale}
+      initialPrivacy={initialPrivacy}
+    />
+  );
 }

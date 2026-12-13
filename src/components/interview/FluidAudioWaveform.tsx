@@ -10,7 +10,20 @@ interface FluidAudioWaveformProps {
   height?: number;
 }
 
-export const FluidAudioWaveform: React.FC<FluidAudioWaveformProps> = ({
+const WAVE_TITLES: Record<string, { active: string; idle: string }> = {
+  ua: { active: 'Аудіопотік активний', idle: 'Аудіопотік неактивний' },
+  en: { active: 'Audio stream active', idle: 'Audio stream idle' },
+  pl: { active: 'Strumień audio aktywny', idle: 'Strumień audio nieaktywny' },
+  de: { active: 'Audiostream aktiv', idle: 'Audiostream inaktiv' },
+  fr: { active: 'Flux audio actif', idle: 'Flux audio inactif' },
+  es: { active: 'Flujo de audio activo', idle: 'Flujo de audio inactivo' },
+  pt: { active: 'Fluxo de áudio ativo', idle: 'Flujo de áudio inativo' },
+  it: { active: 'Flusso audio attivo', idle: 'Flusso audio inattivo' },
+  cs: { active: 'Zvukový stream aktivní', idle: 'Zvukový stream neaktivní' },
+  nl: { active: 'Audiostream actief', idle: 'Audiostream inactief' },
+};
+
+export const FluidAudioWaveform: React.FC<FluidAudioWaveformProps> = React.memo(({
   isCapturing,
   className = '',
   width = 160,
@@ -25,8 +38,11 @@ export const FluidAudioWaveform: React.FC<FluidAudioWaveformProps> = ({
   useEffect(() => {
     const handleVolume = (e: Event) => {
       if (isCapturing) {
-        const vol = (e as CustomEvent).detail;
-        targetVolRef.current = Math.max(vol, 4);
+        const detail = (e as CustomEvent<number | { volume?: number; interviewer?: number }>).detail;
+        const vol = typeof detail === 'number'
+          ? detail
+          : Number(detail?.volume ?? detail?.interviewer ?? 0);
+        targetVolRef.current = Number.isFinite(vol) ? Math.max(vol, 4) : 4;
       } else {
         targetVolRef.current = 0;
       }
@@ -166,20 +182,7 @@ export const FluidAudioWaveform: React.FC<FluidAudioWaveformProps> = ({
     };
   }, [width, height, isCapturing]);
 
-  const waveTitle = (
-    {
-      ua: { active: 'Аудіопотік активний', idle: 'Аудіопотік неактивний' },
-      en: { active: 'Audio stream active', idle: 'Audio stream idle' },
-      pl: { active: 'Strumień audio aktywny', idle: 'Strumień audio nieaktywny' },
-      de: { active: 'Audiostream aktiv', idle: 'Audiostream inaktiv' },
-      fr: { active: 'Flux audio actif', idle: 'Flux audio inactif' },
-      es: { active: 'Flujo de audio activo', idle: 'Flujo de audio inactivo' },
-      pt: { active: 'Fluxo de áudio ativo', idle: 'Flujo de áudio inativo' },
-      it: { active: 'Flusso audio attivo', idle: 'Flusso audio inattivo' },
-      cs: { active: 'Zvukový stream aktivní', idle: 'Zvukový stream neaktivní' },
-      nl: { active: 'Audiostream actief', idle: 'Audiostream inactief' },
-    }[locale] || { active: 'Audio stream active', idle: 'Audio stream idle' }
-  );
+  const waveTitle = WAVE_TITLES[locale] || WAVE_TITLES.en;
 
   return (
     <div
@@ -195,4 +198,6 @@ export const FluidAudioWaveform: React.FC<FluidAudioWaveformProps> = ({
       />
     </div>
   );
-};
+});
+
+FluidAudioWaveform.displayName = 'FluidAudioWaveform';

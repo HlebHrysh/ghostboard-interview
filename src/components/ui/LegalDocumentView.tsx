@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { ArrowLeft, FileText, Mail, Send, Shield } from 'lucide-react';
 import { UnifiedNavbar } from '@/components/ui/UnifiedNavbar';
@@ -8,7 +8,8 @@ import { UnifiedFooter } from '@/components/ui/UnifiedFooter';
 import { GhostDetectiveLogo } from '@/components/ui/GhostDetectiveLogo';
 import { SubpageStripesContainer } from '@/components/ui/SubpageStripesContainer';
 import { useLocale } from '@/contexts/LocaleContext';
-import { getLegalTranslations } from '@/lib/legalI18n';
+import type { SupportedLocale } from '@/lib/i18n';
+import type { PrivacyI18n, TermsI18n } from '@/lib/legalI18n';
 import { ReadingSpine } from '@/components/singularity/ReadingSpine';
 
 function SectionHeading({
@@ -33,12 +34,51 @@ function Paragraph({ children }: { children: React.ReactNode }) {
   return <p className="text-sm text-zinc-300 leading-relaxed font-sans mb-3">{children}</p>;
 }
 
-export function LegalDocumentView({ kind }: { kind: 'privacy' | 'terms' }) {
+export interface LegalDocumentViewProps {
+  kind: 'privacy' | 'terms';
+  initialLocale?: SupportedLocale;
+  initialPrivacy?: PrivacyI18n;
+  initialTerms?: TermsI18n;
+}
+
+export function LegalDocumentView({
+  kind,
+  initialLocale,
+  initialPrivacy,
+  initialTerms,
+}: LegalDocumentViewProps) {
   const { locale, t } = useLocale();
-  const legalData = getLegalTranslations(locale);
+  const [privacyDoc, setPrivacyDoc] = useState<PrivacyI18n | null>(initialPrivacy ?? null);
+  const [termsDoc, setTermsDoc] = useState<TermsI18n | null>(initialTerms ?? null);
+
+  useEffect(() => {
+    if (locale === initialLocale) {
+      if (kind === 'privacy' && initialPrivacy) {
+        setPrivacyDoc(initialPrivacy);
+        return;
+      }
+      if (kind === 'terms' && initialTerms) {
+        setTermsDoc(initialTerms);
+        return;
+      }
+    }
+    let cancelled = false;
+    void import('@/lib/legalI18n').then((m) => {
+      if (cancelled) return;
+      const loaded = m.getLegalTranslations(locale);
+      if (kind === 'privacy') setPrivacyDoc(loaded.privacy);
+      else setTermsDoc(loaded.terms);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [locale, initialLocale, initialPrivacy, initialTerms, kind]);
 
   if (kind === 'privacy') {
-    const legal = legalData.privacy;
+    const legal = privacyDoc;
+    if (!legal) {
+      return <div className="gb-page-canvas min-h-screen bg-[#050507]" />;
+    }
     return (
       <div className="gb-page-canvas min-h-screen bg-[#050507] text-[#FAFAFA] flex flex-col justify-between selection:bg-sky-500/25 selection:text-white">
         <ReadingSpine />
@@ -136,7 +176,10 @@ export function LegalDocumentView({ kind }: { kind: 'privacy' | 'terms' }) {
     );
   }
 
-  const legal = legalData.terms;
+  const legal = termsDoc;
+  if (!legal) {
+    return <div className="gb-page-canvas min-h-screen bg-[#050507]" />;
+  }
   return (
     <div className="gb-page-canvas min-h-screen bg-[#050507] text-[#FAFAFA] flex flex-col justify-between selection:bg-sky-500/25 selection:text-white">
       <ReadingSpine />

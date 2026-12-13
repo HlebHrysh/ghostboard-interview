@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import {
   Download,
   Sliders,
@@ -19,65 +19,71 @@ interface Props {
   t: HomeTranslations;
 }
 
-export function SetupStepsSection({ t }: Props) {
+export const SetupStepsSection = React.memo(function SetupStepsSection({ t }: Props) {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
   const isPl = locale === 'pl';
   const [activeStep, setActiveStep] = useState(0);
 
-  const steps = [
-    { ...t.setup.step1, icon: Download },
-    { ...t.setup.step2, icon: Sliders },
-    { ...t.setup.step3, icon: Sparkles },
-  ];
+  const steps = useMemo(
+    () => [
+      { ...t.setup.step1, icon: Download },
+      { ...t.setup.step2, icon: Sliders },
+      { ...t.setup.step3, icon: Sparkles },
+    ],
+    [t.setup.step1, t.setup.step2, t.setup.step3]
+  );
 
-  const proofScenarios = [
-    {
-      icon: Layers,
-      accent: 'text-sky-400',
-      tag: 'System Design',
-      title: isUa
-        ? 'Архітектурні компроміси та масштабування'
-        : isPl
-          ? 'Architektura i skalowanie systemów'
-          : 'System Design & Trade-Offs',
-      desc: isUa
-        ? 'Швидке нагадування про кешування, партиціонування БД, консистентність та SLA без втрати нитки діалогу.'
-        : isPl
-          ? 'Natychmiastowe podpowiedzi o cache, sharding, spójności i SLA bez wybijania z rytmu rozmowy.'
-          : 'Structured reminders for caching, sharding, consistency models, and SLAs without breaking conversation flow.',
-    },
-    {
-      icon: Code2,
-      accent: 'text-violet-400',
-      tag: 'Live Coding',
-      title: isUa
-        ? 'Складність Big-O та крайові випадки'
-        : isPl
-          ? 'Analiza Big-O i przypadki brzegowe'
-          : 'Live Coding & Edge Cases',
-      desc: isUa
-        ? 'Захоплення умови через Alt+Shift+G, перевірка інваріантів, складності часу/пам’яті та тестових кейсів.'
-        : isPl
-          ? 'Analiza zadania przez Alt+Shift+G, kontrola niezmienników, złożoności czasowej i przypadków brzegowych.'
-          : 'Capture coding prompts via Alt+Shift+G for instant time/space complexity notes and boundary condition checks.',
-    },
-    {
-      icon: Globe,
-      accent: 'text-emerald-400',
-      tag: 'Cross-Border Calls',
-      title: isUa
-        ? 'Англійські співбесіди та дейлі-стендапи'
-        : isPl
-          ? 'Rozmowy po angielsku i daily standups'
-          : 'Bilingual Standups & Interviews',
-      desc: isUa
-        ? 'Точне формулювання технічних тез природною англійською рівня B2/C1 без тривалих пауз на переклад.'
-        : isPl
-          ? 'Płynne sformułowania techniczne na poziomie B2/C1 bez niezręcznych przerw na szukanie słów.'
-          : 'Articulate complex engineering trade-offs in fluent technical English without freezing over phrasing.',
-    },
-  ];
+  const proofScenarios = useMemo(
+    () => [
+      {
+        icon: Layers,
+        accent: 'text-sky-400',
+        tag: 'System Design',
+        title: isUa
+          ? 'Архітектурні компроміси та масштабування'
+          : isPl
+            ? 'Architektura i skalowanie systemów'
+            : 'System Design & Trade-Offs',
+        desc: isUa
+          ? 'Швидке нагадування про кешування, партиціонування БД, консистентність та SLA без втрати нитки діалогу.'
+          : isPl
+            ? 'Natychmiastowe podpowiedzi o cache, sharding, spójności i SLA bez wybijania z rytmu rozmowy.'
+            : 'Structured reminders for caching, sharding, consistency models, and SLAs without breaking conversation flow.',
+      },
+      {
+        icon: Code2,
+        accent: 'text-violet-400',
+        tag: 'Live Coding',
+        title: isUa
+          ? 'Складність Big-O та крайові випадки'
+          : isPl
+            ? 'Analiza Big-O i przypadki brzegowe'
+            : 'Live Coding & Edge Cases',
+        desc: isUa
+          ? 'Захоплення умови через Alt+Shift+G, перевірка інваріантів, складності часу/пам’яті та тестових кейсів.'
+          : isPl
+            ? 'Analiza zadania przez Alt+Shift+G, kontrola niezmienników, złożoności czasowej i przypadków brzegowych.'
+            : 'Capture coding prompts via Alt+Shift+G for instant time/space complexity notes and boundary condition checks.',
+      },
+      {
+        icon: Globe,
+        accent: 'text-emerald-400',
+        tag: 'Cross-Border Calls',
+        title: isUa
+          ? 'Англійські співбесіди та дейлі-стендапи'
+          : isPl
+            ? 'Rozmowy po angielsku i daily standups'
+            : 'Bilingual Standups & Interviews',
+        desc: isUa
+          ? 'Точне формулювання технічних тез природною англійською рівня B2/C1 без тривалих пауз на переклад.'
+          : isPl
+            ? 'Płynne sformułowania techniczne na poziomie B2/C1 bez niezręcznych przerw na szukanie słów.'
+            : 'Articulate complex engineering trade-offs in fluent technical English without freezing over phrasing.',
+      },
+    ],
+    [isUa, isPl]
+  );
 
   return (
     <section
@@ -231,5 +237,5 @@ export function SetupStepsSection({ t }: Props) {
       </div>
     </section>
   );
-}
+});
 export default SetupStepsSection;

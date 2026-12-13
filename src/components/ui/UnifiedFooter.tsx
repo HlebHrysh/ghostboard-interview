@@ -5,12 +5,11 @@ import Link from 'next/link';
 import { GhostDetectiveLogo } from './GhostDetectiveLogo';
 import { ShieldCheck, Terminal, Mail } from 'lucide-react';
 import { useLocale } from '@/contexts/LocaleContext';
-import { getModalsTranslations } from '@/lib/modalsI18n';
+import { getFooterTranslations } from '@/lib/footerI18n';
 
 export const UnifiedFooter: React.FC = () => {
   const { locale, t } = useLocale();
-  const m = getModalsTranslations(locale);
-  const f = m.footer;
+  const f = getFooterTranslations(locale);
 
   const extra =
     locale === 'ua'
@@ -38,7 +37,7 @@ export const UnifiedFooter: React.FC = () => {
           };
 
   return (
-    <footer className="relative w-full bg-[#000000] border-t border-[var(--gb-border-subtle)] text-zinc-400 py-14 px-4 sm:px-8 select-none">
+    <footer className="gb-deferred-footer relative w-full bg-[#000000] border-t border-[var(--gb-border-subtle)] text-zinc-400 py-14 px-4 sm:px-8 select-none">
       {/* Subtle Top Iridescent Hairline */}
       <div
         aria-hidden="true"
@@ -108,7 +107,7 @@ export const UnifiedFooter: React.FC = () => {
               </li>
               <li>
                 <Link href="/interview?modal=soundcheck" className="inline-flex items-center py-1.5 min-h-[36px] sm:min-h-[30px] text-zinc-300 hover:text-white transition-colors cursor-pointer">
-                  {m.soundcheck.title}
+                  {f.soundcheckTitle}
                 </Link>
               </li>
               <li>

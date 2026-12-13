@@ -83,6 +83,7 @@ export function BlackHoleCanvas() {
   const isCopilot = isCopilotPerformanceRoute(pathname);
 
   useEffect(() => {
+    if (isCopilot) return;
     const canvas = ref.current;
     if (!canvas) return;
     const ctx = canvas.getContext("2d", { alpha: true });
@@ -172,11 +173,16 @@ export function BlackHoleCanvas() {
 
     let w = 0;
     let h = 0;
+    let currentDpr = 0;
     let raf = 0;
+    let resizeRaf = 0;
+    let focalRaf = 0;
     let last = performance.now();
     let lastDraw = 0;
     let scrollPauseUntil = 0;
     let avgDrawMs = 0;
+    let isCanvasVisible = true;
+    let idleKey = "";
     const hwConcurrency = typeof navigator !== "undefined" ? navigator.hardwareConcurrency || 8 : 8;
     const isLowPowerDevice = coarse || hwConcurrency <= 4;
     const baseMinFrameMs = isLowPowerDevice ? Math.max(profile.minFrameMs, 33) : profile.minFrameMs;
@@ -219,11 +225,16 @@ export function BlackHoleCanvas() {
     const starBucketsY: [number[], number[], number[]] = [[], [], []];
     let starCount = 0;
 
-    const resize = () => {
+    const applySizeAndDraw = () => {
       const cappedMax = isLowPowerDevice ? 1 : profile.maxDpr;
       const dpr = Math.min(window.devicePixelRatio || 1, cappedMax);
-      w = window.innerWidth;
-      h = window.innerHeight;
+      const nextW = window.innerWidth;
+      const nextH = window.innerHeight;
+      if (nextW === w && nextH === h && dpr === currentDpr) return;
+      w = nextW;
+      h = nextH;
+      currentDpr = dpr;
+      idleKey = "";
       canvas.width = Math.round(w * dpr);
       canvas.height = Math.round(h * dpr);
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
@@ -232,10 +243,18 @@ export function BlackHoleCanvas() {
       draw(performance.now());
     };
 
+    const scheduleResize = () => {
+      if (resizeRaf) return;
+      resizeRaf = requestAnimationFrame(() => {
+        resizeRaf = 0;
+        applySizeAndDraw();
+      });
+    };
+
     // Rendering -------------------------------------------------------------
     function draw(now: number) {
+      if (!isCanvasVisible || document.hidden) return;
       const tStart = performance.now();
-      ctx!.clearRect(0, 0, w, h);
 
       masses.length = 0;
       if (!reduce && !capturing) {
@@ -258,7 +277,13 @@ export function BlackHoleCanvas() {
       const cols = Math.ceil(w / grid) + 1;
       const rows = Math.ceil(h / grid) + 1;
       const isIdle = masses.length === 0 && waves.length === 0;
+      const nextIdleKey = isIdle ? `${w}x${h}x${currentDpr}:${light ? 1 : 0}:${starCount}` : "";
+      if (isIdle && idleKey === nextIdleKey) {
+        return;
+      }
+      idleKey = nextIdleKey;
 
+      ctx!.clearRect(0, 0, w, h);
       ctx!.lineWidth = 1;
 
       if (isIdle) {
@@ -429,7 +454,7 @@ export function BlackHoleCanvas() {
     // Loop (sleeps when settled) -------------------------------------------
     const frame = (now: number) => {
       raf = 0;
-      if (document.hidden || capturing) return;
+      if (document.hidden || capturing || reduce || !isCanvasVisible) return;
 
       const effectiveMinMs = adaptiveMinFrameMs;
       if (effectiveMinMs > 0 && lastDraw > 0 && now - lastDraw < effectiveMinMs) {
@@ -462,13 +487,13 @@ export function BlackHoleCanvas() {
         Math.abs(focalTY - focal.y) > 0.25 ||
         Math.abs((focalOn ? 1 : 0) - focal.s) > 0.004 ||
         waves.length > 0;
-      if (busy && !document.hidden && !capturing) {
+      if (busy && !document.hidden && !capturing && !reduce && isCanvasVisible) {
         raf = requestAnimationFrame(frame);
       }
     };
 
     const wake = () => {
-      if (raf || document.hidden || reduce || capturing) return;
+      if (raf || document.hidden || reduce || capturing || !isCanvasVisible) return;
       last = performance.now();
       raf = requestAnimationFrame(frame);
     };
@@ -536,7 +561,7 @@ export function BlackHoleCanvas() {
     };
 
     // Wormhole: converge on the focused field (full mode only) ---------------
-    const syncFocal = () => {
+    const measureFocal = () => {
       if (!profile.enableFocusWormhole || !focusEl || !focusEl.isConnected) return;
       const r = focusEl.getBoundingClientRect();
       focalTX = r.left + r.width / 2;
@@ -547,13 +572,20 @@ export function BlackHoleCanvas() {
       }
       wake();
     };
+    const syncFocal = () => {
+      if (!profile.enableFocusWormhole || !focusEl || focalRaf) return;
+      focalRaf = requestAnimationFrame(() => {
+        focalRaf = 0;
+        measureFocal();
+      });
+    };
     const onFocusIn = (e: FocusEvent) => {
       if (!profile.enableFocusWormhole) return;
       const t = e.target;
       if (reduce || !(t instanceof HTMLElement) || !t.matches(TEXT_INPUT)) return;
       focusEl = t;
       focalOn = true;
-      syncFocal();
+      measureFocal();
     };
     const onFocusOut = () => {
       if (!profile.enableFocusWormhole) return;
@@ -582,7 +614,12 @@ export function BlackHoleCanvas() {
         focalOn = false;
         lens.s = focal.s = 0;
         waves.length = 0;
+        if (raf) {
+          cancelAnimationFrame(raf);
+          raf = 0;
+        }
       }
+      idleKey = "";
       draw(performance.now());
     };
 
@@ -595,6 +632,7 @@ export function BlackHoleCanvas() {
       }
       if (themeChanged) {
         buildThemeResources();
+        idleKey = "";
       }
       if (captureChanged) {
         capturing = isCopilot && document.documentElement.dataset.gbCapturing === "true";
@@ -606,6 +644,7 @@ export function BlackHoleCanvas() {
           active = false;
           lens.s = 0;
           waves.length = 0;
+          idleKey = "";
         }
       }
       if (themeChanged || captureChanged) {
@@ -617,8 +656,27 @@ export function BlackHoleCanvas() {
       attributeFilter: ["data-theme", "data-gb-capturing"],
     });
 
-    resize();
-    window.addEventListener("resize", resize);
+    let visObs: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      visObs = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          isCanvasVisible = entry.isIntersecting;
+          if (!isCanvasVisible) {
+            if (raf) {
+              cancelAnimationFrame(raf);
+              raf = 0;
+            }
+          } else {
+            draw(performance.now());
+            wake();
+          }
+        }
+      });
+      visObs.observe(canvas);
+    }
+
+    applySizeAndDraw();
+    window.addEventListener("resize", scheduleResize, { passive: true });
     if (profile.enableFocusWormhole) {
       window.addEventListener("scroll", syncFocal, { passive: true });
       document.addEventListener("focusin", onFocusIn);
@@ -634,14 +692,17 @@ export function BlackHoleCanvas() {
       window.addEventListener("scroll", onScrollCooldown, { passive: true });
       window.addEventListener("deviceorientation", onTilt, { passive: true });
     }
-    document.documentElement.addEventListener("pointerleave", onLeave);
+    document.documentElement.addEventListener("pointerleave", onLeave, { passive: true });
     document.addEventListener("visibilitychange", onVis);
     mqReduce.addEventListener("change", onReduce);
 
     return () => {
       attrObs.disconnect();
+      visObs?.disconnect();
       if (raf) cancelAnimationFrame(raf);
-      window.removeEventListener("resize", resize);
+      if (resizeRaf) cancelAnimationFrame(resizeRaf);
+      if (focalRaf) cancelAnimationFrame(focalRaf);
+      window.removeEventListener("resize", scheduleResize);
       if (profile.enableFocusWormhole) {
         window.removeEventListener("scroll", syncFocal);
         document.removeEventListener("focusin", onFocusIn);
@@ -662,6 +723,8 @@ export function BlackHoleCanvas() {
       mqReduce.removeEventListener("change", onReduce);
     };
   }, [isCopilot]);
+
+  if (isCopilot) return null;
 
   return <canvas ref={ref} aria-hidden className="cosmic-field" />;
 }

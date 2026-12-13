@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { ChevronDown, ArrowRight, ShieldCheck } from 'lucide-react';
 import type { HomeTranslations } from '@/lib/homeI18n';
@@ -11,20 +11,23 @@ interface Props {
   t: HomeTranslations;
 }
 
-export function NoBsFaqSection({ t }: Props) {
+export const NoBsFaqSection = React.memo(function NoBsFaqSection({ t }: Props) {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
   const isPl = locale === 'pl';
   const [openMap, setOpenMap] = useState<Record<string, boolean>>({ q1: true });
 
-  const faqItems = [
-    { id: 'q1', q: t.faq.q1, a: t.faq.a1 },
-    { id: 'q2', q: t.faq.q2, a: t.faq.a2 },
-    { id: 'q3', q: t.faq.q3, a: t.faq.a3 },
-    { id: 'q4', q: t.faq.q4, a: t.faq.a4 },
-  ];
+  const faqItems = useMemo(
+    () => [
+      { id: 'q1', q: t.faq.q1, a: t.faq.a1 },
+      { id: 'q2', q: t.faq.q2, a: t.faq.a2 },
+      { id: 'q3', q: t.faq.q3, a: t.faq.a3 },
+      { id: 'q4', q: t.faq.q4, a: t.faq.a4 },
+    ],
+    [t.faq.q1, t.faq.a1, t.faq.q2, t.faq.a2, t.faq.q3, t.faq.a3, t.faq.q4, t.faq.a4]
+  );
 
-  const handleToggle = (id: string) => {
+  const handleToggle = useCallback((id: string) => {
     setOpenMap((prev) => {
       const nextOpen = !prev[id];
       if (nextOpen) {
@@ -35,7 +38,7 @@ export function NoBsFaqSection({ t }: Props) {
       }
       return { ...prev, [id]: nextOpen };
     });
-  };
+  }, [locale]);
 
   return (
     <section
@@ -152,5 +155,5 @@ export function NoBsFaqSection({ t }: Props) {
       </div>
     </section>
   );
-}
+});
 export default NoBsFaqSection;

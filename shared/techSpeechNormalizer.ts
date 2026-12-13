@@ -167,16 +167,64 @@ const PHONETIC_RULES: Array<[RegExp, string]> = [
   [/(?<![\p{L}\p{N}])(овасп|owasp)(?![\p{L}\p{N}])/giu, 'OWASP Top 10'],
 ];
 
+const LATIN_WORD_RE = /[a-zA-Z\u00C0-\u024F]+/g;
+const COMBINING_DIACRITICS_RE = /[\u0300-\u036f]/g;
+const POLISH_L_RE = /[ł]/gi;
+const SCAND_O_RE = /[ø]/gi;
+const GERMAN_SS_RE = /[ß]/gi;
+const DIACRITIC_QUICK_RE = /[\u00C0-\u024F\u0300-\u036fłøß]/i;
+const SENTINEL_TEST_RE = /[\uE000\uE001]/;
+const SENTINEL_STRIP_RE = /[\uE000\uE001]/g;
+const SENTINEL_RESTORE_RE = /\uE000(\d+)\uE001/g;
+
+// Precompiled aggregate pre-check across all PHONETIC_RULES: skips all 100+ passes on clean text.
+const HAS_BACKREF_RE = /\\[1-9]/;
+const ANY_PHONETIC_RULE_RE: RegExp | null = (() => {
+  try {
+    if (PHONETIC_RULES.some(([r]) => HAS_BACKREF_RE.test(r.source))) return null;
+    return new RegExp(PHONETIC_RULES.map(([r]) => `(?:${r.source})`).join('|'), 'iu');
+  } catch {
+    return null;
+  }
+})();
+
+const MAX_NORMALIZER_CACHE = 256;
+const MAX_CACHEABLE_LEN = 512;
+const normalizeCache = new Map<string, string>();
+const langDetectCache = new Map<string, 'en' | 'uk' | 'ru'>();
+const techKeywordCache = new Map<string, boolean>();
+
+function lruGet<V>(cache: Map<string, V>, key: string): V | undefined {
+  const val = cache.get(key);
+  if (val !== undefined) {
+    cache.delete(key);
+    cache.set(key, val);
+  }
+  return val;
+}
+
+function lruSet<V>(cache: Map<string, V>, key: string, val: V): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_NORMALIZER_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, val);
+}
+
 function cleanForeignDiacritics(str: string): string {
+  // Fast-path skip when no Latin extended / combining marks are present
+  if (!DIACRITIC_QUICK_RE.test(str)) return str;
   // Strip stray Polish / Scandinavian / Czech / French diacritics on Latin letters
   // while strictly preserving Cyrillic letters (e.g. й, ї, є, ё)
   return str
-    .replace(/[a-zA-Z\u00C0-\u024F]+/g, (word) =>
-      word.normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(LATIN_WORD_RE, (word) =>
+      word.normalize('NFD').replace(COMBINING_DIACRITICS_RE, '')
     )
-    .replace(/[ł]/gi, 'l')
-    .replace(/[ø]/gi, 'o')
-    .replace(/[ß]/gi, 'ss');
+    .replace(POLISH_L_RE, 'l')
+    .replace(SCAND_O_RE, 'o')
+    .replace(GERMAN_SS_RE, 'ss');
 }
 
 /**
@@ -187,34 +235,65 @@ function cleanForeignDiacritics(str: string): string {
  */
 export function normalizeTechnicalSpeech(text: string): string {
   if (!text || typeof text !== 'string') return text;
+
+  const canCache = text.length <= MAX_CACHEABLE_LEN;
+  if (canCache) {
+    const cached = lruGet(normalizeCache, text);
+    if (cached !== undefined) return cached;
+  }
+
   // Clean diacritics and strip any raw sentinel tokens
-  let normalized = cleanForeignDiacritics(text).replace(/[\uE000\uE001]/g, '');
-  const sentinels: string[] = [];
-
-  for (const [pattern, replacement] of PHONETIC_RULES) {
-    pattern.lastIndex = 0;
-    normalized = normalized.replace(pattern, () => {
-      const idx = sentinels.length;
-      sentinels.push(replacement);
-      return `\uE000${idx}\uE001`;
-    });
+  let normalized = cleanForeignDiacritics(text);
+  if (SENTINEL_TEST_RE.test(normalized)) {
+    normalized = normalized.replace(SENTINEL_STRIP_RE, '');
   }
 
-  // Restore sentinels in a single non-recursive terminal substitution
-  if (sentinels.length > 0) {
-    normalized = normalized.replace(/\uE000(\d+)\uE001/g, (_, idx) => sentinels[Number(idx)]);
+  // Fast-path: if the single aggregate pattern does not match, no rule can apply
+  if (!ANY_PHONETIC_RULE_RE || ANY_PHONETIC_RULE_RE.test(normalized)) {
+    const sentinels: string[] = [];
+
+    for (const [pattern, replacement] of PHONETIC_RULES) {
+      pattern.lastIndex = 0;
+      normalized = normalized.replace(pattern, () => {
+        const idx = sentinels.length;
+        sentinels.push(replacement);
+        return `\uE000${idx}\uE001`;
+      });
+    }
+
+    // Restore sentinels in a single non-recursive terminal substitution
+    if (sentinels.length > 0) {
+      normalized = normalized.replace(SENTINEL_RESTORE_RE, (_, idx) => sentinels[Number(idx)]);
+    }
   }
 
+  if (canCache) lruSet(normalizeCache, text, normalized);
   return normalized;
 }
 
 const RUSSIAN_QUESTION_WORDS_RE =
   /(?<![\p{L}])(что|как|почему|зачем|чем|отличается|расскажи|расскажите|объясни|объясните|какие|какой|какая|какое|работает|между|это|или|будет|когда|где|плюсы|минусы|замыкания|процессом|потоком|устроен|работают)(?![\p{L}])/iu;
+const UKRAINIAN_CHARS_RE = /[іІїЇєЄґҐ]/;
+const RUSSIAN_CHARS_RE = /[ыЫъЪэЭёЁ]/;
+const CYRILLIC_CHECK_RE = /[а-яА-ЯёЁіІїЇєЄґҐ]/;
+const ENGLISH_WORDS_RE =
+  /\b(what|how|why|can|could|difference|explain|describe|is|are|does|do|between|which|tell|when|where|with|in|the)\b/i;
+
+function hasMoreThanTenLatinLetters(text: string): boolean {
+  let count = 0;
+  for (let i = 0; i < text.length; i++) {
+    const code = text.charCodeAt(i);
+    if ((code >= 65 && code <= 90) || (code >= 97 && code <= 122)) {
+      if (++count > 10) return true;
+    }
+  }
+  return false;
+}
 
 export function detectCyrillicLanguage(text: string): 'uk' | 'ru' {
   if (!text) return 'uk';
-  if (/[іІїЇєЄґҐ]/.test(text)) return 'uk';
-  if (/[ыЫъЪэЭёЁ]/.test(text)) return 'ru';
+  if (UKRAINIAN_CHARS_RE.test(text)) return 'uk';
+  if (RUSSIAN_CHARS_RE.test(text)) return 'ru';
   if (RUSSIAN_QUESTION_WORDS_RE.test(text)) return 'ru';
   return 'uk';
 }
@@ -223,64 +302,96 @@ export function detectQuestionLanguage(text: string, overrideLocale?: string): '
   if (overrideLocale === 'en') return 'en';
   if (!text) return overrideLocale === 'ru' ? 'ru' : 'uk';
 
-  // If text has Cyrillic letters (Ukrainian / Russian), distinguish Ukrainian vs Russian
-  const hasCyrillic = /[а-яА-ЯёЁіІїЇєЄґҐ]/.test(text);
-  if (!hasCyrillic) {
-    // English question check: presence of question keywords or English letter density
-    const hasEnglishWords = /\b(what|how|why|can|could|difference|explain|describe|is|are|does|do|between|which|tell|when|where|with|in|the)\b/i.test(text);
-    const latinLetterCount = (text.match(/[a-zA-Z]/g) || []).length;
-    if (hasEnglishWords || latinLetterCount > 10) {
-      return 'en';
-    }
-    return overrideLocale === 'ru' ? 'ru' : 'uk';
+  const canCache = text.length <= MAX_CACHEABLE_LEN;
+  const cacheKey = canCache ? `${overrideLocale ?? ''}\0${text}` : '';
+  if (canCache) {
+    const cached = lruGet(langDetectCache, cacheKey);
+    if (cached !== undefined) return cached;
   }
 
-  if (/[іІїЇєЄґҐ]/.test(text)) return 'uk';
-  if (/[ыЫъЪэЭёЁ]/.test(text) || RUSSIAN_QUESTION_WORDS_RE.test(text)) return 'ru';
-  return overrideLocale === 'ru' ? 'ru' : 'uk';
+  let result: 'en' | 'uk' | 'ru';
+  // If text has Cyrillic letters (Ukrainian / Russian), distinguish Ukrainian vs Russian
+  if (!CYRILLIC_CHECK_RE.test(text)) {
+    // English question check: presence of question keywords or English letter density
+    if (ENGLISH_WORDS_RE.test(text) || hasMoreThanTenLatinLetters(text)) {
+      result = 'en';
+    } else {
+      result = overrideLocale === 'ru' ? 'ru' : 'uk';
+    }
+  } else if (UKRAINIAN_CHARS_RE.test(text)) {
+    result = 'uk';
+  } else if (RUSSIAN_CHARS_RE.test(text) || RUSSIAN_QUESTION_WORDS_RE.test(text)) {
+    result = 'ru';
+  } else {
+    result = overrideLocale === 'ru' ? 'ru' : 'uk';
+  }
+
+  if (canCache) lruSet(langDetectCache, cacheKey, result);
+  return result;
 }
+
+const TECH_KEYWORDS = [
+  'sql', 'nosql', 'postgres', 'постгрес', 'постгрі', 'mysql', 'mongodb', 'монго', 'баз дан', 'баз данных', 'бази даних', 'базах даних',
+  'таблиц', 'колекці', 'коллекци', 'документ', 'індекс', 'индекс', 'b-tree', 'gin', 'gist',
+  'потік', 'поток', 'процес', 'процесс', 'памʼят', "пам'ят", 'памят', 'кэш', 'блокировк', 'блокуван',
+  'замыкан', 'замикан', 'идемпотент', 'ідемпотент', 'балансиров', 'шардирован',
+  'транзакц', 'acid', 'ізоляці', 'изоляци', 'deadlock', 'дедлок', 'join', 'джоин', 'джойн',
+  'alembic', 'алембік', 'алембик', 'міграц', 'миграц', 'orm', 'sqlalchemy', 'алхімі', 'алхими',
+  'python', 'пайтон', 'пітон', 'питон', 'fastapi', 'фастапі', 'фастапи', 'django', 'джанго', 'drf',
+  'pydantic', 'пайдантік', 'пайдантик', 'uvicorn', 'gunicorn', 'asgi', 'wsgi', 'lifespan',
+  'asyncio', 'async', 'await', 'асинк', 'асінк', 'асінц', 'асинц', 'event loop', 'івент луп', 'евент луп', 'корутин',
+  'gil', 'джил', 'гил', 'mro', 'dunder', 'дандер', 'slots', 'слотс', 'garbage collector', 'збирач сміття',
+  'yield', 'генератор', 'ітератор', 'итератор', 'декоратор', 'context manager', 'контекстний',
+  'celery', 'селері', 'селери', 'redis', 'редіс', 'редис', 'rabbitmq', 'раббіт', 'ребіт', 'kafka', 'кафка', 'кафц',
+  'брокер', 'черг', 'очеред', 'кеш', 'cache', 'rate limit', 'рейт ліміт', 'mvcc', 'мвцц', 'lru', 'лру', 'ordereddict', 'ордерд дікт',
+  'docker', 'докер', 'compose', 'компоуз', 'kubernetes', 'кубер', 'кубернетіс', 'кубернетис', 'k8s',
+  'nginx', 'енджінікс', 'енджінкс', 'енжинікс', 'енжинкс', 'нжінкс', 'нжинкс', 'нгинкс', 'энджинкс', 'энджиникс', 'энжиникс', 'энжинкс',
+  'terraform', 'терраформ', 'тераформ', 'helm', 'хельм', 'aws', 'gcp', 'azure', 'linux', 'лінукс', 'ci/cd',
+  'react', 'реакт', 'next', 'next.js', 'nextjs', 'некст', 'vue', 'angular', 'ангуляр', 'typescript', 'тайпскрипт',
+  'hook', 'хук', 'useeffect', 'usestate', 'virtual dom', 'redux', 'редакс', 'zustand', 'tailwind',
+  'node', 'node.js', 'nodejs', 'нода', 'nestjs', 'нест', 'prisma', 'прізма',
+  'spring', 'спрінг', 'hibernate', 'хайбернейт', 'jvm', 'джівіем',
+  'golang', 'горутин', 'goroutine', 'channels',
+  'dotnet', 'дотнет', 'c#', 'сі-шарп', 'linq', 'лінк',
+  'swift', 'свіфт', 'swiftui', 'kotlin', 'котлін', 'compose', 'компоуз', 'flutter', 'флаттер',
+  'playwright', 'плейрайт', 'cypress', 'сайпрес', 'selenium',
+  'spark', 'спарк', 'airflow', 'ерфлоу', 'pytorch', 'пайторч', 'tensorflow', 'rag', 'langchain',
+  'owasp', 'овасп', 'appsec',
+  'rest', 'graphql', 'grpc', 'websocket', 'вебсокет', 'jwt', 'oauth', 'cors', 'csrf',
+  'tcp', 'udp', 'http', 'dns', 'tls', 'sharding', 'шардінг', 'шардинг', 'replication', 'реплікац', 'репликац',
+  'microservice', 'мікросервіс', 'микросервис',
+  'cap', 'теорема кап', 'cap theorem', 'теорема', 'теореми', 'consistency', 'консистентн', 'availability',
+  'solid', 'солід', 'солид', 'структур', 'structure',
+];
+
+const TECH_KEYWORD_RE = new RegExp(
+  TECH_KEYWORDS.map((k) => k.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|'),
+  'i'
+);
 
 /**
  * Checks if the text references common backend / fullstack / mobile / cloud technical concepts.
  */
 export function hasTechnicalKeyword(text: string): boolean {
   if (!text) return false;
-  const lower = text.toLowerCase();
-  const keywords = [
-    'sql', 'nosql', 'postgres', 'постгрес', 'постгрі', 'mysql', 'mongodb', 'монго', 'баз дан', 'баз данных', 'бази даних', 'базах даних',
-    'таблиц', 'колекці', 'коллекци', 'документ', 'індекс', 'индекс', 'b-tree', 'gin', 'gist',
-    'потік', 'поток', 'процес', 'процесс', 'памʼят', "пам'ят", 'памят', 'кэш', 'блокировк', 'блокуван',
-    'замыкан', 'замикан', 'идемпотент', 'ідемпотент', 'балансиров', 'шардирован',
-    'транзакц', 'acid', 'ізоляці', 'изоляци', 'deadlock', 'дедлок', 'join', 'джоин', 'джойн',
-    'alembic', 'алембік', 'алембик', 'міграц', 'миграц', 'orm', 'sqlalchemy', 'алхімі', 'алхими',
-    'python', 'пайтон', 'пітон', 'питон', 'fastapi', 'фастапі', 'фастапи', 'django', 'джанго', 'drf',
-    'pydantic', 'пайдантік', 'пайдантик', 'uvicorn', 'gunicorn', 'asgi', 'wsgi', 'lifespan',
-    'asyncio', 'async', 'await', 'асинк', 'асінк', 'асінц', 'асинц', 'event loop', 'івент луп', 'евент луп', 'корутин',
-    'gil', 'джил', 'гил', 'mro', 'dunder', 'дандер', 'slots', 'слотс', 'garbage collector', 'збирач сміття',
-    'yield', 'генератор', 'ітератор', 'итератор', 'декоратор', 'context manager', 'контекстний',
-    'celery', 'селері', 'селери', 'redis', 'редіс', 'редис', 'rabbitmq', 'раббіт', 'ребіт', 'kafka', 'кафка', 'кафц',
-    'брокер', 'черг', 'очеред', 'кеш', 'cache', 'rate limit', 'рейт ліміт', 'mvcc', 'мвцц', 'lru', 'лру', 'ordereddict', 'ордерд дікт',
-    'docker', 'докер', 'compose', 'компоуз', 'kubernetes', 'кубер', 'кубернетіс', 'кубернетис', 'k8s',
-    'nginx', 'енджінікс', 'енджінкс', 'енжинікс', 'енжинкс', 'нжінкс', 'нжинкс', 'нгинкс', 'энджинкс', 'энджиникс', 'энжиникс', 'энжинкс',
-    'terraform', 'терраформ', 'тераформ', 'helm', 'хельм', 'aws', 'gcp', 'azure', 'linux', 'лінукс', 'ci/cd',
-    'react', 'реакт', 'next', 'next.js', 'nextjs', 'некст', 'vue', 'angular', 'ангуляр', 'typescript', 'тайпскрипт',
-    'hook', 'хук', 'useeffect', 'usestate', 'virtual dom', 'redux', 'редакс', 'zustand', 'tailwind',
-    'node', 'node.js', 'nodejs', 'нода', 'nestjs', 'нест', 'prisma', 'прізма',
-    'spring', 'спрінг', 'hibernate', 'хайбернейт', 'jvm', 'джівіем',
-    'golang', 'горутин', 'goroutine', 'channels',
-    'dotnet', 'дотнет', 'c#', 'сі-шарп', 'linq', 'лінк',
-    'swift', 'свіфт', 'swiftui', 'kotlin', 'котлін', 'compose', 'компоуз', 'flutter', 'флаттер',
-    'playwright', 'плейрайт', 'cypress', 'сайпрес', 'selenium',
-    'spark', 'спарк', 'airflow', 'ерфлоу', 'pytorch', 'пайторч', 'tensorflow', 'rag', 'langchain',
-    'owasp', 'овасп', 'appsec',
-    'rest', 'graphql', 'grpc', 'websocket', 'вебсокет', 'jwt', 'oauth', 'cors', 'csrf',
-    'tcp', 'udp', 'http', 'dns', 'tls', 'sharding', 'шардінг', 'шардинг', 'replication', 'реплікац', 'репликац',
-    'microservice', 'мікросервіс', 'микросервис',
-    'cap', 'теорема кап', 'cap theorem', 'теорема', 'теореми', 'consistency', 'консистентн', 'availability',
-    'solid', 'солід', 'солид', 'структур', 'structure'
-  ];
-  return keywords.some((k) => lower.includes(k));
+  const canCache = text.length <= MAX_CACHEABLE_LEN;
+  if (canCache) {
+    const cached = lruGet(techKeywordCache, text);
+    if (cached !== undefined) return cached;
+  }
+  const hit = TECH_KEYWORD_RE.test(text);
+  if (canCache) lruSet(techKeywordCache, text, hit);
+  return hit;
 }
+
+const FILLER_PUNCT_RE = /[.,!?;:«»"']/g;
+const FILLER_PHRASES = new Set([
+  'так', 'да', 'ок', 'окей', 'ага', 'угу', 'ну', 'ясно', 'понятно', 'добре', 'хорошо',
+  'хм', 'гм', 'алло', 'привіт', 'привет', 'hello', 'hi', 'yes', 'yeah', 'yep', 'okay',
+  'sure', 'fine', 'cool', 'nice', 'right', 'got it', 'зрозумів', 'понял', 'слухаю', 'слушаю',
+  'так так', 'да да', 'ну да', 'ну так', 'чути мене', 'чути', 'чутно', 'чутно мене',
+  'чи чути', 'чи чутно', 'ясна річ', 'hmm', 'uhm', 'um',
+]);
 
 /**
  * Filter out conversational filler noise, coughs, or single-word confirmations
@@ -288,18 +399,9 @@ export function hasTechnicalKeyword(text: string): boolean {
  */
 export function isFillerOrNoise(text: string): boolean {
   if (!text) return true;
-  const clean = text.trim().toLowerCase().replace(/[.,!?;:«»"']/g, '').trim();
+  const clean = text.trim().toLowerCase().replace(FILLER_PUNCT_RE, '').trim();
   if (clean.length < 3) return true;
-  
-  const fillers = new Set([
-    'так', 'да', 'ок', 'окей', 'ага', 'угу', 'ну', 'ясно', 'понятно', 'добре', 'хорошо',
-    'хм', 'гм', 'алло', 'привіт', 'привет', 'hello', 'hi', 'yes', 'yeah', 'yep', 'okay',
-    'sure', 'fine', 'cool', 'nice', 'right', 'got it', 'зрозумів', 'понял', 'слухаю', 'слушаю',
-    'так так', 'да да', 'ну да', 'ну так', 'чути мене', 'чути', 'чутно', 'чутно мене',
-    'чи чути', 'чи чутно', 'ясна річ', 'hmm', 'uhm', 'um'
-  ]);
-  if (fillers.has(clean)) return true;
-  return false;
+  return FILLER_PHRASES.has(clean);
 }
 
 /**
@@ -310,6 +412,64 @@ export interface ExtractedQuestionTarget {
   contextPreamble: string;
   hasTransitionMarker: boolean;
 }
+
+const TRANSITION_PATTERNS: RegExp[] = [
+  // Ukrainian
+  /(?:^|[.!?\n]\s*)(?:наступне(?:\s+таке)?\s+питання[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:інше\s+питання[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:давай(?:\s+тепер)?\s+далі[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:рухаємось(?:\s+тепер)?\s+далі[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:поїхали\s+далі[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:перейдемо\s+до[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:давай\s+(?:поговоримо|про)\s+)/i,
+  /(?:^|[.!?\n]\s*)(?:а\s+тепер\s+(?:розкажи|поясни|скажи|опиши|як|що|чому))/i,
+  /(?:^|[.!?\n]\s*)(?:а\s+(?:розкажи|поясни|скажи|опиши)\s+)/i,
+  /(?:^|[.!?\n]\s*)(?:питання\s+таке[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:у\s+мене(?:\s+до\s+тебе)?\s+питання[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:хочу\s+запитати[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:а\s+як\s+щодо\s+)/i,
+  /(?:^|[.!?\n]\s*)(?:а\s+що\s+щодо\s+)/i,
+  /(?:^|[.!?\n]\s*)(?:уяви\s+(?:собі\s+)?(?:що|ситуацію)[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:припустимо\s+(?:що)?[:\s]?)/i,
+
+  // Russian
+  /(?:^|[.!?\n]\s*)(?:следующий(?:\s+такой)?\s+вопрос[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:другой\s+вопрос[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:давай(?:\s+теперь)?\s+дальше[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:двигаемся(?:\s+теперь)?\s+дальше[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:пойдем\s+дальше[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:перейдем\s+к[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:давай\s+(?:поговорим|про)\s+)/i,
+  /(?:^|[.!?\n]\s*)(?:а\s+теперь\s+(?:расскажи|объясни|скажи|опиши|как|что|почему))/i,
+  /(?:^|[.!?\n]\s*)(?:а\s+(?:расскажи|объясни|скажи|опиши)\s+)/i,
+  /(?:^|[.!?\n]\s*)(?:вопрос\s+такой[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:у\s+меня(?:\s+к\s+тебе)?\s+вопрос[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:хочу\s+спросить[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:а\s+как\s+насчет\s+)/i,
+  /(?:^|[.!?\n]\s*)(?:а\s+что\s+насчет\s+)/i,
+  /(?:^|[.!?\n]\s*)(?:представь\s+(?:себе\s+)?(?:что|ситуацию)[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:допустим\s+(?:что)?[:\s]?)/i,
+
+  // English
+  /(?:^|[.!?\n]\s*)(?:next\s+question[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:moving\s+on[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:let's\s+move\s+on[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:let's\s+switch\s+gears[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:let's\s+talk\s+about[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:now\s+(?:tell\s+me|explain|describe|how|what|why))/i,
+  /(?:^|[.!?\n]\s*)(?:my\s+question\s+is[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:i\s+wanted\s+to\s+ask[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:what\s+about[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:how\s+about[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:imagine\s+(?:that)?[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:suppose\s+(?:that)?[:\s]?)/i,
+  /(?:^|[.!?\n]\s*)(?:let's\s+say\s+we\s+have[:\s]?)/i,
+];
+
+const WHITESPACE_SPLIT_RE = /\s+/;
+const SENTENCE_SPLIT_RE = /(?<=[.!?])\s+/;
+const PRAISE_OR_CLOSING_RE =
+  /^(дякую|спасибі|добре|зрозуміло|супер|чудово|так|ок|понятно|спасибо|хорошо|отлично|thank you|thanks|alright|great|good|cool|awesome|got it)/i;
 
 /**
  * Intelligently isolates the primary / active technical interview question
@@ -326,60 +486,6 @@ export function isolateTargetQuestionHeuristics(rawText: string): ExtractedQuest
 
   const text = rawText.trim();
 
-  // Transition markers that explicitly delineate the start of a new question
-  const TRANSITION_PATTERNS: RegExp[] = [
-    // Ukrainian
-    /(?:^|[.!?\n]\s*)(?:наступне(?:\s+таке)?\s+питання[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:інше\s+питання[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:давай(?:\s+тепер)?\s+далі[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:рухаємось(?:\s+тепер)?\s+далі[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:поїхали\s+далі[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:перейдемо\s+до[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:давай\s+(?:поговоримо|про)\s+)/i,
-    /(?:^|[.!?\n]\s*)(?:а\s+тепер\s+(?:розкажи|поясни|скажи|опиши|як|що|чому))/i,
-    /(?:^|[.!?\n]\s*)(?:а\s+(?:розкажи|поясни|скажи|опиши)\s+)/i,
-    /(?:^|[.!?\n]\s*)(?:питання\s+таке[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:у\s+мене(?:\s+до\s+тебе)?\s+питання[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:хочу\s+запитати[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:а\s+як\s+щодо\s+)/i,
-    /(?:^|[.!?\n]\s*)(?:а\s+що\s+щодо\s+)/i,
-    /(?:^|[.!?\n]\s*)(?:уяви\s+(?:собі\s+)?(?:що|ситуацію)[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:припустимо\s+(?:що)?[:\s]?)/i,
-
-    // Russian
-    /(?:^|[.!?\n]\s*)(?:следующий(?:\s+такой)?\s+вопрос[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:другой\s+вопрос[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:давай(?:\s+теперь)?\s+дальше[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:двигаемся(?:\s+теперь)?\s+дальше[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:пойдем\s+дальше[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:перейдем\s+к[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:давай\s+(?:поговорим|про)\s+)/i,
-    /(?:^|[.!?\n]\s*)(?:а\s+теперь\s+(?:расскажи|объясни|скажи|опиши|как|что|почему))/i,
-    /(?:^|[.!?\n]\s*)(?:а\s+(?:расскажи|объясни|скажи|опиши)\s+)/i,
-    /(?:^|[.!?\n]\s*)(?:вопрос\s+такой[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:у\s+меня(?:\s+к\s+тебе)?\s+вопрос[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:хочу\s+спросить[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:а\s+как\s+насчет\s+)/i,
-    /(?:^|[.!?\n]\s*)(?:а\s+что\s+насчет\s+)/i,
-    /(?:^|[.!?\n]\s*)(?:представь\s+(?:себе\s+)?(?:что|ситуацию)[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:допустим\s+(?:что)?[:\s]?)/i,
-
-    // English
-    /(?:^|[.!?\n]\s*)(?:next\s+question[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:moving\s+on[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:let's\s+move\s+on[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:let's\s+switch\s+gears[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:let's\s+talk\s+about[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:now\s+(?:tell\s+me|explain|describe|how|what|why))/i,
-    /(?:^|[.!?\n]\s*)(?:my\s+question\s+is[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:i\s+wanted\s+to\s+ask[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:what\s+about[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:how\s+about[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:imagine\s+(?:that)?[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:suppose\s+(?:that)?[:\s]?)/i,
-    /(?:^|[.!?\n]\s*)(?:let's\s+say\s+we\s+have[:\s]?)/i,
-  ];
-
   // Search for the latest transition marker in text
   let bestMatchIndex = -1;
 
@@ -394,7 +500,7 @@ export function isolateTargetQuestionHeuristics(rawText: string): ExtractedQuest
   if (bestMatchIndex > -1) {
     const preamble = text.slice(0, bestMatchIndex).trim();
     const targetSection = text.slice(bestMatchIndex).trim();
-    const targetWords = targetSection.split(/\s+/).filter(Boolean);
+    const targetWords = targetSection.split(WHITESPACE_SPLIT_RE).filter(Boolean);
     if (targetWords.length >= 3) {
       return {
         isolatedQuestion: targetSection,
@@ -406,13 +512,13 @@ export function isolateTargetQuestionHeuristics(rawText: string): ExtractedQuest
 
   // If no explicit marker, check for multi-sentence split:
   // If text has sentences and previous sentence was praise or acknowledgment:
-  const sentences = text.split(/(?<=[.!?])\s+/).map((s) => s.trim()).filter(Boolean);
+  const sentences = text.split(SENTENCE_SPLIT_RE).map((s) => s.trim()).filter(Boolean);
   if (sentences.length > 1) {
     const lastSentence = sentences[sentences.length - 1];
     const prevSentences = sentences.slice(0, -1).join(' ');
-    const isPreviousPraiseOrClosing = /^(дякую|спасибі|добре|зрозуміло|супер|чудово|так|ок|понятно|спасибо|хорошо|отлично|thank you|thanks|alright|great|good|cool|awesome|got it)/i.test(prevSentences.trim());
-    
-    if (isPreviousPraiseOrClosing && lastSentence.split(/\s+/).length >= 3) {
+    const isPreviousPraiseOrClosing = PRAISE_OR_CLOSING_RE.test(prevSentences.trim());
+
+    if (isPreviousPraiseOrClosing && lastSentence.split(WHITESPACE_SPLIT_RE).length >= 3) {
       return {
         isolatedQuestion: lastSentence,
         contextPreamble: prevSentences,

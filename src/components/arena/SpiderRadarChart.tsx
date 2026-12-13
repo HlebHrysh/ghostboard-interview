@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import { useLocale } from '@/contexts/LocaleContext';
 import { getModalsTranslations } from '@/lib/modalsI18n';
 
@@ -18,53 +18,73 @@ interface SpiderRadarChartProps {
   className?: string;
 }
 
-export const SpiderRadarChart: React.FC<SpiderRadarChartProps> = ({
+const GRID_LEVELS = [0.25, 0.5, 0.75, 1.0] as const;
+const VERTEX_COUNT = 5;
+const ANGLE_STEP = (2 * Math.PI) / VERTEX_COUNT;
+const START_ANGLE = -Math.PI / 2;
+
+function getCoordinates(center: number, radius: number, index: number, ratio: number) {
+  const angle = START_ANGLE + index * ANGLE_STEP;
+  return {
+    x: center + radius * ratio * Math.cos(angle),
+    y: center + radius * ratio * Math.sin(angle),
+  };
+}
+
+export const SpiderRadarChart: React.FC<SpiderRadarChartProps> = React.memo(function SpiderRadarChart({
   scores,
   size = 320,
   className = '',
-}) => {
+}) {
   const { locale } = useLocale();
   const sc = getModalsTranslations(locale).scorecard;
 
-  const CRITERIA_METRICS: Array<{ key: keyof ArenaCriteriaScores; label: string; icon: string }> = [
-    { key: 'technicalAccuracy', label: sc.accuracy, icon: '🎯' },
-    { key: 'architecturalVision', label: sc.architecture, icon: '🏛️' },
-    { key: 'stressResilience', label: sc.stress, icon: '⚡' },
-    { key: 'communication', label: sc.communication, icon: '💬' },
-    { key: 'thinkingSpeed', label: sc.speed, icon: '⏱️' },
-  ];
   const center = size / 2;
   const radius = size * 0.36;
-  const count = CRITERIA_METRICS.length; // 5 vertices
-  const angleStep = (2 * Math.PI) / count;
-  const startAngle = -Math.PI / 2; // 12 o'clock
 
-  // Levels for concentric background web (25%, 50%, 75%, 100%)
-  const gridLevels = [0.25, 0.5, 0.75, 1.0];
+  const { gridPolygons, outerSpokes } = useMemo(() => {
+    const polys = GRID_LEVELS.map((lvl) => ({
+      lvl,
+      points: Array.from({ length: VERTEX_COUNT }, (_, i) => {
+        const { x, y } = getCoordinates(center, radius, i, lvl);
+        return `${x.toFixed(1)},${y.toFixed(1)}`;
+      }).join(' '),
+    }));
+    const spokes = Array.from({ length: VERTEX_COUNT }, (_, i) =>
+      getCoordinates(center, radius, i, 1.0)
+    );
+    return { gridPolygons: polys, outerSpokes: spokes };
+  }, [center, radius]);
 
-  const getCoordinates = (index: number, ratio: number) => {
-    const angle = startAngle + index * angleStep;
-    const x = center + radius * ratio * Math.cos(angle);
-    const y = center + radius * ratio * Math.sin(angle);
-    return { x, y };
-  };
+  const { scorePoints, vertices } = useMemo(() => {
+    const metrics: Array<{ key: keyof ArenaCriteriaScores; label: string; icon: string }> = [
+      { key: 'technicalAccuracy', label: sc.accuracy, icon: '🎯' },
+      { key: 'architecturalVision', label: sc.architecture, icon: '🏛️' },
+      { key: 'stressResilience', label: sc.stress, icon: '⚡' },
+      { key: 'communication', label: sc.communication, icon: '💬' },
+      { key: 'thinkingSpeed', label: sc.speed, icon: '⏱️' },
+    ];
 
-  // Build polygon path for a given ratio
-  const getPolygonPoints = (ratio: number) => {
-    return Array.from({ length: count }, (_, i) => {
-      const { x, y } = getCoordinates(i, ratio);
-      return `${x.toFixed(1)},${y.toFixed(1)}`;
-    }).join(' ');
-  };
+    const verts = metrics.map((metric, i) => {
+      const rawVal = scores[metric.key] ?? 70;
+      const clampedVal = Math.max(15, Math.min(100, rawVal));
+      const v = getCoordinates(center, radius, i, clampedVal / 100);
+      const l = getCoordinates(center, radius, i, 1.28);
+      return {
+        key: metric.key,
+        label: metric.label,
+        icon: metric.icon,
+        rawVal,
+        vx: v.x,
+        vy: v.y,
+        lx: l.x,
+        ly: l.y,
+      };
+    });
 
-  // Build polygon points for the candidate's scores
-  const scorePoints = CRITERIA_METRICS.map((metric, i) => {
-    const rawVal = scores[metric.key] ?? 70;
-    const clampedVal = Math.max(15, Math.min(100, rawVal));
-    const ratio = clampedVal / 100;
-    const { x, y } = getCoordinates(i, ratio);
-    return `${x.toFixed(1)},${y.toFixed(1)}`;
-  }).join(' ');
+    const pts = verts.map((v) => `${v.vx.toFixed(1)},${v.vy.toFixed(1)}`).join(' ');
+    return { scorePoints: pts, vertices: verts };
+  }, [center, radius, sc, scores]);
 
   return (
     <div className={`relative flex flex-col items-center justify-center ${className}`}>
@@ -90,10 +110,10 @@ export const SpiderRadarChart: React.FC<SpiderRadarChartProps> = ({
         </defs>
 
         {/* Concentric Guide Webs */}
-        {gridLevels.map((lvl) => (
+        {gridPolygons.map(({ lvl, points }) => (
           <polygon
             key={lvl}
-            points={getPolygonPoints(lvl)}
+            points={points}
             fill="none"
             stroke="rgba(255, 255, 255, 0.08)"
             strokeWidth="1"
@@ -102,20 +122,17 @@ export const SpiderRadarChart: React.FC<SpiderRadarChartProps> = ({
         ))}
 
         {/* Axis Spokes from center to outer ring */}
-        {CRITERIA_METRICS.map((_, i) => {
-          const { x, y } = getCoordinates(i, 1.0);
-          return (
-            <line
-              key={i}
-              x1={center}
-              y1={center}
-              x2={x}
-              y2={y}
-              stroke="rgba(255, 255, 255, 0.12)"
-              strokeWidth="1"
-            />
-          );
-        })}
+        {outerSpokes.map(({ x, y }, i) => (
+          <line
+            key={i}
+            x1={center}
+            y1={center}
+            x2={x}
+            y2={y}
+            stroke="rgba(255, 255, 255, 0.12)"
+            strokeWidth="1"
+          />
+        ))}
 
         {/* Candidate Skill Polygon Area */}
         <polygon
@@ -128,50 +145,38 @@ export const SpiderRadarChart: React.FC<SpiderRadarChartProps> = ({
         />
 
         {/* Vertex Markers and Labels */}
-        {CRITERIA_METRICS.map((metric, i) => {
-          const rawVal = scores[metric.key] ?? 70;
-          const clampedVal = Math.max(15, Math.min(100, rawVal));
-          const { x: vx, y: vy } = getCoordinates(i, clampedVal / 100);
-          const { x: lx, y: ly } = getCoordinates(i, 1.28);
-
-          return (
-            <g key={metric.key}>
-              {/* Point on polygon */}
-              <circle
-                cx={vx}
-                cy={vy}
-                r="4.5"
-                fill="#ffffff"
-                stroke="#000"
-                strokeWidth="1.5"
-                className="transition-all duration-700 ease-out"
-              />
-
-              {/* Text label outside spider web */}
-              <text
-                x={lx}
-                y={ly}
-                textAnchor="middle"
-                dominantBaseline="central"
-                className="fill-zinc-300 font-mono text-[10px] tracking-tight font-medium"
-              >
-                {metric.icon} {metric.label}
-              </text>
-
-              {/* Percentage score sub-label */}
-              <text
-                x={lx}
-                y={ly + 12}
-                textAnchor="middle"
-                dominantBaseline="central"
-                className="fill-zinc-200 font-mono text-[9px] font-bold"
-              >
-                {rawVal}%
-              </text>
-            </g>
-          );
-        })}
+        {vertices.map((v) => (
+          <g key={v.key}>
+            <circle
+              cx={v.vx}
+              cy={v.vy}
+              r="4.5"
+              fill="#ffffff"
+              stroke="#000"
+              strokeWidth="1.5"
+              className="transition-all duration-700 ease-out"
+            />
+            <text
+              x={v.lx}
+              y={v.ly}
+              textAnchor="middle"
+              dominantBaseline="central"
+              className="fill-zinc-300 font-mono text-[10px] tracking-tight font-medium"
+            >
+              {v.icon} {v.label}
+            </text>
+            <text
+              x={v.lx}
+              y={v.ly + 12}
+              textAnchor="middle"
+              dominantBaseline="central"
+              className="fill-zinc-200 font-mono text-[9px] font-bold"
+            >
+              {v.rawVal}%
+            </text>
+          </g>
+        ))}
       </svg>
     </div>
   );
-};
+});

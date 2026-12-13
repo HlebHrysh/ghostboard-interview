@@ -27,7 +27,7 @@ const HOTKEYS: [string, string][] = [
   ['Alt H', 'Panic Shield'],
 ];
 
-export const Launchpad: React.FC<LaunchpadProps> = ({
+export const Launchpad: React.FC<LaunchpadProps> = React.memo(({
   hasResume,
   role,
   audioSource,
@@ -148,4 +148,6 @@ export const Launchpad: React.FC<LaunchpadProps> = ({
       </div>
     </div>
   );
-};
+});
+
+Launchpad.displayName = 'Launchpad';

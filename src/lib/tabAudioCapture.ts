@@ -107,15 +107,19 @@ export class TabAudioCapture {
   private webSpeechRecognition: SpeechRecognitionLike | null = null;
 
   private captureEpoch = 0;
+  private micEpoch = 0;
   private isCapturing = false;
   private hasTabAudio = false;
   private isMicActive = false;
   private micConnectedToInterviewer = false;
   private isDeepgramConfigured = false;
   private currentOptions: TabCaptureOptions | null = null;
+  private chunkVolumeObserver: ((interviewerVol: number, candidateVol?: number) => void) | null = null;
   private chunkTimeout: ReturnType<typeof setTimeout> | null = null;
   private volumeInterval: ReturnType<typeof setInterval> | null = null;
   private isLoopActive = false;
+  private tabDataArray: Float32Array<ArrayBuffer> = new Float32Array(64);
+  private micDataArray: Float32Array<ArrayBuffer> = new Float32Array(64);
 
   public getStream(): MediaStream | null {
     return this.stream;
@@ -412,9 +416,10 @@ export class TabAudioCapture {
 
         // Real-time volume loop measuring both Interviewer and Candidate separately
         // Uses background-safe setInterval to prevent freezing when tab is in background or minimized
-        const tabDataArray = new Float32Array(64);
-        const micDataArray = new Float32Array(64);
+        const tabDataArray = this.tabDataArray;
+        const micDataArray = this.micDataArray;
         let lastDispatched = 0;
+        let lastSentZero = false;
 
         const checkVolume = () => {
           if (!this.isCapturing || this.captureEpoch !== myEpoch) return;
@@ -447,19 +452,26 @@ export class TabAudioCapture {
 
           if (now - lastDispatched >= 50) {
             lastDispatched = now;
-            if (typeof window !== 'undefined') {
-              window.dispatchEvent(
-                new CustomEvent('ghostboard:audio_volume', {
-                  detail: {
-                    volume: combinedVol,
-                    interviewer: interviewerVol,
-                    candidate: candidateVol,
-                  },
-                })
-              );
+            const isZero = combinedVol === 0 && interviewerVol === 0 && candidateVol === 0;
+            if (!isZero || !lastSentZero) {
+              lastSentZero = isZero;
+              if (typeof window !== 'undefined') {
+                window.dispatchEvent(
+                  new CustomEvent('ghostboard:audio_volume', {
+                    detail: {
+                      volume: combinedVol,
+                      interviewer: interviewerVol,
+                      candidate: candidateVol,
+                    },
+                  })
+                );
+              }
+              if (options?.onVolumeChange) {
+                options.onVolumeChange(interviewerVol, candidateVol);
+              }
             }
-            if (options?.onVolumeChange) {
-              options.onVolumeChange(interviewerVol, candidateVol);
+            if (this.chunkVolumeObserver) {
+              this.chunkVolumeObserver(interviewerVol, candidateVol);
             }
           }
         };
@@ -529,9 +541,7 @@ export class TabAudioCapture {
           }
         };
 
-        const prevOnVolume = options.onVolumeChange;
-        options.onVolumeChange = (interviewerVol: number, candidateVol?: number) => {
-          if (prevOnVolume) prevOnVolume(interviewerVol, candidateVol);
+        this.chunkVolumeObserver = (interviewerVol: number) => {
           const now = Date.now();
           // Flush only when interviewer finishes speaking!
           if (interviewerVol > 6) {
@@ -657,6 +667,7 @@ export class TabAudioCapture {
       this.disableMicrophone();
     }
 
+    const myMicEpoch = ++this.micEpoch;
     try {
       const micAudio = await navigator.mediaDevices.getUserMedia({
         audio: {
@@ -666,9 +677,10 @@ export class TabAudioCapture {
         },
       });
 
-      if (!this.isCapturing || !this.audioContext || !this.candidateGainNode) {
+      if (!this.isCapturing || !this.audioContext || !this.candidateGainNode || this.micEpoch !== myMicEpoch) {
         micAudio.getTracks().forEach((t) => {
           try {
+            t.onended = null;
             t.stop();
           } catch {}
         });
@@ -723,6 +735,7 @@ export class TabAudioCapture {
   }
 
   public disableMicrophone(): void {
+    this.micEpoch++;
     if (this.candidateDeepgramClient) {
       try {
         this.candidateDeepgramClient.stop();
@@ -733,13 +746,18 @@ export class TabAudioCapture {
       const rec = this.candidateSpeechRecognition;
       this.candidateSpeechRecognition = null;
       try {
+        rec.onresult = null;
+        rec.onerror = null;
         rec.onend = null;
         rec.stop();
       } catch {}
     }
     if (this.micStream) {
       this.micStream.getAudioTracks().forEach((track) => {
-        track.stop();
+        try {
+          track.onended = null;
+          track.stop();
+        } catch {}
       });
       this.micStream = null;
     }
@@ -755,11 +773,14 @@ export class TabAudioCapture {
 
   public stopCapture(): void {
     this.captureEpoch++;
+    this.micEpoch++;
     this.isCapturing = false;
     this.hasTabAudio = false;
     this.isLoopActive = false;
     this.isMicActive = false;
     this.micConnectedToInterviewer = false;
+    this.currentOptions = null;
+    this.chunkVolumeObserver = null;
 
     if (this.volumeInterval) {
       clearInterval(this.volumeInterval);
@@ -789,6 +810,7 @@ export class TabAudioCapture {
       try {
         this.mediaRecorder.ondataavailable = null;
         this.mediaRecorder.onstop = null;
+        this.mediaRecorder.onerror = null;
         if (this.mediaRecorder.state !== 'inactive') {
           this.mediaRecorder.stop();
         }
@@ -798,14 +820,20 @@ export class TabAudioCapture {
 
     if (this.stream) {
       this.stream.getTracks().forEach((track) => {
-        try { track.stop(); } catch {}
+        try {
+          track.onended = null;
+          track.stop();
+        } catch {}
       });
       this.stream = null;
     }
 
     if (this.micStream) {
       this.micStream.getTracks().forEach((track) => {
-        try { track.stop(); } catch {}
+        try {
+          track.onended = null;
+          track.stop();
+        } catch {}
       });
       this.micStream = null;
     }
@@ -814,6 +842,8 @@ export class TabAudioCapture {
       const rec = this.webSpeechRecognition;
       this.webSpeechRecognition = null;
       try {
+        rec.onresult = null;
+        rec.onerror = null;
         rec.onend = null;
         rec.stop();
       } catch {}
@@ -823,6 +853,8 @@ export class TabAudioCapture {
       const rec = this.candidateSpeechRecognition;
       this.candidateSpeechRecognition = null;
       try {
+        rec.onresult = null;
+        rec.onerror = null;
         rec.onend = null;
         rec.stop();
       } catch {}

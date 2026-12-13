@@ -722,6 +722,7 @@ const SESSION_INV_RECHECK_MS = 1000; // Bound cross-instance split-brain to <=1s
 const MAX_SESSION_CACHE_ENTRIES = 5000;
 const REDIS_USER_INV_PREFIX = 'ghostboard:auth:inv:u:';
 const REDIS_TOKEN_INV_PREFIX = 'ghostboard:auth:inv:t:';
+const sessionTokensByUserId = new Map<string, Set<string>>();
 const localUserInvalidatedAt = new BoundedCache<string, number>({
   maxEntries: 5000,
   ttlMs: SESSION_INVALIDATION_TTL_SEC * 1000,
@@ -729,9 +730,83 @@ const localUserInvalidatedAt = new BoundedCache<string, number>({
 const sessionUserCache = new BoundedCache<string, CachedSessionUser>({
   maxEntries: MAX_SESSION_CACHE_ENTRIES,
   ttlMs: SESSION_CACHE_TTL_MS,
+  onSet: (token, entry) => {
+    const uid = entry.user?.id;
+    if (!uid) return;
+    let tokens = sessionTokensByUserId.get(uid);
+    if (!tokens) {
+      while (sessionTokensByUserId.size >= MAX_SESSION_CACHE_ENTRIES) {
+        const oldestUid = sessionTokensByUserId.keys().next().value;
+        if (!oldestUid) break;
+        const oldTokens = sessionTokensByUserId.get(oldestUid);
+        if (oldTokens) {
+          for (const oldToken of oldTokens) {
+            sessionUserCache.deleteSilent(oldToken);
+          }
+        }
+        sessionTokensByUserId.delete(oldestUid);
+      }
+      tokens = new Set<string>();
+      sessionTokensByUserId.set(uid, tokens);
+    } else {
+      // Refresh LRU order and prune expired/evicted tokens if a single user accumulates many entries
+      sessionTokensByUserId.delete(uid);
+      sessionTokensByUserId.set(uid, tokens);
+      if (tokens.size >= 32) {
+        for (const t of tokens) {
+          if (t !== token && !sessionUserCache.peek(t)) {
+            tokens.delete(t);
+          }
+        }
+      }
+    }
+    tokens.add(token);
+  },
 });
 let sessionCacheHits = 0;
 let sessionCacheMisses = 0;
+
+function syncTrialCountInSessionCache(userId: string, trialCount: number): void {
+  const tokens = sessionTokensByUserId.get(userId);
+  if (!tokens) return;
+  const syncedObjects = new Set<object>();
+  for (const t of tokens) {
+    const entry = sessionUserCache.peek(t);
+    if (!entry) {
+      tokens.delete(t);
+      continue;
+    }
+    if (entry.user && entry.user.id === userId && !syncedObjects.has(entry.user)) {
+      entry.user.trialQuestionsUsed = trialCount;
+      syncedObjects.add(entry.user);
+    }
+  }
+  if (tokens.size === 0) {
+    sessionTokensByUserId.delete(userId);
+  }
+}
+
+const USER_SESSIONS_CACHE_TTL_MS = 30_000;
+const userHistoryCacheKeys = new Map<string, Set<string>>();
+const userInterviewSessionsCache = new BoundedCache<string, DbSavedSession[]>({
+  maxEntries: 1000,
+  ttlMs: USER_SESSIONS_CACHE_TTL_MS,
+});
+
+export function invalidateUserInterviewSessionsCache(userId?: string): void {
+  if (!userId) {
+    userInterviewSessionsCache.clear();
+    userHistoryCacheKeys.clear();
+    return;
+  }
+  const keys = userHistoryCacheKeys.get(userId);
+  if (keys) {
+    for (const k of keys) {
+      userInterviewSessionsCache.deleteSilent(k);
+    }
+    userHistoryCacheKeys.delete(userId);
+  }
+}
 
 function tokenInvalidationKey(token: string): string {
   const hash = crypto.createHash('sha256').update(token).digest('hex').slice(0, 24);
@@ -813,15 +888,27 @@ async function isCachedSessionInvalidatedRemotely(
 
 export function invalidateSessionUserCache(token?: string, userId?: string): void {
   if (token) {
+    const existing = sessionUserCache.peek(token);
     sessionUserCache.delete(token);
+    const uid = existing?.user?.id;
+    if (uid) {
+      const tokens = sessionTokensByUserId.get(uid);
+      if (tokens) {
+        tokens.delete(token);
+        if (tokens.size === 0) sessionTokensByUserId.delete(uid);
+      }
+    }
   } else if (userId) {
-    for (const [t, entry] of sessionUserCache.entries()) {
-      if (entry.user?.id === userId) {
+    const tokens = sessionTokensByUserId.get(userId);
+    if (tokens) {
+      for (const t of tokens) {
         sessionUserCache.delete(t);
       }
+      sessionTokensByUserId.delete(userId);
     }
   } else {
     sessionUserCache.clear();
+    sessionTokensByUserId.clear();
   }
 }
 
@@ -841,7 +928,9 @@ export function flushAllServerCaches(): {
 } {
   const clearedSessionEntries = sessionUserCache.size;
   sessionUserCache.clear();
+  sessionTokensByUserId.clear();
   localUserInvalidatedAt.clear();
+  invalidateUserInterviewSessionsCache();
   sessionCacheHits = 0;
   sessionCacheMisses = 0;
   clearUserCache();
@@ -1176,6 +1265,7 @@ export async function resetUserSessions(userId: string): Promise<number> {
 
 export async function deleteUser(userId: string): Promise<boolean> {
   await invalidateUserAcrossInstances(userId);
+  invalidateUserInterviewSessionsCache(userId);
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
       const publicEntries = await prisma.history
@@ -1556,6 +1646,7 @@ export async function saveInterviewSession(
           items: items as unknown as Prisma.InputJsonValue,
         },
       });
+      invalidateUserInterviewSessionsCache(userId);
       return {
         ...newEntry,
         timestamp: Number(newEntry.timestamp),
@@ -1581,6 +1672,7 @@ export async function saveInterviewSession(
   const list = memHistory.get(userId) || [];
   list.unshift(entry);
   memHistory.set(userId, list);
+  invalidateUserInterviewSessionsCache(userId);
   return entry;
 }
 
@@ -1597,6 +1689,7 @@ export async function makeSessionPublic(
           data: { isPublic: true, publicSlug: slug },
         });
         if (res.count > 0) {
+          invalidateUserInterviewSessionsCache(ownerUserId);
           const row = await prisma.history
             .findUnique({ where: { id: historyId } })
             .catch(() => null);
@@ -1617,6 +1710,7 @@ export async function makeSessionPublic(
         where: { id: historyId },
         data: { isPublic: true, publicSlug: slug },
       });
+      invalidateUserInterviewSessionsCache(row.userId);
       const pubSession: DbSavedSession = {
         ...row,
         isPublic: true,
@@ -1639,6 +1733,7 @@ export async function makeSessionPublic(
   if (mem && (!ownerUserId || mem.userId === ownerUserId)) {
     mem.isPublic = true;
     mem.publicSlug = slug;
+    invalidateUserInterviewSessionsCache(mem.userId);
     if (!isMemoryDbAllowed()) assertMemoryDbAllowed('memPublicScorecards');
     publicScorecardsCache.setSilent(slug, mem);
     await persistPublicScorecardToRedis(slug, mem);
@@ -1666,6 +1761,7 @@ export async function unshareSession(
         where: { id: historyId },
         data: { isPublic: false, publicSlug: null },
       });
+      invalidateUserInterviewSessionsCache(existing.userId);
       if (existing.publicSlug) {
         publicScorecardsCache.deleteSilent(existing.publicSlug);
         await deletePublicScorecardFromRedis(existing.publicSlug);
@@ -1683,6 +1779,7 @@ export async function unshareSession(
     const slug = mem.publicSlug;
     mem.isPublic = false;
     mem.publicSlug = null;
+    invalidateUserInterviewSessionsCache(mem.userId);
     if (slug) {
       publicScorecardsCache.deleteSilent(slug);
       await deletePublicScorecardFromRedis(slug);
@@ -1741,17 +1838,78 @@ export async function getPublicScorecard(slug: string): Promise<DbSavedSession |
   return memPublicScorecards.get(slug) || null;
 }
 
-export async function getUserInterviewSessions(userId: string): Promise<DbSavedSession[]> {
+function recordUserSessionsCache(userId: string, cacheKey: string, value: DbSavedSession[]): void {
+  let keys = userHistoryCacheKeys.get(userId);
+  if (!keys) {
+    while (userHistoryCacheKeys.size >= 1000) {
+      const oldestUid = userHistoryCacheKeys.keys().next().value;
+      if (!oldestUid) break;
+      const oldKeys = userHistoryCacheKeys.get(oldestUid);
+      if (oldKeys) {
+        for (const k of oldKeys) {
+          userInterviewSessionsCache.deleteSilent(k);
+        }
+      }
+      userHistoryCacheKeys.delete(oldestUid);
+    }
+    keys = new Set<string>();
+    userHistoryCacheKeys.set(userId, keys);
+  } else {
+    userHistoryCacheKeys.delete(userId);
+    userHistoryCacheKeys.set(userId, keys);
+  }
+  keys.add(cacheKey);
+  userInterviewSessionsCache.setSilent(cacheKey, value);
+}
+
+export async function getUserInterviewSessions(
+  userId: string,
+  options?: { take?: number; includeItems?: boolean }
+): Promise<DbSavedSession[]> {
+  const take = options?.take && options.take > 0 ? Math.min(options.take, 1000) : undefined;
+  const includeItems = options?.includeItems !== false;
+  const cacheKey = `${userId}:${take ?? 'all'}:${includeItems ? 1 : 0}`;
+  const cached = userInterviewSessionsCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
-      const items = await prisma.history.findMany({
-        where: { userId },
-        orderBy: { timestamp: 'desc' },
-      });
-      return items.map((item) => ({
-        ...item,
-        timestamp: Number(item.timestamp),
-      }));
+      const result: DbSavedSession[] = includeItems
+        ? (
+            await prisma.history.findMany({
+              where: { userId },
+              orderBy: { timestamp: 'desc' },
+              ...(take !== undefined ? { take } : {}),
+            })
+          ).map((item) => ({
+            ...item,
+            timestamp: Number(item.timestamp),
+          }))
+        : (
+            await prisma.history.findMany({
+              where: { userId },
+              orderBy: { timestamp: 'desc' },
+              ...(take !== undefined ? { take } : {}),
+              select: {
+                id: true,
+                userId: true,
+                title: true,
+                timestamp: true,
+                durationSec: true,
+                questionsCount: true,
+                isPublic: true,
+                publicSlug: true,
+              },
+            })
+          ).map((item) => ({
+            ...item,
+            timestamp: Number(item.timestamp),
+            items: [] as unknown as Prisma.JsonValue,
+          }));
+      recordUserSessionsCache(userId, cacheKey, result);
+      return result;
     } catch (dbErr) {
       failDbInProduction(dbErr);
       if (!isMemoryDbAllowed()) return [];
@@ -1760,7 +1918,10 @@ export async function getUserInterviewSessions(userId: string): Promise<DbSavedS
   }
 
   assertProdDbReady('getUserInterviewSessions');
-  return memHistory.get(userId) || [];
+  const memList = memHistory.get(userId) || [];
+  const sliced = take !== undefined ? memList.slice(0, take) : memList.slice();
+  recordUserSessionsCache(userId, cacheKey, sliced);
+  return sliced;
 }
 
 export const getUserSessions = getUserInterviewSessions;
@@ -1782,13 +1943,17 @@ export async function deleteSavedSession(
         const res = await prisma.history.deleteMany({
           where: { id: sessionId, userId: ownerUserId },
         });
-        if (res.count > 0 && existing?.publicSlug && existing.userId === ownerUserId) {
-          publicScorecardsCache.deleteSilent(existing.publicSlug);
-          await deletePublicScorecardFromRedis(existing.publicSlug);
+        if (res.count > 0) {
+          invalidateUserInterviewSessionsCache(ownerUserId);
+          if (existing?.publicSlug && existing.userId === ownerUserId) {
+            publicScorecardsCache.deleteSilent(existing.publicSlug);
+            await deletePublicScorecardFromRedis(existing.publicSlug);
+          }
         }
         return res.count > 0;
       }
       await prisma.history.delete({ where: { id: sessionId } });
+      invalidateUserInterviewSessionsCache(existing?.userId);
       if (existing?.publicSlug) {
         publicScorecardsCache.deleteSilent(existing.publicSlug);
         await deletePublicScorecardFromRedis(existing.publicSlug);
@@ -1806,6 +1971,7 @@ export async function deleteSavedSession(
   const session = memHistoryById.get(sessionId);
   if (session && (!ownerUserId || session.userId === ownerUserId)) {
     memHistoryById.delete(sessionId);
+    invalidateUserInterviewSessionsCache(session.userId);
     if (session.publicSlug) {
       memPublicScorecards.delete(session.publicSlug);
     }
@@ -1821,12 +1987,39 @@ export async function deleteSavedSession(
 
 const memPayments: Map<string, DbPayment> = guardMemoryMap('memPayments', g.memPayments || (g.memPayments = new Map<string, DbPayment>()));
 
-export async function getAllUsers(options?: { take?: number; skip?: number }): Promise<DbUser[]> {
+export async function getAllUsers(options?: {
+  take?: number;
+  skip?: number;
+  includeHeavyFields?: boolean;
+}): Promise<DbUser[]> {
   if (isMemoryDbAllowed()) await loadUsersFromDisk(memUsersById, memUsersByEmail);
   const take = options?.take && options.take > 0 ? Math.min(options.take, 5000) : undefined;
   const skip = options?.skip && options.skip >= 0 ? options.skip : undefined;
+  const includeHeavyFields = options?.includeHeavyFields !== false;
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
+      if (!includeHeavyFields) {
+        return (await adminPrisma.user.findMany({
+          orderBy: { createdAt: 'desc' },
+          ...(take !== undefined ? { take } : {}),
+          ...(skip !== undefined ? { skip } : {}),
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            plan: true,
+            role: true,
+            trialQuestionsUsed: true,
+            stripeCustomerId: true,
+            emailVerified: true,
+            marketingOptOut: true,
+            cancelAtPeriodEnd: true,
+            isBanned: true,
+            lastActiveAt: true,
+            createdAt: true,
+          },
+        })) as unknown as DbUser[];
+      }
       return await adminPrisma.user.findMany({
         orderBy: { createdAt: 'desc' },
         ...(take !== undefined ? { take } : {}),
@@ -1842,11 +2035,38 @@ export async function getAllUsers(options?: { take?: number; skip?: number }): P
   return take !== undefined ? sorted.slice(start, start + take) : sorted.slice(start);
 }
 
-export async function getAllSessions(options?: { take?: number; skip?: number }): Promise<DbSavedSession[]> {
+export async function getAllSessions(options?: {
+  take?: number;
+  skip?: number;
+  includeItems?: boolean;
+}): Promise<DbSavedSession[]> {
   const take = options?.take && options.take > 0 ? Math.min(options.take, 5000) : undefined;
   const skip = options?.skip && options.skip >= 0 ? options.skip : undefined;
+  const includeItems = options?.includeItems !== false;
   if (process.env.DATABASE_URL && !isDbCircuitBroken()) {
     try {
+      if (!includeItems) {
+        const items = await adminPrisma.history.findMany({
+          orderBy: { timestamp: 'desc' },
+          ...(take !== undefined ? { take } : {}),
+          ...(skip !== undefined ? { skip } : {}),
+          select: {
+            id: true,
+            userId: true,
+            title: true,
+            timestamp: true,
+            durationSec: true,
+            questionsCount: true,
+            isPublic: true,
+            publicSlug: true,
+          },
+        });
+        return items.map((item) => ({
+          ...item,
+          timestamp: Number(item.timestamp),
+          items: [] as unknown as Prisma.JsonValue,
+        }));
+      }
       const items = await adminPrisma.history.findMany({
         orderBy: { timestamp: 'desc' },
         ...(take !== undefined ? { take } : {}),
@@ -2105,15 +2325,9 @@ export async function consumeUserTrialQuestion(
       const used = current?.trialQuestionsUsed ?? safeLimit;
       if (updateRes.count > 0) {
         await invalidateUserAcrossInstances(userId);
-        const syncedObjects = new Set<object>();
-        for (const entry of sessionUserCache.values()) {
-          if (entry.user && entry.user.id === userId && !syncedObjects.has(entry.user)) {
-            entry.user.trialQuestionsUsed = used;
-            syncedObjects.add(entry.user);
-          }
-        }
+        syncTrialCountInSessionCache(userId, used);
         const cached = getCachedUserById(userId);
-        if (cached && !syncedObjects.has(cached)) {
+        if (cached) {
           cached.trialQuestionsUsed = used;
           setCachedUser(cached);
         }
@@ -2156,15 +2370,9 @@ export async function incrementUserTrialQuestions(userId: string): Promise<numbe
         data: { trialQuestionsUsed: { increment: 1 } },
       });
       await invalidateUserAcrossInstances(userId);
-      const syncedObjects = new Set<object>();
-      for (const entry of sessionUserCache.values()) {
-        if (entry.user && entry.user.id === userId && !syncedObjects.has(entry.user)) {
-          entry.user.trialQuestionsUsed = user.trialQuestionsUsed;
-          syncedObjects.add(entry.user);
-        }
-      }
+      syncTrialCountInSessionCache(userId, user.trialQuestionsUsed);
       const cached = getCachedUserById(userId);
-      if (cached && !syncedObjects.has(cached)) {
+      if (cached) {
         cached.trialQuestionsUsed = user.trialQuestionsUsed;
         setCachedUser(cached);
       }
@@ -2177,42 +2385,21 @@ export async function incrementUserTrialQuestions(userId: string): Promise<numbe
 
   assertProdDbReady('incrementUserTrialQuestions');
 
-  const mutatedObjects = new Set<object>();
-  for (const entry of sessionUserCache.values()) {
-    if (entry.user && entry.user.id === userId && !mutatedObjects.has(entry.user)) {
-      entry.user.trialQuestionsUsed = (entry.user.trialQuestionsUsed || 0) + 1;
-      mutatedObjects.add(entry.user);
-    }
-  }
-
   const memUser = memUsersById.get(userId);
   const cached = getCachedUserById(userId);
-  let nextCount: number | undefined;
+  const baseCount = memUser?.trialQuestionsUsed ?? cached?.trialQuestionsUsed ?? 0;
+  const nextCount = baseCount + 1;
+
   if (memUser) {
-    if (!mutatedObjects.has(memUser)) {
-      memUser.trialQuestionsUsed = (memUser.trialQuestionsUsed || 0) + 1;
-      mutatedObjects.add(memUser);
-    }
-    nextCount = memUser.trialQuestionsUsed ?? 1;
+    memUser.trialQuestionsUsed = nextCount;
   }
   if (cached) {
-    if (!mutatedObjects.has(cached)) {
-      cached.trialQuestionsUsed = (cached.trialQuestionsUsed || 0) + 1;
-      mutatedObjects.add(cached);
-    }
+    cached.trialQuestionsUsed = nextCount;
     setCachedUser(cached);
-    nextCount ??= cached.trialQuestionsUsed ?? 1;
   }
+  syncTrialCountInSessionCache(userId, nextCount);
   await invalidateUserAcrossInstances(userId);
-  if (nextCount !== undefined) {
-    return nextCount;
-  }
-  for (const entry of sessionUserCache.values()) {
-    if (entry.user && entry.user.id === userId) {
-      return entry.user.trialQuestionsUsed ?? 1;
-    }
-  }
-  return 1;
+  return nextCount;
 }
 
 export async function updateUserResumeContext(userId: string, context: string): Promise<void> {

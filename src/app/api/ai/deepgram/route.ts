@@ -19,12 +19,15 @@ function getDeepgramKey(): string | null {
   return key.trim().replace(/^["']|["']$/g, '');
 }
 
-function updateEnvFile(keyName: string, value: string) {
+async function updateEnvFile(keyName: string, value: string): Promise<void> {
+  process.env[keyName] = value;
   try {
     const envPath = path.join(process.cwd(), '.env.local');
     let currentContent = '';
-    if (fs.existsSync(envPath)) {
-      currentContent = fs.readFileSync(envPath, 'utf8');
+    try {
+      currentContent = await fs.promises.readFile(envPath, 'utf8');
+    } catch (readErr) {
+      if ((readErr as NodeJS.ErrnoException)?.code !== 'ENOENT') throw readErr;
     }
     const lines = currentContent.split('\n').filter((l) => l.trim().length > 0);
     let updated = false;
@@ -38,11 +41,10 @@ function updateEnvFile(keyName: string, value: string) {
     if (!updated) {
       newLines.push(`${keyName}=${value}`);
     }
-    fs.writeFileSync(envPath, newLines.join('\n') + '\n', 'utf8');
+    await fs.promises.writeFile(envPath, newLines.join('\n') + '\n', 'utf8');
   } catch (err: unknown) {
     log.warn('[updateEnvFile] Could not persist to .env.local, running in-memory', undefined, err);
   }
-  process.env[keyName] = value;
 }
 
 export const dynamic = 'force-dynamic';
@@ -541,7 +543,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Save to .env.local preserving other keys
-    updateEnvFile('DEEPGRAM_API_KEY', cleanKey);
+    await updateEnvFile('DEEPGRAM_API_KEY', cleanKey);
 
     return respond(
       NextResponse.json({

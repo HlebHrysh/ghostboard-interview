@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect } from "react";
+import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Radio, Terminal, Play, ArrowLeft, Settings } from "lucide-react";
@@ -9,12 +9,41 @@ import { SpacetimeRift } from "@/components/singularity/SpacetimeRift";
 import { BlackHoleButton } from "@/components/singularity/BlackHoleButton";
 import { GhostDetectiveLogo } from "@/components/ui/GhostDetectiveLogo";
 import { useLocale } from "@/contexts/LocaleContext";
-import { getSystemPagesI18n } from "@/lib/systemPagesI18n";
+import type { SystemPagesDictionary } from "@/lib/systemPagesI18n";
+
+const DEFAULT_NOT_FOUND_COPY: SystemPagesDictionary["notFoundPage"] = {
+  statusText: "STATUS: SIGNAL_LOST (404)",
+  badgeText: "DISCONNECTED_ROUTE_DETECTOR",
+  title: "Signal lost: Route does not exist",
+  description:
+    "This URL has been moved or removed. Your workspace profile, audio settings, and session history remain intact.",
+  teleportBtn: "Teleport to teleprompter [Enter]",
+  goBack: "Go back",
+  platformSettings: "Platform settings",
+  guideLink: "Guide",
+  pricingLink: "Pricing",
+  profileLink: "Profile",
+  footer: "© 2026 Ghostboard · Autonomous In-Flight Resilience",
+};
 
 export default function NotFound() {
   const router = useRouter();
   const { locale } = useLocale();
-  const copy = getSystemPagesI18n(locale).notFoundPage;
+  const [copy, setCopy] = useState<SystemPagesDictionary["notFoundPage"]>(DEFAULT_NOT_FOUND_COPY);
+
+  useEffect(() => {
+    if (locale === "en") {
+      setCopy(DEFAULT_NOT_FOUND_COPY);
+      return;
+    }
+    let cancelled = false;
+    void import("@/lib/systemPagesI18n").then((m) => {
+      if (!cancelled) setCopy(m.getSystemPagesI18n(locale).notFoundPage);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [locale]);
 
   // Listen for [Enter] key on bare page to teleport back to /interview
   useEffect(() => {

@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 
 interface InterviewerVoiceWaveProps {
   isSpeaking: boolean;
@@ -9,37 +9,43 @@ interface InterviewerVoiceWaveProps {
   barsCount?: number;
 }
 
-export const InterviewerVoiceWave: React.FC<InterviewerVoiceWaveProps> = ({
-  isSpeaking,
-  color = 'bg-white',
-  className = '',
-  barsCount = 14,
-}) => {
-  return (
-    <div className={`flex items-center gap-[3px] h-6 px-2 py-1 rounded-full bg-black/40 border border-white/10 backdrop-blur-md ${className}`}>
-      {Array.from({ length: barsCount }).map((_, i) => {
-        // Vary heights and animation speeds for natural waveform look
-        const delay = (i * 0.08).toFixed(2);
-        const duration = (0.5 + (i % 5) * 0.12).toFixed(2);
-        const minHeight = 4;
-        const maxHeight = isSpeaking ? 16 + (i % 3) * 4 : 4;
+export const InterviewerVoiceWave: React.FC<InterviewerVoiceWaveProps> = React.memo(
+  function InterviewerVoiceWave({
+    isSpeaking,
+    color = 'bg-white',
+    className = '',
+    barsCount = 14,
+  }) {
+    const bars = useMemo(
+      () =>
+        Array.from({ length: barsCount }, (_, i) => ({
+          delay: `${(i * 0.08).toFixed(2)}s`,
+          duration: `${(0.5 + (i % 5) * 0.12).toFixed(2)}s`,
+          scaleY: ((16 + (i % 3) * 4) / 24).toFixed(3),
+        })),
+      [barsCount]
+    );
 
-        return (
+    return (
+      <div
+        className={`flex items-center gap-[3px] h-6 px-2 py-1 rounded-full bg-black/40 border border-white/10 backdrop-blur-md ${className}`}
+      >
+        {bars.map((bar, i) => (
           <span
             key={i}
-            className={`w-[2.5px] rounded-full transition-all ${
+            className={`w-[2.5px] h-6 origin-center rounded-full transition-transform duration-150 ${
               isSpeaking
-                ? `${color} animate-[pulse_${duration}s_ease-in-out_infinite] shadow-[0_0_8px_rgba(255,255,255,0.6)]`
+                ? `${color} animate-pulse will-change-transform shadow-[0_0_8px_rgba(255,255,255,0.6)]`
                 : 'bg-zinc-600'
             }`}
             style={{
-              height: isSpeaking ? `${maxHeight}px` : `${minHeight}px`,
-              animationDelay: `${delay}s`,
-              animationDuration: `${duration}s`,
+              transform: isSpeaking ? `scaleY(${bar.scaleY})` : 'scaleY(0.167)',
+              animationDelay: bar.delay,
+              animationDuration: bar.duration,
             }}
           />
-        );
-      })}
-    </div>
-  );
-};
+        ))}
+      </div>
+    );
+  }
+);

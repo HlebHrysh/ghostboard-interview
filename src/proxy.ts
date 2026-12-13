@@ -5,6 +5,13 @@ import { isProdSimulatorAllowed } from '@/lib/envGuard';
 const MAX_API_PAYLOAD_BYTES = 1 * 1024 * 1024; // 1MB
 const MAX_UPLOAD_PAYLOAD_BYTES = 15 * 1024 * 1024; // 15MB for resume/screenshot uploads
 const SESSION_TOKEN_FORMAT_REGEX = /^[a-zA-Z0-9._-]{8,256}$/;
+const MUTATING_METHODS = new Set(['POST', 'PUT', 'PATCH', 'DELETE']);
+const DIGITS_ONLY_REGEX = /^\d+$/;
+const BEARER_TOKEN_REGEX = /^Bearer\s+(.+)$/i;
+
+function matchesPathPrefix(pathname: string, prefix: string): boolean {
+  return pathname === prefix || pathname.startsWith(`${prefix}/`);
+}
 
 function generateRequestNonce(): string {
   const bytes = new Uint8Array(16);
@@ -23,14 +30,15 @@ function hasValidSessionTokenFormat(token?: string | null): boolean {
 
 export async function proxy(req: NextRequest) {
   const { pathname } = req.nextUrl;
+  const isApiRoute = pathname.startsWith('/api/');
 
   // P1-6: Enforce body size limits and HTTP smuggling protection on mutating /api/* routes
   // Allows Transfer-Encoding: chunked only on webhook routes (Stripe/Monobank/LemonSqueezy)
   // while rejecting conflicting TE+CL headers (400), chunked non-webhook without CL (411),
   // and oversized bodies (413).
-  if (pathname.startsWith('/api/')) {
+  if (isApiRoute) {
     const method = req.method.toUpperCase();
-    if (['POST', 'PUT', 'PATCH', 'DELETE'].includes(method)) {
+    if (MUTATING_METHODS.has(method)) {
       const transferEncoding = req.headers.get('transfer-encoding');
       const contentLength = req.headers.get('content-length');
       const isLargeUploadRoute =
@@ -44,14 +52,15 @@ export async function proxy(req: NextRequest) {
         pathname.startsWith('/api/billing/lemonsqueezy');
       const maxLimit = isLargeUploadRoute ? MAX_UPLOAD_PAYLOAD_BYTES : MAX_API_PAYLOAD_BYTES;
 
-      if (transferEncoding && transferEncoding.toLowerCase().includes('chunked') && contentLength !== null) {
+      const isChunked = Boolean(transferEncoding && transferEncoding.toLowerCase().includes('chunked'));
+      if (isChunked && contentLength !== null) {
         return NextResponse.json(
           { error: 'Bad Request: conflicting Transfer-Encoding and Content-Length headers' },
           { status: 400 }
         );
       }
 
-      if (transferEncoding && transferEncoding.toLowerCase().includes('chunked') && contentLength === null && !isWebhookRoute) {
+      if (isChunked && contentLength === null && !isWebhookRoute) {
         return NextResponse.json(
           { error: 'Length Required: Content-Length header is required' },
           { status: 411 }
@@ -60,7 +69,7 @@ export async function proxy(req: NextRequest) {
 
       if (contentLength !== null) {
         const trimmedLength = contentLength.trim();
-        if (!/^\d+$/.test(trimmedLength)) {
+        if (!DIGITS_ONLY_REGEX.test(trimmedLength)) {
           return NextResponse.json(
             { error: 'Bad Request: invalid Content-Length header' },
             { status: 400 }
@@ -96,76 +105,78 @@ export async function proxy(req: NextRequest) {
         }
       }
     }
+
+    if (
+      matchesPathPrefix(pathname, '/api/qa') &&
+      process.env.NODE_ENV === 'production' &&
+      !isProdSimulatorAllowed()
+    ) {
+      return NextResponse.json(
+        { error: 'QA Sandbox is disabled in production', code: 'QA_DISABLED' },
+        { status: 403, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    if (matchesPathPrefix(pathname, '/api/billing/sandbox') && process.env.NODE_ENV === 'production') {
+      return NextResponse.json(
+        { error: 'Sandbox gateway is disabled in production' },
+        { status: 403, headers: { 'Cache-Control': 'no-store' } }
+      );
+    }
+
+    // Require session token format on /api/dev/* (route handlers also enforce full DB RBAC role check)
+    if (matchesPathPrefix(pathname, '/api/dev')) {
+      const cookieToken = req.cookies.get('ghostboard_session')?.value;
+      const authHeader = req.headers.get('authorization');
+      const bearerToken = authHeader?.match(BEARER_TOKEN_REGEX)?.[1];
+      if (!hasValidSessionTokenFormat(cookieToken) && !hasValidSessionTokenFormat(bearerToken)) {
+        return NextResponse.json(
+          { error: 'Forbidden' },
+          { status: 403, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
+        );
+      }
+    }
+
+    if (matchesPathPrefix(pathname, '/api/admin') && pathname !== '/api/admin/auth') {
+      const adminCookie = req.cookies.get('ghostboard_admin_session')?.value;
+      const isValid = adminCookie ? await verifyAdminToken(adminCookie) : false;
+      if (!isValid) {
+        return NextResponse.json(
+          { error: 'Unauthorized Admin API Access' },
+          { status: 401, headers: { 'Cache-Control': 'no-store' } }
+        );
+      }
+    }
+
+    // API endpoints return JSON/SSE directly without HTML CSP nonces, avoiding Header clone + PRNG work
+    return NextResponse.next();
   }
 
   // Block test/simulator/QA routes in production unless explicitly allowed
-  if ((pathname === '/checkout/simulator' || pathname.startsWith('/checkout/simulator/')) && !isProdSimulatorAllowed()) {
+  if (matchesPathPrefix(pathname, '/checkout/simulator') && !isProdSimulatorAllowed()) {
     const pricingUrl = new URL('/pricing', req.url);
     pricingUrl.searchParams.set('error', 'simulator_disabled');
     return NextResponse.redirect(pricingUrl);
   }
 
   if (
-    (pathname === '/sandbox' || pathname.startsWith('/sandbox/')) &&
+    matchesPathPrefix(pathname, '/sandbox') &&
     process.env.NODE_ENV === 'production' &&
     !isProdSimulatorAllowed()
   ) {
     return NextResponse.redirect(new URL('/', req.url));
   }
 
-  if (
-    (pathname === '/api/qa' || pathname.startsWith('/api/qa/')) &&
-    process.env.NODE_ENV === 'production' &&
-    !isProdSimulatorAllowed()
-  ) {
-    return NextResponse.json(
-      { error: 'QA Sandbox is disabled in production', code: 'QA_DISABLED' },
-      { status: 403, headers: { 'Cache-Control': 'no-store' } }
-    );
-  }
-
-  if (
-    (pathname === '/api/billing/sandbox' || pathname.startsWith('/api/billing/sandbox/')) &&
-    process.env.NODE_ENV === 'production'
-  ) {
-    return NextResponse.json(
-      { error: 'Sandbox gateway is disabled in production' },
-      { status: 403, headers: { 'Cache-Control': 'no-store' } }
-    );
-  }
-
-  // Require session token format on /api/dev/* (route handlers also enforce full DB RBAC role check)
-  if (pathname === '/api/dev' || pathname.startsWith('/api/dev/')) {
-    const cookieToken = req.cookies.get('ghostboard_session')?.value;
-    const authHeader = req.headers.get('authorization');
-    const bearerMatch = authHeader?.match(/^Bearer\s+(.+)$/i);
-    const bearerToken = bearerMatch?.[1];
-    if (!hasValidSessionTokenFormat(cookieToken) && !hasValidSessionTokenFormat(bearerToken)) {
-      return NextResponse.json(
-        { error: 'Forbidden' },
-        { status: 403, headers: { 'Cache-Control': 'no-store, no-cache, must-revalidate' } }
-      );
-    }
-  }
-
   // Protect /interview, /profile, /cabinet, /developer, /sandbox, /mock-interview, /settings, and /dashboard UI — require active ghostboard_session
   if (
-    pathname === '/interview' ||
-    pathname.startsWith('/interview/') ||
-    pathname === '/profile' ||
-    pathname.startsWith('/profile/') ||
-    pathname === '/cabinet' ||
-    pathname.startsWith('/cabinet/') ||
-    pathname === '/dashboard' ||
-    pathname.startsWith('/dashboard/') ||
-    pathname === '/developer' ||
-    pathname.startsWith('/developer/') ||
-    pathname === '/mock-interview' ||
-    pathname.startsWith('/mock-interview/') ||
-    pathname === '/settings' ||
-    pathname.startsWith('/settings/') ||
-    pathname === '/sandbox' ||
-    pathname.startsWith('/sandbox/')
+    matchesPathPrefix(pathname, '/interview') ||
+    matchesPathPrefix(pathname, '/profile') ||
+    matchesPathPrefix(pathname, '/cabinet') ||
+    matchesPathPrefix(pathname, '/dashboard') ||
+    matchesPathPrefix(pathname, '/developer') ||
+    matchesPathPrefix(pathname, '/mock-interview') ||
+    matchesPathPrefix(pathname, '/settings') ||
+    matchesPathPrefix(pathname, '/sandbox')
   ) {
     const sessionCookie = req.cookies.get('ghostboard_session')?.value;
     if (!hasValidSessionTokenFormat(sessionCookie)) {
@@ -175,27 +186,12 @@ export async function proxy(req: NextRequest) {
     }
   }
 
-  // Protect /admin UI and /api/admin routes, except auth endpoints
-  if (
-    (pathname === '/admin' ||
-      pathname.startsWith('/admin/') ||
-      pathname === '/api/admin' ||
-      pathname.startsWith('/api/admin/')) &&
-    pathname !== '/admin/login' &&
-    pathname !== '/api/admin/auth'
-  ) {
+  // Protect /admin UI routes, except login endpoint
+  if (matchesPathPrefix(pathname, '/admin') && pathname !== '/admin/login') {
     const adminCookie = req.cookies.get('ghostboard_admin_session')?.value;
     const isValid = adminCookie ? await verifyAdminToken(adminCookie) : false;
 
     if (!isValid) {
-      // If it's an API request, return 401 JSON
-      if (pathname.startsWith('/api/')) {
-        return NextResponse.json(
-          { error: 'Unauthorized Admin API Access' },
-          { status: 401, headers: { 'Cache-Control': 'no-store' } }
-        );
-      }
-      // If it's a page request, redirect to login
       const loginUrl = new URL('/admin/login', req.url);
       loginUrl.searchParams.set('from', pathname);
       return NextResponse.redirect(loginUrl);

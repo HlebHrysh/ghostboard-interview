@@ -10,8 +10,19 @@ const nextConfig: NextConfig = {
   output: 'standalone',
   poweredByHeader: false,
   allowedDevOrigins: ['localhost', '127.0.0.1', ...extraDevOrigins],
+  images: {
+    formats: ['image/avif', 'image/webp'],
+  },
   experimental: {
     proxyClientMaxBodySize: '16mb',
+    optimizePackageImports: [
+      'lucide-react',
+      'framer-motion',
+      'three',
+      'sonner',
+      'zod',
+      'qrcode',
+    ],
   },
   async headers() {
     const scriptSrcDirectives = [
@@ -119,11 +130,46 @@ const nextConfig: NextConfig = {
       });
     }
 
+    const immutableStaticAssetSources = [
+      '/icons/:path*',
+      '/videos/:path*',
+      '/manifest.json',
+      '/favicon.svg',
+      '/favicon.ico',
+      '/favicon-16x16.png',
+      '/favicon-32x32.png',
+      '/apple-touch-icon.png',
+      '/icon.svg',
+      '/icon-192.png',
+      '/icon-512.png',
+      '/icon-maskable-192.png',
+      '/icon-maskable-512.png',
+      '/ghost-transparent.png',
+      '/hero-ghost.jpg',
+      '/hero-ghost.png',
+      '/hero-ghost-obsidian-holo.jpg',
+      '/hero-ghost-stealth-monolith.jpg',
+      '/hud_minimal_banner.png',
+      '/hud_minimal_retina.png',
+      '/hud_minimal_widescreen.png',
+    ];
+
+    const immutableAssetHeaders = [
+      {
+        key: 'Cache-Control',
+        value: 'public, max-age=31536000, immutable',
+      },
+    ];
+
     return [
       {
         source: '/(.*)',
         headers: headersList,
       },
+      ...immutableStaticAssetSources.map((source) => ({
+        source,
+        headers: immutableAssetHeaders,
+      })),
       {
         source: '/api/:path*',
         headers: [

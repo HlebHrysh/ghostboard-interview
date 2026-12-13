@@ -84,21 +84,34 @@ export function subscribeThemeSync(): () => void {
     let headObserver: MutationObserver | null = null;
     const w = window as Window & { __gbHeadThemeObs?: boolean };
     if (!w.__gbHeadThemeObs && typeof MutationObserver !== "undefined" && document.head) {
-      headObserver = new MutationObserver(() => {
-        syncThemeDom(getTheme());
+      w.__gbHeadThemeObs = true;
+      headObserver = new MutationObserver((mutations) => {
+        let shouldSync = false;
+        for (let i = 0; i < mutations.length; i++) {
+          const added = mutations[i].addedNodes;
+          for (let j = 0; j < added.length; j++) {
+            const node = added[j];
+            if (node instanceof HTMLMetaElement && (node.name === "theme-color" || node.name === "color-scheme")) {
+              shouldSync = true;
+              break;
+            }
+          }
+          if (shouldSync) break;
+        }
+        if (shouldSync) {
+          syncThemeDom(getTheme());
+        }
       });
-      headObserver.observe(document.head, {
-        childList: true,
-        subtree: true,
-        attributes: true,
-        attributeFilter: ["content"],
-      });
+      headObserver.observe(document.head, { childList: true });
     }
 
     teardownGlobalSync = () => {
       mq.removeEventListener("change", onSys);
       window.removeEventListener("storage", onStorage);
-      headObserver?.disconnect();
+      if (headObserver) {
+        headObserver.disconnect();
+        w.__gbHeadThemeObs = false;
+      }
     };
   }
 

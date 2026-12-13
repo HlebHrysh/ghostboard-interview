@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import Link from 'next/link';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
@@ -46,6 +46,8 @@ export interface HudTopBarProps {
   isFrozen: boolean;
   pendingNewCount: number;
   sessionDuration: number;
+  subscribeSessionDuration?: (listener: () => void) => () => void;
+  getSessionDuration?: () => number;
   audioSource: 'tab' | 'mic';
   onChangeSource: (s: 'tab' | 'mic') => void;
   audioMode: 'interviewer_only' | 'both_split' | 'mic_only';
@@ -274,11 +276,32 @@ function SettingsPopover({
   );
 }
 
-export const HudTopBar: React.FC<HudTopBarProps> = ({
+const NOOP_SUBSCRIBE = () => () => {};
+
+const HudSessionTimer = React.memo(function HudSessionTimer({
+  fallbackDuration,
+  subscribeSessionDuration,
+  getSessionDuration,
+}: {
+  fallbackDuration: number;
+  subscribeSessionDuration?: (listener: () => void) => () => void;
+  getSessionDuration?: () => number;
+}) {
+  const duration = useSyncExternalStore(
+    subscribeSessionDuration ?? NOOP_SUBSCRIBE,
+    getSessionDuration ?? (() => fallbackDuration),
+    () => fallbackDuration
+  );
+  return <span className="font-mono text-xs tabular-nums text-zinc-200">{fmtTime(duration)}</span>;
+});
+
+export const HudTopBar: React.FC<HudTopBarProps> = React.memo(({
   isCapturing,
   isFrozen,
   pendingNewCount,
   sessionDuration,
+  subscribeSessionDuration,
+  getSessionDuration,
   audioSource,
   onChangeSource,
   audioMode,
@@ -359,7 +382,11 @@ export const HudTopBar: React.FC<HudTopBarProps> = ({
             <span className="rounded-full bg-sky-400 px-1.5 text-[11px] font-bold tabular-nums text-zinc-950">+{pendingNewCount}</span>
           )}
           {isCapturing && (
-            <span className="font-mono text-xs tabular-nums text-zinc-200">{fmtTime(sessionDuration)}</span>
+            <HudSessionTimer
+              fallbackDuration={sessionDuration}
+              subscribeSessionDuration={subscribeSessionDuration}
+              getSessionDuration={getSessionDuration}
+            />
           )}
           <div ref={vuRef} className="hidden h-4 items-end gap-0.5 sm:flex" title="Рівень аудіо" aria-hidden>
             <span className="h-full w-[3px] origin-bottom rounded-full bg-sky-400 transition-transform duration-75" style={{ transform: 'scaleY(var(--vu-1, 0.2))' }} />
@@ -506,4 +533,6 @@ export const HudTopBar: React.FC<HudTopBarProps> = ({
       </div>
     </header>
   );
-};
+});
+
+HudTopBar.displayName = 'HudTopBar';

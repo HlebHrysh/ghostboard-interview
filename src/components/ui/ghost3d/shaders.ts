@@ -837,21 +837,17 @@ export function createGyroRingsMaterial(
     vertexNormalCode: /* glsl */ `
       vRingId = aRingId;
       // Monotonic forward spin + energetic phase kick during soul-flare (never rewinds)
-      float gSpin0 = uTime * 0.95 * uMotion + (uCoreEnergy - 1.0) * 1.55;
-      float gSpin1 = -uTime * 0.68 * uMotion - (uCoreEnergy - 1.0) * 1.25;
+      float gSpin = aRingId < 0.5
+        ? (uTime * 0.95 * uMotion + (uCoreEnergy - 1.0) * 1.55)
+        : (-uTime * 0.68 * uMotion - (uCoreEnergy - 1.0) * 1.25);
       mat3 gRot = aRingId < 0.5
-        ? ghostAxisAngleMat(vec3(0.54, 0.80, 0.25), gSpin0)
-        : ghostAxisAngleMat(vec3(-0.48, 0.70, -0.52), gSpin1);
+        ? ghostAxisAngleMat(vec3(0.54, 0.80, 0.25), gSpin)
+        : ghostAxisAngleMat(vec3(-0.48, 0.70, -0.52), gSpin);
       objectNormal = gRot * objectNormal;
     `,
     vertexPosCode: /* glsl */ `
-      float gSpinP0 = uTime * 0.95 * uMotion + (uCoreEnergy - 1.0) * 1.55;
-      float gSpinP1 = -uTime * 0.68 * uMotion - (uCoreEnergy - 1.0) * 1.25;
-      mat3 gRotP = aRingId < 0.5
-        ? ghostAxisAngleMat(vec3(0.54, 0.80, 0.25), gSpinP0)
-        : ghostAxisAngleMat(vec3(-0.48, 0.70, -0.52), gSpinP1);
       float gExpand = 1.0 + (uCoreEnergy - 1.0) * (aRingId < 0.5 ? 0.08 : 0.14) + uBloom * 0.07;
-      transformed = (gRotP * transformed) * gExpand;
+      transformed = (gRot * transformed) * gExpand;
     `,
     fragmentDecl: `varying float vRingId;`,
     fragmentEmissiveCode: /* glsl */ `
@@ -1237,18 +1233,13 @@ export function createShoulderPetalsMaterial(
       float pSplay = uBloom * (0.24 + 0.16 * aPetalData.w) * aPetalData.x;
       float pBreath = sin(uTime * 1.9 + aPetalData.z) * 0.055 * uMotion * aPetalData.x;
       float pAng = pSplay + pBreath;
-      float pC = cos(pAng);
-      float pS = sin(pAng);
-      objectNormal.xy = mat2(pC, -pS, pS, pC) * objectNormal.xy;
+      float gPetalC = cos(pAng);
+      float gPetalS = sin(pAng);
+      objectNormal.xy = mat2(gPetalC, -gPetalS, gPetalS, gPetalC) * objectNormal.xy;
     `,
     vertexPosCode: /* glsl */ `
       vPetalTip = clamp(uv.y, 0.0, 1.0);
-      float pSplay2 = uBloom * (0.24 + 0.16 * aPetalData.w) * aPetalData.x;
-      float pBreath2 = sin(uTime * 1.9 + aPetalData.z) * 0.055 * uMotion * aPetalData.x;
-      float pAng2 = pSplay2 + pBreath2;
-      float pC2 = cos(pAng2);
-      float pS2 = sin(pAng2);
-      transformed.xy = mat2(pC2, -pS2, pS2, pC2) * transformed.xy;
+      transformed.xy = mat2(gPetalC, -gPetalS, gPetalS, gPetalC) * transformed.xy;
 
       // Glide radially outward along each blade's +Y length axis during veil-bloom + staggered hover
       float pHover = sin(uTime * 1.65 + aPetalData.z) * 0.018 * uMotion;
@@ -1281,7 +1272,6 @@ export function createShoulderPetalsMaterial(
  */
 export function createStudioEnvMap(renderer: THREE.WebGLRenderer): THREE.WebGLRenderTarget {
   const pmrem = new THREE.PMREMGenerator(renderer);
-  pmrem.compileEquirectangularShader();
 
   const envScene = new THREE.Scene();
   envScene.background = new THREE.Color(0x05070d);

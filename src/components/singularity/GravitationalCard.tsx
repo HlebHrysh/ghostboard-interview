@@ -28,28 +28,57 @@ export function GravitationalCard({ children, className = "", tilt = 5, shockwav
   const [hover, setHover] = useState(false);
   const [rings, setRings] = useState<{ id: number; x: number; y: number }[]>([]);
   const rectRef = useRef<DOMRect | null>(null);
+  const rectDirtyRef = useRef(true);
+  const rafRef = useRef<number>(0);
+  const pendingMoveRef = useRef<{ x: number; y: number } | null>(null);
+  const ringTimersRef = useRef<Set<number>>(new Set());
+  const isCoarseRef = useRef(false);
   const cardRef = useRef<HTMLDivElement>(null);
   const borderRef = useRef<HTMLSpanElement>(null);
   const glareRef = useRef<HTMLSpanElement>(null);
 
   useEffect(() => {
-    const invalidate = () => {
-      rectRef.current = null;
+    const mq = window.matchMedia("(pointer: coarse)");
+    isCoarseRef.current = mq.matches;
+    const onMq = () => {
+      isCoarseRef.current = mq.matches;
     };
-    window.addEventListener("scroll", invalidate, { passive: true });
-    window.addEventListener("resize", invalidate, { passive: true });
+    mq.addEventListener("change", onMq);
+
+    const markDirty = () => {
+      rectDirtyRef.current = true;
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(markDirty) : null;
+    if (cardRef.current) ro?.observe(cardRef.current);
+
+    window.addEventListener("scroll", markDirty, { passive: true });
+    window.addEventListener("resize", markDirty, { passive: true });
+    const timers = ringTimersRef.current;
     return () => {
-      window.removeEventListener("scroll", invalidate);
-      window.removeEventListener("resize", invalidate);
+      mq.removeEventListener("change", onMq);
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      ro?.disconnect();
+      window.removeEventListener("scroll", markDirty);
+      window.removeEventListener("resize", markDirty);
+      timers.forEach((id) => window.clearTimeout(id));
+      timers.clear();
     };
   }, []);
 
-  const onMove = (e: RPointerEvent<HTMLDivElement>) => {
-    if (e.pointerType === "touch") return;
-    const r = rectRef.current || e.currentTarget.getBoundingClientRect();
-    rectRef.current = r;
-    const px = (e.clientX - r.left) / r.width;
-    const py = (e.clientY - r.top) / r.height;
+  const flushMove = () => {
+    rafRef.current = 0;
+    const pos = pendingMoveRef.current;
+    const card = cardRef.current;
+    if (!pos || !card) return;
+    if (rectDirtyRef.current || !rectRef.current) {
+      rectRef.current = card.getBoundingClientRect();
+      rectDirtyRef.current = false;
+    }
+    const r = rectRef.current;
+    if (!r || r.width <= 0 || r.height <= 0) return;
+
+    const px = (pos.x - r.left) / r.width;
+    const py = (pos.y - r.top) / r.height;
     const gx = `${(px * 100).toFixed(1)}%`;
     const gy = `${(py * 100).toFixed(1)}%`;
     if (borderRef.current) {
@@ -65,20 +94,40 @@ export function GravitationalCard({ children, className = "", tilt = 5, shockwav
       rx.set((0.5 - py) * 2 * tilt);
     }
   };
+
+  const onMove = (e: RPointerEvent<HTMLDivElement>) => {
+    if (e.pointerType === "touch" || isCoarseRef.current) return;
+    pendingMoveRef.current = { x: e.clientX, y: e.clientY };
+    if (!rafRef.current) {
+      rafRef.current = window.requestAnimationFrame(flushMove);
+    }
+  };
   const onLeave = () => {
+    pendingMoveRef.current = null;
+    if (rafRef.current) {
+      window.cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
     setHover(false);
-    rectRef.current = null;
+    rectDirtyRef.current = true;
     rx.set(0);
     ry.set(0);
   };
   const onDown = (e: RPointerEvent<HTMLDivElement>) => {
     if (!shockwave || reduce) return;
     if (e.target instanceof Element && e.target.closest(INTERACTIVE)) return;
-    const r = rectRef.current || e.currentTarget.getBoundingClientRect();
-    rectRef.current = r;
+    if (rectDirtyRef.current || !rectRef.current) {
+      rectRef.current = e.currentTarget.getBoundingClientRect();
+      rectDirtyRef.current = false;
+    }
+    const r = rectRef.current;
     const id = performance.now();
     setRings((p) => [...p, { id, x: e.clientX - r.left, y: e.clientY - r.top }]);
-    window.setTimeout(() => setRings((p) => p.filter((q) => q.id !== id)), 420);
+    const tid = window.setTimeout(() => {
+      ringTimersRef.current.delete(tid);
+      setRings((p) => p.filter((q) => q.id !== id));
+    }, 420);
+    ringTimersRef.current.add(tid);
   };
 
   return (
@@ -87,7 +136,7 @@ export function GravitationalCard({ children, className = "", tilt = 5, shockwav
       {...(rest as object)}
       onPointerEnter={() => {
         setHover(true);
-        if (cardRef.current) rectRef.current = cardRef.current.getBoundingClientRect();
+        rectDirtyRef.current = true;
       }}
       onPointerMove={onMove}
       onPointerLeave={onLeave}

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
 import { motion, AnimatePresence } from 'framer-motion';
 import {
@@ -25,7 +25,7 @@ type ClientPlatform = 'mac-arm' | 'mac-intel' | 'windows' | 'linux';
 
 const SPRING_SNAPPY = { type: 'spring' as const, stiffness: 350, damping: 28, mass: 0.6 };
 
-export function LandingHero({ t }: Props) {
+export const LandingHero = React.memo(function LandingHero({ t }: Props) {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
 
@@ -35,15 +35,17 @@ export function LandingHero({ t }: Props) {
   const dropdownContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
-    setMounted(true);
     const ua = window.navigator.userAgent.toLowerCase();
-    if (ua.includes('mac')) {
-      setPlatform('mac-arm');
-    } else if (ua.includes('linux')) {
-      setPlatform('linux');
-    } else {
-      setPlatform('windows');
-    }
+    const detected: ClientPlatform = ua.includes('mac')
+      ? 'mac-arm'
+      : ua.includes('linux')
+        ? 'linux'
+        : 'windows';
+    const id = window.requestAnimationFrame(() => {
+      setPlatform(detected);
+      setMounted(true);
+    });
+    return () => window.cancelAnimationFrame(id);
   }, []);
 
   // Close OS dropdown on outside click or Escape
@@ -107,28 +109,31 @@ export function LandingHero({ t }: Props) {
   const cleanBadge = t.hero.badge.replace(/^[●•]\s*/, '');
   const cleanLaunchLabel = t.ctaLaunch.replace(/\s*→\s*$/, '');
 
-  const metrics = [
-    {
-      val: t.hero.proofCounters.metric1Value,
-      label: t.hero.proofCounters.metric1Label,
-      sub: t.hero.proofCounters.metric1Sub,
-    },
-    {
-      val: t.hero.proofCounters.metric2Value,
-      label: t.hero.proofCounters.metric2Label,
-      sub: t.hero.proofCounters.metric2Sub,
-    },
-    {
-      val: t.hero.proofCounters.metric3Value,
-      label: t.hero.proofCounters.metric3Label,
-      sub: t.hero.proofCounters.metric3Sub,
-    },
-    {
-      val: t.hero.proofCounters.metric4Value,
-      label: t.hero.proofCounters.metric4Label,
-      sub: t.hero.proofCounters.metric4Sub,
-    },
-  ];
+  const metrics = useMemo(
+    () => [
+      {
+        val: t.hero.proofCounters.metric1Value,
+        label: t.hero.proofCounters.metric1Label,
+        sub: t.hero.proofCounters.metric1Sub,
+      },
+      {
+        val: t.hero.proofCounters.metric2Value,
+        label: t.hero.proofCounters.metric2Label,
+        sub: t.hero.proofCounters.metric2Sub,
+      },
+      {
+        val: t.hero.proofCounters.metric3Value,
+        label: t.hero.proofCounters.metric3Label,
+        sub: t.hero.proofCounters.metric3Sub,
+      },
+      {
+        val: t.hero.proofCounters.metric4Value,
+        label: t.hero.proofCounters.metric4Label,
+        sub: t.hero.proofCounters.metric4Sub,
+      },
+    ],
+    [t.hero.proofCounters]
+  );
 
   return (
     <section className="relative pt-14 sm:pt-20 pb-16 sm:pb-24 px-4 sm:px-6 overflow-x-clip">
@@ -302,4 +307,4 @@ export function LandingHero({ t }: Props) {
       </div>
     </section>
   );
-}
+});

@@ -17,7 +17,7 @@ import { GhostDetectiveLogo } from '@/components/ui/GhostDetectiveLogo';
 import { LangDropdown } from '@/components/ui/LangDropdown';
 import { MonochromeStripesCanvas } from '@/components/ui/MonochromeStripesCanvas';
 import { useLocale } from '@/contexts/LocaleContext';
-import { getAuthTranslations } from '@/lib/authI18n';
+import { AUTH_EN_TRANSLATIONS, type AuthLoginTranslations } from '@/lib/authEn';
 import {
   sanitizeRelativePath,
   sanitizeDesktopRedirectUri,
@@ -90,7 +90,21 @@ async function fetchDesktopExchangeCode(): Promise<string | null> {
 export default function LoginPage() {
   const router = useRouter();
   const { locale } = useLocale();
-  const t = getAuthTranslations(locale).login;
+  const [t, setT] = useState<AuthLoginTranslations>(AUTH_EN_TRANSLATIONS.login);
+
+  useEffect(() => {
+    if (locale === 'en') {
+      setT(AUTH_EN_TRANSLATIONS.login);
+      return;
+    }
+    let cancelled = false;
+    void import('@/lib/authI18n').then((m) => {
+      if (!cancelled) setT(m.getAuthTranslations(locale).login);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [locale]);
   const isUa = locale === 'ua';
   const isPl = locale === 'pl';
 

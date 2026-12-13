@@ -24,32 +24,112 @@ import {
 const SPECULATIVE_DEBOUNCE_MS = 280;
 const SPECULATIVE_CACHE_TTL_MS = 20000;
 const STREAM_UI_BATCH_MS = 50;
+const MAX_INTERVIEW_QAS = 80;
+const MAX_CHUNK_LRU = 64;
+const MAX_STRIP_LRU = 128;
+
+const IGNORE_TAG_RE = /<<<\s*IGNORE\s*>>>/i;
+const IGNORE_LEADING_PARTIAL_RE = /^\s*<<<\s*IGNORE\b/i;
+const CTRL_META_RE = /<<<\s*META:[^>]*>>>/gi;
+const CTRL_PHASE_RE = /<<<\s*PHASE[-_]?[1-4](?:\s*:\s*[A-Za-z0-9_\- ]*)?\s*>>>/gi;
+const CTRL_END_RE = /<<<\s*END\s*>>>/gi;
+const CTRL_DONE_RE = /\[DONE\]/gi;
+const CTRL_GENERIC_TAG_RE = /<<<[^>\n]{1,120}>>>/g;
+const CTRL_TRAILING_OPEN_LT_RE = /(?:\r?\n|\s)*<{3,}[^>\n]*>{0,2}$/;
+const CTRL_TRAILING_PARTIAL_KW_RE =
+  /(?:\r?\n|\s)*<{1,2}\s*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)?$/i;
+const CTRL_TRAILING_DONE_RE = /(?:\r?\n|\s)*\[(?:D(?:O(?:N(?:E\]?)?)?)?)?$/i;
+const CTRL_TRAILING_GT_RE = /(?:\r?\n|\s)*>{3,}\s*$/g;
+
+const CHUNK_TAIL_LT_RE = /(?:\r?\n|\s)*<{3,}[^>\n]*>{0,2}$/;
+const CHUNK_NORM_P1_RE = /<<<\s*PHASE[-_]?1\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi;
+const CHUNK_NORM_P2_RE = /<<<\s*PHASE[-_]?2\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi;
+const CHUNK_NORM_P3_RE = /<<<\s*PHASE[-_]?3\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi;
+const CHUNK_NORM_P4_RE = /<<<\s*PHASE[-_]?4\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi;
+const HAS_PHASE_TAG_RE = /<<<\s*PHASE/i;
+
+const QUESTION_TRIGGERS = [
+  'як', 'чому', 'що', 'коли', 'де', 'який', 'яка', 'які', 'яке', 'чим', 'для чого', 'навіщо', 'хто', 'скільки',
+  'чи можна', 'чи варто', 'чи треба', 'чи маєте', 'чи знаєте', 'чи працювали', 'чи стикалися', 'чи доводилося', 'чи використовували',
+  'розкажіть', 'розкажи', 'поясніть', 'поясни', 'опишіть', 'опиши', 'наведіть', 'наведи', 'підкажіть', 'скажіть', 'поділіться',
+  'різниця', 'відрізняється', 'як би ви', 'як би ти', 'який досвід', 'досвід з', 'досвід роботи', 'архітектур', 'патерн', 'проблем', 'стек',
+  'мінуси', 'плюси', 'напиши код', 'напишіть код',
+  'как', 'почему', 'что такое', 'что', 'когда', 'где', 'какой', 'какая', 'какие', 'чем', 'зачем', 'для чего', 'кто', 'сколько',
+  'можно ли', 'стоит ли', 'нужно ли', 'сталкивались ли', 'доводилось ли', 'использовали ли', 'знаете ли', 'был ли опыт',
+  'расскажите', 'расскажи', 'объясните', 'объясни', 'опишите', 'опиши', 'приведите', 'приведи', 'подскажите', 'скажите', 'поделитесь',
+  'в чем разница', 'в чём разница', 'чем отличается', 'как бы вы', 'как бы ты', 'какой опыт', 'опыт работы', 'минусы', 'плюсы',
+  'how', 'why', 'what', 'when', 'where', 'which', 'who',
+  'can you', 'could you', 'would you', 'do you', 'did you', 'have you',
+  'tell me', 'tell us', 'explain', 'describe', 'difference', 'compare',
+  'experience with', 'architecture', 'under the hood', 'best practice',
+  'write code', 'show code', 'implement', 'trade-off', 'tradeoffs', 'pros', 'cons', 'scale',
+];
+
+const ANSWER_OPENERS = [
+  'я думаю', 'я вважаю', 'у моєму проєкті', 'я використовував', 'на мою думку',
+  'у мене був досвід', 'я робив', 'ми робили', 'я налаштовував', 'я писав', 'так, звісно',
+  'i think', 'in my project', 'i used', 'in my experience', 'i have worked',
+  'i would say', 'as far as i know', 'i built', 'we built', 'yes, exactly',
+  'в моем проекте', 'я использовал', 'по моему мнению', 'я считаю', 'мы делали',
+];
+
+const stripControlCache = new Map<string, string>();
+const parsedChunkCache = new Map<string, ParsedCopilotStreamChunk>();
+
+function hookLruGet<V>(cache: Map<string, V>, key: string): V | undefined {
+  const val = cache.get(key);
+  if (val !== undefined) {
+    cache.delete(key);
+    cache.set(key, val);
+  }
+  return val;
+}
+
+function hookLruSet<V>(cache: Map<string, V>, key: string, val: V, limit: number): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= limit) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, val);
+}
 
 export function isIgnoreControlResponse(raw: string, isFinal = false): boolean {
   if (!raw) return false;
-  if (/<<<\s*IGNORE\s*>>>/i.test(raw)) return true;
-  if (isFinal && /^\s*<<<\s*IGNORE\b/i.test(raw)) return true;
+  if (IGNORE_TAG_RE.test(raw)) return true;
+  if (isFinal && IGNORE_LEADING_PARTIAL_RE.test(raw)) return true;
   return false;
 }
 
 export function stripControlTagsAndPartialDelimiters(text: string): string {
   if (!text) return '';
-  return text
-    .replace(/<<<\s*META:[^>]*>>>/gi, '')
-    .replace(/<<<\s*PHASE[-_]?[1-4](?:\s*:\s*[A-Za-z0-9_\- ]*)?\s*>>>/gi, '')
-    .replace(/<<<\s*IGNORE\s*>>>/gi, '')
-    .replace(/<<<\s*END\s*>>>/gi, '')
-    .replace(/\[DONE\]/gi, '')
-    .replace(/<<<[^>\n]{1,120}>>>/g, '')
+  if (!text.includes('<') && !text.includes('>') && !text.includes('[')) {
+    return text.trim();
+  }
+  if (text.length <= 16384) {
+    const cached = hookLruGet(stripControlCache, text);
+    if (cached !== undefined) return cached;
+  }
+
+  const cleaned = text
+    .replace(CTRL_META_RE, '')
+    .replace(CTRL_PHASE_RE, '')
+    .replace(IGNORE_TAG_RE.source ? /<<<\s*IGNORE\s*>>>/gi : IGNORE_TAG_RE, '')
+    .replace(CTRL_END_RE, '')
+    .replace(CTRL_DONE_RE, '')
+    .replace(CTRL_GENERIC_TAG_RE, '')
     // Strip trailing partial control-tag prefixes (including '/' in domains like Data/ML | Lead/Staff)
-    .replace(/(?:\r?\n|\s)*<{3,}[^>\n]*>{0,2}$/, '')
-    .replace(
-      /(?:\r?\n|\s)*<{1,2}\s*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)?$/i,
-      ''
-    )
-    .replace(/(?:\r?\n|\s)*\[(?:D(?:O(?:N(?:E\]?)?)?)?)?$/i, '')
-    .replace(/(?:\r?\n|\s)*>{3,}\s*$/g, '')
+    .replace(CTRL_TRAILING_OPEN_LT_RE, '')
+    .replace(CTRL_TRAILING_PARTIAL_KW_RE, '')
+    .replace(CTRL_TRAILING_DONE_RE, '')
+    .replace(CTRL_TRAILING_GT_RE, '')
     .trim();
+
+  if (text.length <= 16384) {
+    hookLruSet(stripControlCache, text, cleaned, MAX_STRIP_LRU);
+  }
+  return cleaned;
 }
 
 export interface ParsedCopilotStreamChunk {
@@ -78,8 +158,14 @@ export function parseCopilotStreamChunk(
     };
   }
 
+  const cacheKey = raw.length <= 20480 ? `${isFinal ? '1' : '0'}\0${raw}` : '';
+  if (cacheKey) {
+    const cached = hookLruGet(parsedChunkCache, cacheKey);
+    if (cached !== undefined) return cached;
+  }
+
   if (isIgnoreControlResponse(raw, isFinal)) {
-    return {
+    const ignoredRes: ParsedCopilotStreamChunk = {
       ignored: true,
       hasVisibleContent: false,
       meta: undefined,
@@ -88,19 +174,20 @@ export function parseCopilotStreamChunk(
       deepDive: '',
       followUpTrap: undefined,
     };
+    if (cacheKey) hookLruSet(parsedChunkCache, cacheKey, ignoredRes, MAX_CHUNK_LRU);
+    return ignoredRes;
   }
 
   // Strip trailing unclosed control-tag prefixes before structured parsing so partial tags never leak into hook/pillars
-  const rawForParser = raw
-    .replace(/(?:\r?\n|\s)*<{3,}[^>\n]*>{0,2}$/, '')
-    .replace(
-      /(?:\r?\n|\s)*<{1,2}\s*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)?$/i,
-      ''
-    )
-    .replace(/<<<\s*PHASE[-_]?1\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_1:HOOK>>>')
-    .replace(/<<<\s*PHASE[-_]?2\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_2:PILLARS>>>')
-    .replace(/<<<\s*PHASE[-_]?3\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_3:DEEP_DIVE>>>')
-    .replace(/<<<\s*PHASE[-_]?4\s*:?\s*[A-Za-z0-9_\- ]*>>>/gi, '<<<PHASE_4:TRAP>>>');
+  const rawForParser = raw.includes('<')
+    ? raw
+        .replace(CHUNK_TAIL_LT_RE, '')
+        .replace(CTRL_TRAILING_PARTIAL_KW_RE, '')
+        .replace(CHUNK_NORM_P1_RE, '<<<PHASE_1:HOOK>>>')
+        .replace(CHUNK_NORM_P2_RE, '<<<PHASE_2:PILLARS>>>')
+        .replace(CHUNK_NORM_P3_RE, '<<<PHASE_3:DEEP_DIVE>>>')
+        .replace(CHUNK_NORM_P4_RE, '<<<PHASE_4:TRAP>>>')
+    : raw;
 
   const structured = parseStructuredGhostboardOutput(rawForParser);
   let hook = stripControlTagsAndPartialDelimiters(structured.hook);
@@ -115,7 +202,7 @@ export function parseCopilotStreamChunk(
       }
     : undefined;
 
-  if (!hook && !raw.trimStart().startsWith('<') && !/<<<\s*PHASE/i.test(raw)) {
+  if (!hook && !raw.trimStart().startsWith('<') && !HAS_PHASE_TAG_RE.test(raw)) {
     hook = stripControlTagsAndPartialDelimiters(raw);
   }
 
@@ -126,7 +213,7 @@ export function parseCopilotStreamChunk(
       (followUpTrap && (followUpTrap.question || followUpTrap.answer))
   );
 
-  return {
+  const parsedResult: ParsedCopilotStreamChunk = {
     ignored: false,
     hasVisibleContent,
     meta: structured.meta,
@@ -138,6 +225,8 @@ export function parseCopilotStreamChunk(
         ? followUpTrap
         : undefined,
   };
+  if (cacheKey) hookLruSet(parsedChunkCache, cacheKey, parsedResult, MAX_CHUNK_LRU);
+  return parsedResult;
 }
 
 export interface StreamUiBatcher {
@@ -219,23 +308,25 @@ async function consumeDualStreamSSE(
       if (done) break;
 
       buffer += decoder.decode(value, { stream: true });
-      const lines = buffer.split('\n');
-      buffer = lines.pop() || '';
+      let lineStart = 0;
+      let nlIdx: number;
 
-      for (const line of lines) {
-        const trimmed = line.trim();
+      while ((nlIdx = buffer.indexOf('\n', lineStart)) !== -1) {
+        const trimmed = buffer.slice(lineStart, nlIdx).trim();
+        lineStart = nlIdx + 1;
+
         if (!trimmed) {
           currentEvent = 'chunk';
           continue;
         }
 
         if (trimmed.startsWith('event:')) {
-          currentEvent = trimmed.replace(/^event:\s*/, '').trim();
+          currentEvent = trimmed.slice(6).trim();
           continue;
         }
 
         if (trimmed.startsWith('data:')) {
-          const jsonStr = trimmed.replace(/^data:\s*/, '').trim();
+          const jsonStr = trimmed.slice(5).trim();
           if (jsonStr === '[DONE]') continue;
 
           let parsed: Record<string, unknown>;
@@ -259,6 +350,10 @@ async function consumeDualStreamSSE(
             throw new Error(typeof parsed.message === 'string' ? parsed.message : 'Stream error');
           }
         }
+      }
+
+      if (lineStart > 0) {
+        buffer = lineStart < buffer.length ? buffer.slice(lineStart) : '';
       }
     }
   } finally {
@@ -417,6 +512,7 @@ interface UseCopilotAIOptions {
   isFrozenRef: React.MutableRefObject<boolean>;
   sessionModeRef: React.MutableRefObject<'interview' | 'meeting'>;
   sessionDuration: number;
+  sessionDurationRef?: React.MutableRefObject<number>;
   listenModeRef?: React.MutableRefObject<ListenIsolationMode>;
   micStreamRef?: React.MutableRefObject<MediaStream | null>;
   userPlanRef?: React.MutableRefObject<'free' | 'pro' | 'lifetime' | string>;
@@ -432,6 +528,7 @@ export function useCopilotAI({
   isFrozenRef,
   sessionModeRef,
   sessionDuration,
+  sessionDurationRef: externalDurationRef,
   listenModeRef,
   micStreamRef,
   userPlanRef,
@@ -464,8 +561,11 @@ export function useCopilotAI({
   const lastQATextRef = useRef<string>('');
   const [pendingNewCount, setPendingNewCount] = useState<number>(0);
   const pendingNewCountRef = useRef<number>(0);
-  const sessionDurationRef = useRef<number>(sessionDuration);
-  sessionDurationRef.current = sessionDuration;
+  const internalDurationRef = useRef<number>(sessionDuration);
+  if (!externalDurationRef) {
+    internalDurationRef.current = sessionDuration;
+  }
+  const sessionDurationRef = externalDurationRef || internalDurationRef;
 
   const [speculativeHitMap, setSpeculativeHitMap] = useState<Record<string, boolean>>({});
   const [patchingSlotMap, setPatchingSlotMap] = useState<Record<string, PatchTargetSlot>>({});
@@ -721,7 +821,7 @@ export function useCopilotAI({
     [buildRecentHistory, candidateProfileRef, isConciseRef, outputLanguageRef, userPlanRef]
   );
 
-  const processAggregatedQuestion = async (
+  const runAggregatedQuestion = async (
     overrideText?: string,
     isManualEnter?: boolean,
     sourceMessageId?: string
@@ -739,36 +839,13 @@ export function useCopilotAI({
       return;
     }
 
-    const questionTriggers = [
-      'як', 'чому', 'що', 'коли', 'де', 'який', 'яка', 'які', 'яке', 'чим', 'для чого', 'навіщо', 'хто', 'скільки',
-      'чи можна', 'чи варто', 'чи треба', 'чи маєте', 'чи знаєте', 'чи працювали', 'чи стикалися', 'чи доводилося', 'чи використовували',
-      'розкажіть', 'розкажи', 'поясніть', 'поясни', 'опишіть', 'опиши', 'наведіть', 'наведи', 'підкажіть', 'скажіть', 'поділіться',
-      'різниця', 'відрізняється', 'як би ви', 'як би ти', 'який досвід', 'досвід з', 'досвід роботи', 'архітектур', 'патерн', 'проблем', 'стек',
-      'мінуси', 'плюси', 'напиши код', 'напишіть код',
-      'как', 'почему', 'что такое', 'что', 'когда', 'где', 'какой', 'какая', 'какие', 'чем', 'зачем', 'для чего', 'кто', 'сколько',
-      'можно ли', 'стоит ли', 'нужно ли', 'сталкивались ли', 'доводилось ли', 'использовали ли', 'знаете ли', 'был ли опыт',
-      'расскажите', 'расскажи', 'объясните', 'объясни', 'опишите', 'опиши', 'приведите', 'приведи', 'подскажите', 'скажите', 'поделитесь',
-      'в чем разница', 'в чём разница', 'чем отличается', 'как бы вы', 'как бы ты', 'какой опыт', 'опыт работы', 'минусы', 'плюсы',
-      'how', 'why', 'what', 'when', 'where', 'which', 'who',
-      'can you', 'could you', 'would you', 'do you', 'did you', 'have you',
-      'tell me', 'tell us', 'explain', 'describe', 'difference', 'compare',
-      'experience with', 'architecture', 'under the hood', 'best practice',
-      'write code', 'show code', 'implement', 'trade-off', 'tradeoffs', 'pros', 'cons', 'scale'
-    ];
-
     const hasQuestionSign = cleanText.includes('?');
     const wordCount = cleanText.split(/\s+/).filter(Boolean).length;
-    const hasTriggerWord = questionTriggers.some((t) => lower.includes(t));
+    const hasTriggerWord = QUESTION_TRIGGERS.some((t) => lower.includes(t));
     const hasTechTerm = hasTechnicalKeyword(cleanText);
 
-    const answerOpeners = [
-      'я думаю', 'я вважаю', 'у моєму проєкті', 'я використовував', 'на мою думку',
-      'у мене був досвід', 'я робив', 'ми робили', 'я налаштовував', 'я писав', 'так, звісно',
-      'i think', 'in my project', 'i used', 'in my experience', 'i have worked',
-      'i would say', 'as far as i know', 'i built', 'we built', 'yes, exactly',
-      'в моем проекте', 'я использовал', 'по моему мнению', 'я считаю', 'мы делали'
-    ];
-    const isAnswerDeclaration = !hasQuestionSign && answerOpeners.some((op) => lower.startsWith(op) || lower.includes(op));
+    const isAnswerDeclaration =
+      !hasQuestionSign && ANSWER_OPENERS.some((op) => lower.startsWith(op) || lower.includes(op));
     if (isAnswerDeclaration && !overrideText && !isManualEnter) return;
 
     const isQuestionPrompt = isManualEnter || overrideText || (hasQuestionSign && wordCount >= 1) || (hasTriggerWord && wordCount >= 2) || (hasTechTerm && wordCount >= 2);
@@ -904,10 +981,12 @@ export function useCopilotAI({
     const commitOrUpdateQA = (item: InterviewQAItem) => {
       if (!qaCommitted) {
         qaCommitted = true;
-        setInterviewQAs((prev) => [
-          item,
-          ...(replacedPrematureId ? prev.filter((q) => q.id !== replacedPrematureId) : prev),
-        ]);
+        setInterviewQAs((prev) =>
+          [
+            item,
+            ...(replacedPrematureId ? prev.filter((q) => q.id !== replacedPrematureId) : prev),
+          ].slice(0, MAX_INTERVIEW_QAS)
+        );
         const isManualHistorical = Boolean(
           isManualEnter && sourceMessageId && (pinnedQAIdRef.current !== null || isFrozenRef.current)
         );
@@ -982,7 +1061,16 @@ export function useCopilotAI({
     };
 
     if (hasInitialSpec) {
-      setSpeculativeHitMap((prev) => ({ ...prev, [qaId]: true }));
+      setSpeculativeHitMap((prev) => {
+        const keys = Object.keys(prev);
+        if (keys.length >= 40) {
+          const next: Record<string, boolean> = {};
+          for (const k of keys.slice(-24)) next[k] = prev[k];
+          next[qaId] = true;
+          return next;
+        }
+        return { ...prev, [qaId]: true };
+      });
       commitOrUpdateQA(initialQA);
     }
 
@@ -1027,6 +1115,7 @@ export function useCopilotAI({
       if (res.ok && res.body) {
         let ignoredByGuardrail = false;
         let hasFlushedFirstVisible = hasInitialSpec;
+        let lastFlushFingerprint = '';
 
         const flushStreamState = () => {
           if (streamController.signal.aborted || mainStreamAbortRef.current !== streamController) {
@@ -1059,6 +1148,12 @@ export function useCopilotAI({
           const resolvedPillars = mergedSlots ? mergedSlots.pillars : parsed.pillars;
           const resolvedDeepDive = mergedSlots ? mergedSlots.deepDive : parsed.deepDive;
           const resolvedTrap = mergedSlots ? mergedSlots.followUpTrap : parsed.followUpTrap;
+
+          const fingerprint = `${resolvedHook}\0${resolvedPillars.join('\x01')}\0${resolvedDeepDive}\0${resolvedTrap?.question ?? ''}\0${resolvedTrap?.answer ?? ''}\0${parsed.meta?.raw ?? ''}`;
+          if (fingerprint === lastFlushFingerprint) {
+            return;
+          }
+          lastFlushFingerprint = fingerprint;
 
           const updatedQA: InterviewQAItem = {
             id: qaId,
@@ -1309,15 +1404,20 @@ export function useCopilotAI({
           }
           followUpRetryTimerRef.current = setTimeout(() => {
             followUpRetryTimerRef.current = null;
-            void processAggregatedQuestion();
+            void processAggregatedQuestionRef.current();
           }, 500);
         }
       }
     }
   };
 
-  const processAggregatedQuestionRef = useRef(processAggregatedQuestion);
-  processAggregatedQuestionRef.current = processAggregatedQuestion;
+  const processAggregatedQuestionRef = useRef(runAggregatedQuestion);
+  processAggregatedQuestionRef.current = runAggregatedQuestion;
+  const processAggregatedQuestion = useCallback(
+    (overrideText?: string, isManualEnter?: boolean, sourceMessageId?: string) =>
+      processAggregatedQuestionRef.current(overrideText, isManualEnter, sourceMessageId),
+    []
+  );
 
   const handleIncomingTranscript = useCallback((
     text: string,
@@ -1569,7 +1669,7 @@ export function useCopilotAI({
     processAggregatedQuestionRef.current(combinedText, true);
   }, [outputLanguageRef]);
 
-  const handleRefineQA = async (
+  const runRefineQA = async (
     qaId: string,
     refinement: 'under_the_hood' | 'code' | 'shorter' | 're_angle' | 'simpler'
   ) => {
@@ -1660,6 +1760,7 @@ export function useCopilotAI({
         let accumulatedText = '';
         let ignoredByGuardrail = false;
         let hasFlushedFirstRefine = false;
+        let lastRefineFingerprint = '';
 
         const flushRefineState = () => {
           if (isSuperseded()) return;
@@ -1681,6 +1782,12 @@ export function useCopilotAI({
           const resolvedHook = merged.hook;
           const resolvedPillars =
             merged.pillars.length > 0 ? merged.pillars : slotMode === 'full' ? existing.hints : [];
+
+          const fingerprint = `${resolvedHook}\0${resolvedPillars.join('\x01')}\0${merged.deepDive}\0${merged.followUpTrap?.question ?? ''}\0${merged.followUpTrap?.answer ?? ''}\0${parsed.meta?.raw ?? ''}`;
+          if (fingerprint === lastRefineFingerprint) {
+            return;
+          }
+          lastRefineFingerprint = fingerprint;
 
           const updatedQA: InterviewQAItem = {
             ...existing,
@@ -1851,6 +1958,14 @@ export function useCopilotAI({
       }
     }
   };
+
+  const handleRefineQARef = useRef(runRefineQA);
+  handleRefineQARef.current = runRefineQA;
+  const handleRefineQA = useCallback(
+    (qaId: string, refinement: 'under_the_hood' | 'code' | 'shorter' | 're_angle' | 'simpler') =>
+      handleRefineQARef.current(qaId, refinement),
+    []
+  );
 
   const togglePillarCompletion = useCallback((qaId: string, pillarIndex: number) => {
     setInterviewQAs((prev) =>

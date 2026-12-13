@@ -59,14 +59,16 @@ const BRIDGE_PHRASES: Record<string, string[]> = {
   ],
 };
 
+const MAX_DIALOGUE_MESSAGES = 200;
 
 export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   const router = useRouter();
   const { locale } = useLocale();
-  const hudT = getHudTranslations(locale).transcript;
-  const hudAnswer = getHudTranslations(locale).answer;
-  const hudToasts = getHudTranslations(locale).toasts;
-  const luxT = getLuxTranslations(locale);
+  const hudTranslations = useMemo(() => getHudTranslations(locale), [locale]);
+  const hudT = hudTranslations.transcript;
+  const hudAnswer = hudTranslations.answer;
+  const hudToasts = hudTranslations.toasts;
+  const luxT = useMemo(() => getLuxTranslations(locale), [locale]);
 
   // ── Document Picture-in-Picture Always-On-Top Window ──
   const { isSupported: isPiPSupported, isOpen: isPiPOpen, pipContainer, togglePiP, closePiP } = useDocumentPiP({
@@ -77,9 +79,11 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   const [isBridgeActive, setIsBridgeActive] = useState(false);
   const [bridgePhrase, setBridgePhrase] = useState('');
   const bridgeTimerRef = useRef<NodeJS.Timeout | null>(null);
+  const copyTimerRef = useRef<NodeJS.Timeout | null>(null);
 
   // ── Shared session state (same model as the Classic HUD) ──
   const [sessionDuration, setSessionDuration] = useState(0);
+  const liveSessionDurationRef = useRef<number>(0);
   const speechLanguageRef = useRef<string>('auto');
   const outputLanguageRef = useRef<string>('auto');
   const [aiLanguageMode, setAiLanguageMode] = useState<string>('auto');
@@ -183,6 +187,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     isFrozenRef,
     sessionModeRef,
     sessionDuration,
+    sessionDurationRef: liveSessionDurationRef,
     listenModeRef: listenIsolationRef,
     userPlanRef,
   });
@@ -222,7 +227,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
           }
           return prev;
         }
-        return [
+        const next = [
           ...prev,
           {
             id: msgId,
@@ -232,6 +237,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
             statusText,
           },
         ];
+        return next.length > MAX_DIALOGUE_MESSAGES ? next.slice(-MAX_DIALOGUE_MESSAGES) : next;
       });
     }
   }, [handleIncomingTranscript]);
@@ -258,7 +264,12 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     liveVolume,
     hasTabAudio,
     liveTranscript,
+    liveTranscriptRef,
     candidateLiveTranscript,
+    candidateLiveTranscriptRef,
+    subscribeLiveTranscripts,
+    sessionDurationRef: captureDurationRef,
+    subscribeSessionDuration,
     repickTabAudio,
     startCapture,
     stopCapture,
@@ -283,7 +294,26 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     setSessionDuration,
     candidateProfileRef,
     trackVolumeInState: isSoundCheckOpen || isAudioWizardOpen,
+    trackTranscriptInState: isSoundCheckOpen || isAudioWizardOpen,
+    trackDurationInState: false,
   });
+
+  useEffect(() => {
+    liveSessionDurationRef.current = captureDurationRef.current;
+    return subscribeSessionDuration(() => {
+      liveSessionDurationRef.current = captureDurationRef.current;
+    });
+  }, [captureDurationRef, subscribeSessionDuration]);
+
+  const getLiveTranscriptSnapshot = useCallback(() => liveTranscriptRef.current, [liveTranscriptRef]);
+  const getCandidateLiveTranscriptSnapshot = useCallback(
+    () => candidateLiveTranscriptRef.current,
+    [candidateLiveTranscriptRef]
+  );
+  const getSessionDurationSnapshot = useCallback(
+    () => captureDurationRef.current,
+    [captureDurationRef]
+  );
 
   listenIsolationRef.current = audioMode;
 
@@ -328,6 +358,7 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     hudBroadcastRef,
     sessionModeRef,
     sessionDuration,
+    sessionDurationRef: liveSessionDurationRef,
   });
 
   const handleToggleTriggerMode = useCallback(() => {
@@ -355,12 +386,12 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   }, [returnToLive]);
 
   const handleToggleTriggerModeRef = useRef(handleToggleTriggerMode);
-  const handleManualEnterTriggerRef = useRef(() => handleManualEnterTrigger(liveTranscript));
+  const handleManualEnterTriggerRef = useRef(() => handleManualEnterTrigger(liveTranscriptRef.current));
 
   useEffect(() => {
     handleToggleTriggerModeRef.current = handleToggleTriggerMode;
-    handleManualEnterTriggerRef.current = () => handleManualEnterTrigger(liveTranscript);
-  }, [handleToggleTriggerMode, handleManualEnterTrigger, liveTranscript]);
+    handleManualEnterTriggerRef.current = () => handleManualEnterTrigger(liveTranscriptRef.current);
+  }, [handleToggleTriggerMode, handleManualEnterTrigger, liveTranscriptRef]);
 
   const handleTriggerBridge = useCallback(() => {
     const outLang = outputLanguageRef.current;
@@ -937,13 +968,10 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     stopCapture,
   ]);
 
-  const sessionDurationRef = useRef(sessionDuration);
-  sessionDurationRef.current = sessionDuration;
-
   const handleStop = useCallback(() => {
     stopCapture();
     const currentQAs = interviewQAsRef.current;
-    const dur = sessionDurationRef.current;
+    const dur = liveSessionDurationRef.current;
     if (currentQAs.length > 0) {
       const title = `Interview ${new Date().toLocaleDateString()} (${candidateProfileRef.current.role || 'Senior Engineer'})`;
       const localId = `sess_${Date.now()}`;
@@ -1135,7 +1163,8 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         }
       });
       if (changed) {
-        return updated.sort((a, b) => a.timestamp - b.timestamp);
+        const sorted = updated.sort((a, b) => a.timestamp - b.timestamp);
+        return sorted.length > MAX_DIALOGUE_MESSAGES ? sorted.slice(-MAX_DIALOGUE_MESSAGES) : sorted;
       }
       return prev;
     });
@@ -1175,15 +1204,18 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
   const sampleStory = 'У нашій компанії ми розробляємо високонавантажений банкінг і зараз шукаємо senior інженера...';
 
   const handleSampleQuestionClick = useCallback(() => {
-    setDialogueMessages((prev) => [
-      ...prev,
-      {
-        id: `msg_sample_${Date.now()}`,
-        speaker: 'interviewer',
-        text: sampleQuestion,
-        timestamp: Date.now(),
-      },
-    ]);
+    setDialogueMessages((prev) => {
+      const next = [
+        ...prev,
+        {
+          id: `msg_sample_${Date.now()}`,
+          speaker: 'interviewer' as const,
+          text: sampleQuestion,
+          timestamp: Date.now(),
+        },
+      ];
+      return next.length > MAX_DIALOGUE_MESSAGES ? next.slice(-MAX_DIALOGUE_MESSAGES) : next;
+    });
     processAggregatedQuestion(sampleQuestion, true);
   }, [processAggregatedQuestion, sampleQuestion]);
 
@@ -1197,16 +1229,31 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
       navigator.clipboard.writeText(text);
       setCopiedId(id);
       toast.success(hudToasts.copied);
-      setTimeout(() => setCopiedId((p) => (p === id ? null : p)), 1500);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => {
+        copyTimerRef.current = null;
+        setCopiedId((p) => (p === id ? null : p));
+      }, 1500);
     },
     [hudToasts.copied]
   );
 
-  const cleanMainAnswer = activeQA
-    ? stripControlTagsAndPartialDelimiters(
-        cleanStreamText(activeQA.startHook || activeQA.quickAnswer || '')
-      ).trim()
-    : '';
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      if (bridgeTimerRef.current) clearTimeout(bridgeTimerRef.current);
+    };
+  }, []);
+
+  const cleanMainAnswer = useMemo(
+    () =>
+      activeQA
+        ? stripControlTagsAndPartialDelimiters(
+            cleanStreamText(activeQA.startHook || activeQA.quickAnswer || '')
+          ).trim()
+        : '',
+    [activeQA]
+  );
   const cleanedHints = useMemo(
     () =>
       (activeQA?.hints || [])
@@ -1214,9 +1261,150 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         .filter(Boolean),
     [activeQA?.hints]
   );
-  const cleanedDeepDive = activeQA?.codeSnippet
-    ? stripControlTagsAndPartialDelimiters(cleanStreamText(activeQA.codeSnippet)).trim()
-    : '';
+  const cleanedDeepDive = useMemo(
+    () =>
+      activeQA?.codeSnippet
+        ? stripControlTagsAndPartialDelimiters(cleanStreamText(activeQA.codeSnippet)).trim()
+        : '',
+    [activeQA?.codeSnippet]
+  );
+
+  // Stable callbacks & memoized prop bundles so React.memo HUD children never re-render needlessly
+  const handleToggleCode = useCallback(() => setIsCodeExpanded((p) => !p), []);
+  const handleRetryQuestion = useCallback((q: string) => processAggregatedQuestion(q, true), [processAggregatedQuestion]);
+  const handleOpenProfileModal = useCallback(() => setIsProfileOpen(true), []);
+  const handleOpenSoundModal = useCallback(() => setIsSoundCheckOpen(true), []);
+  const handleOpenHistoryModal = useCallback(() => setIsHistoryOpen(true), []);
+  const handleOpenCompanionModal = useCallback(() => setIsCompanionQROpen(true), []);
+  const handleOpenPaletteModal = useCallback(() => setIsPaletteOpen(true), []);
+  const handlePanicScreen = useCallback(() => setIsPanicHidden(true), []);
+  const handleToggleFocusMode = useCallback(() => setIsFullTeleprompter((v) => !v), []);
+  const handleToggleTriggerFromUi = useCallback(() => handleToggleTriggerModeRef.current(), []);
+  const handleToggleMicFromUi = useCallback(() => { void toggleCandidateMic(); }, [toggleCandidateMic]);
+  const handleExitHud = useCallback(() => {
+    if (isCapturingRef.current) handleStopRef.current();
+  }, [isCapturingRef]);
+  const handleStartFromUi = useCallback(() => {
+    handleStartCaptureRequestRef.current();
+  }, []);
+  const handleAnswerNowFromUi = useCallback(() => {
+    handleManualEnterTriggerRef.current();
+  }, []);
+  const handleRefineStage = useCallback(
+    (key: 'shorter' | 'simpler' | 'code' | 're_angle') => {
+      if (key === 'code') setIsCodeExpanded(true);
+      const curId = activeQAIdRef.current || interviewQAsRef.current[0]?.id;
+      if (curId) handleRefineQA(curId, key);
+    },
+    [activeQAIdRef, handleRefineQA]
+  );
+
+  const answerContent = useMemo(
+    () =>
+      activeQA
+        ? {
+            mainAnswer: cleanMainAnswer,
+            hints: cleanedHints,
+            deepDive: cleanedDeepDive,
+            isBilingual: isBilingualOutput,
+            isCodeExpanded,
+            onToggleCode: handleToggleCode,
+            copiedId,
+            translationLabel: luxT.translation,
+            onCopy: handleCopy,
+            onTogglePillar: togglePillarCompletion,
+            onExplainLine: handleExplainLine,
+            onRetry: handleRetryQuestion,
+          }
+        : null,
+    [
+      activeQA,
+      cleanMainAnswer,
+      cleanedDeepDive,
+      cleanedHints,
+      copiedId,
+      handleCopy,
+      handleExplainLine,
+      handleRetryQuestion,
+      handleToggleCode,
+      isBilingualOutput,
+      isCodeExpanded,
+      luxT.translation,
+      togglePillarCompletion,
+    ]
+  );
+
+  const hudSettings = useMemo(
+    () => ({
+      level: candidateProfile?.level || 'senior',
+      role: candidateProfile?.role || '',
+      aiLanguageMode,
+      onChangeLanguage: handleAiLanguageChange,
+      hudOpacity,
+      onChangeOpacity: setHudOpacity,
+      fontSize,
+      onChangeFontSize: setFontSize,
+      isAnalyzingScreenshot,
+      onScreenshot: handleTriggerScreenshot,
+      onOpenProfile: handleOpenProfileModal,
+      onOpenSound: handleOpenSoundModal,
+      onOpenHistory: handleOpenHistoryModal,
+      onOpenCompanion: handleOpenCompanionModal,
+      onPanic: handlePanicScreen,
+    }),
+    [
+      aiLanguageMode,
+      candidateProfile?.level,
+      candidateProfile?.role,
+      fontSize,
+      handleAiLanguageChange,
+      handleOpenCompanionModal,
+      handleOpenHistoryModal,
+      handleOpenProfileModal,
+      handleOpenSoundModal,
+      handlePanicScreen,
+      handleTriggerScreenshot,
+      hudOpacity,
+      isAnalyzingScreenshot,
+    ]
+  );
+
+  const stageBridge = useMemo(
+    () => ({ active: isBridgeActive, phrase: bridgePhrase }),
+    [isBridgeActive, bridgePhrase]
+  );
+  const stagePip = useMemo(
+    () => ({ supported: isPiPSupported, open: isPiPOpen, toggle: togglePiP }),
+    [isPiPSupported, isPiPOpen, togglePiP]
+  );
+
+  const hasResume = Boolean(candidateProfile?.cvContext);
+  const needsTabAudio = !hasTabAudio && audioSource === 'tab';
+
+  const launchpadNode = useMemo(
+    () => (
+      <Launchpad
+        hasResume={hasResume}
+        role={candidateProfile?.role || ''}
+        audioSource={audioSource}
+        onProfile={handleOpenProfileModal}
+        onSound={handleOpenSoundModal}
+        onStart={handleStartFromUi}
+        onDemoQuestion={handleSampleQuestionClick}
+        onDemoMonologue={handleSampleStoryClick}
+      />
+    ),
+    [
+      audioSource,
+      candidateProfile?.role,
+      handleOpenProfileModal,
+      handleOpenSoundModal,
+      handleSampleQuestionClick,
+      handleSampleStoryClick,
+      handleStartFromUi,
+      hasResume,
+    ]
+  );
 
   if (isAuthChecking) {
     return (
@@ -1267,25 +1455,6 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
     );
   }
 
-  const hasResume = Boolean(candidateProfile?.cvContext);
-  const needsTabAudio = !hasTabAudio && audioSource === 'tab';
-  const answerContent = activeQA
-    ? {
-        mainAnswer: cleanMainAnswer,
-        hints: cleanedHints,
-        deepDive: cleanedDeepDive,
-        isBilingual: isBilingualOutput,
-        isCodeExpanded,
-        onToggleCode: () => setIsCodeExpanded((p) => !p),
-        copiedId,
-        translationLabel: luxT.translation,
-        onCopy: handleCopy,
-        onTogglePillar: togglePillarCompletion,
-        onExplainLine: handleExplainLine,
-        onRetry: (q: string) => processAggregatedQuestion(q, true),
-      }
-    : null;
-
   return (
     <SubpageStripesContainer
       pattern="blueprint"
@@ -1299,39 +1468,23 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
           isFrozen={isFrozen}
           pendingNewCount={pendingNewCount}
           sessionDuration={sessionDuration}
+          subscribeSessionDuration={subscribeSessionDuration}
+          getSessionDuration={getSessionDurationSnapshot}
           audioSource={audioSource}
           onChangeSource={setAudioSource}
           audioMode={audioMode}
-          onToggleCandidateMic={() => void toggleCandidateMic()}
+          onToggleCandidateMic={handleToggleMicFromUi}
           triggerMode={triggerMode}
-          onToggleTrigger={() => handleToggleTriggerModeRef.current()}
+          onToggleTrigger={handleToggleTriggerFromUi}
           isFocus={isFullTeleprompter}
-          onToggleFocus={() => setIsFullTeleprompter((v) => !v)}
-          onOpenPalette={() => setIsPaletteOpen(true)}
+          onToggleFocus={handleToggleFocusMode}
+          onOpenPalette={handleOpenPaletteModal}
           role={candidateProfile?.role || ''}
-          onOpenProfile={() => setIsProfileOpen(true)}
-          onExit={() => {
-            if (isCapturing) handleStop();
-          }}
+          onOpenProfile={handleOpenProfileModal}
+          onExit={handleExitHud}
           vuRef={vuMeterRef}
           ttftMs={activeQA?.ttftMs}
-          settings={{
-            level: candidateProfile?.level || 'senior',
-            role: candidateProfile?.role || '',
-            aiLanguageMode,
-            onChangeLanguage: handleAiLanguageChange,
-            hudOpacity,
-            onChangeOpacity: setHudOpacity,
-            fontSize,
-            onChangeFontSize: setFontSize,
-            isAnalyzingScreenshot,
-            onScreenshot: handleTriggerScreenshot,
-            onOpenProfile: () => setIsProfileOpen(true),
-            onOpenSound: () => setIsSoundCheckOpen(true),
-            onOpenHistory: () => setIsHistoryOpen(true),
-            onOpenCompanion: () => setIsCompanionQROpen(true),
-            onPanic: () => setIsPanicHidden(true),
-          }}
+          settings={hudSettings}
         />
 
         {/* Mobile pane switcher */}
@@ -1364,6 +1517,9 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               activeQAId={activeQA?.id ?? null}
               liveTranscript={liveTranscript}
               candidateLiveTranscript={candidateLiveTranscript}
+              subscribeLiveTranscripts={subscribeLiveTranscripts}
+              getLiveTranscript={getLiveTranscriptSnapshot}
+              getCandidateLiveTranscript={getCandidateLiveTranscriptSnapshot}
               isCapturing={isCapturing}
               audioMode={audioMode}
               vuRef={hearingVuRef}
@@ -1386,10 +1542,12 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               content={answerContent}
               isSpeculativeHit={isActiveSpeculativeHit}
               patchSlot={activePatchSlot}
-              bridge={{ active: isBridgeActive, phrase: bridgePhrase }}
-              pip={{ supported: isPiPSupported, open: isPiPOpen, toggle: togglePiP }}
-              focusTicker={isFullTeleprompter ? liveTranscript || activeQA?.question || '' : null}
+              bridge={stageBridge}
+              pip={stagePip}
+              focusTicker={isFullTeleprompter ? activeQA?.question || '' : null}
               liveTranscript={liveTranscript}
+              subscribeLiveTranscripts={subscribeLiveTranscripts}
+              getLiveTranscript={getLiveTranscriptSnapshot}
               needsTabAudio={needsTabAudio}
               frozenBanner={hudAnswer.frozenBanner}
               listeningLabel={hudT.listeningPlaceholder}
@@ -1397,23 +1555,9 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
               onSelect={handleSelectQA}
               onUnfreeze={handleToggleFreeze}
               onReturnToLive={handleReturnToLive}
-              onRefine={(key) => {
-                if (key === 'code') setIsCodeExpanded(true);
-                if (activeQA) handleRefineQA(activeQA.id, key);
-              }}
+              onRefine={handleRefineStage}
               onBridge={handleTriggerBridge}
-              launchpad={
-                <Launchpad
-                  hasResume={hasResume}
-                  role={candidateProfile?.role || ''}
-                  audioSource={audioSource}
-                  onProfile={() => setIsProfileOpen(true)}
-                  onSound={() => setIsSoundCheckOpen(true)}
-                  onStart={() => handleStartCaptureRequest()}
-                  onDemoQuestion={handleSampleQuestionClick}
-                  onDemoMonologue={handleSampleStoryClick}
-                />
-              }
+              launchpad={launchpadNode}
             />
           </div>
         </main>
@@ -1421,16 +1565,20 @@ export const DualStreamCopilot: React.FC<DualStreamCopilotProps> = () => {
         <ControlDeck
           isCapturing={isCapturing}
           sessionDuration={sessionDuration}
+          subscribeSessionDuration={subscribeSessionDuration}
+          getSessionDuration={getSessionDurationSnapshot}
           isFrozen={isFrozen}
           pendingNewCount={pendingNewCount}
           triggerMode={triggerMode}
           hasLiveTranscript={Boolean(liveTranscript)}
+          subscribeLiveTranscripts={subscribeLiveTranscripts}
+          getLiveTranscript={getLiveTranscriptSnapshot}
           inputRef={manualInputRef}
-          onStart={() => handleStartCaptureRequest()}
+          onStart={handleStartFromUi}
           onStop={handleStop}
           onToggleFreeze={handleToggleFreeze}
-          onAnswerNow={() => handleManualEnterTriggerRef.current()}
-          onAsk={(text) => processAggregatedQuestion(text, true)}
+          onAnswerNow={handleAnswerNowFromUi}
+          onAsk={handleRetryQuestion}
         />
 
         {isHistoryOpen && (

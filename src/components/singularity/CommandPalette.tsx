@@ -2,10 +2,8 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import { usePathname, useRouter } from "next/navigation";
-import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
 import { Search, CornerDownLeft } from "lucide-react";
 import { isCopilotPerformanceRoute } from "@/components/ui/GhostFx";
-import { emitShockwave } from "./BlackHoleCanvas";
 import { toggleTheme } from "./theme";
 
 const DESTINATIONS = [
@@ -24,14 +22,11 @@ const DESTINATIONS = [
   { label: "Toggle theme", href: "#theme", hint: "Dark / Light" },
 ];
 
-const APPLE_SPRING = { type: "spring" as const, stiffness: 350, damping: 28, mass: 0.6 };
-
 /** ⌘K / Ctrl+K — the space-fold navigator. */
 export function CommandPalette() {
   const router = useRouter();
   const pathname = usePathname();
   const skipOnCopilot = isCopilotPerformanceRoute(pathname);
-  const prefersReducedMotion = useReducedMotion();
   const [open, setOpen] = useState(false);
   const [q, setQ] = useState("");
   const [idx, setIdx] = useState(0);
@@ -41,7 +36,9 @@ export function CommandPalette() {
 
   const items = useMemo(() => {
     const s = q.trim().toLowerCase();
-    return s ? DESTINATIONS.filter((d) => `${d.label} ${d.hint} ${d.href}`.toLowerCase().includes(s)) : DESTINATIONS;
+    return s
+      ? DESTINATIONS.filter((d) => `${d.label} ${d.hint} ${d.href}`.toLowerCase().includes(s))
+      : DESTINATIONS;
   }, [q]);
 
   useEffect(() => {
@@ -67,8 +64,11 @@ export function CommandPalette() {
   }, [skipOnCopilot]);
 
   useEffect(() => {
-    if (open) requestAnimationFrame(() => inputRef.current?.focus());
-    else prevFocus.current?.focus?.();
+    if (open) {
+      const raf = requestAnimationFrame(() => inputRef.current?.focus());
+      return () => cancelAnimationFrame(raf);
+    }
+    prevFocus.current?.focus?.();
   }, [open]);
 
   const go = (href: string) => {
@@ -77,7 +77,9 @@ export function CommandPalette() {
       toggleTheme();
       return;
     }
-    emitShockwave(window.innerWidth / 2, window.innerHeight * 0.25);
+    void import("./BlackHoleCanvas")
+      .then((mod) => mod.emitShockwave(window.innerWidth / 2, window.innerHeight * 0.25))
+      .catch(() => {});
     router.push(href);
   };
 
@@ -115,109 +117,91 @@ export function CommandPalette() {
     }
   };
 
-  if (skipOnCopilot) return null;
+  if (skipOnCopilot || !open) return null;
 
   return (
-    <AnimatePresence>
-      {open && (
-        <motion.div
-          className="fixed inset-0 z-[100] flex items-start justify-center sg-scrim bg-black/75 px-4 pt-[14vh] backdrop-blur-md"
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          transition={{ duration: prefersReducedMotion ? 0.01 : 0.15 }}
-          onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}
-        >
-          <motion.div
-            role="dialog"
-            aria-modal="true"
-            aria-label="Command palette"
-            onKeyDown={onDialogKeyDown}
-            className="gb-iridescent-card gb-apple-dock relative w-full max-w-lg overflow-hidden rounded-2xl bg-[#09090b]/95 border border-[rgba(176,199,217,0.2)] shadow-[0_30px_90px_rgba(0,0,0,0.92)] overscroll-contain"
-            style={{ transformPerspective: 900, transformOrigin: "50% 0%" }}
-            initial={
-              prefersReducedMotion
-                ? { opacity: 0 }
-                : { scaleY: 0.92, rotateX: -12, opacity: 0 }
-            }
-            animate={{ scaleY: 1, rotateX: 0, opacity: 1 }}
-            exit={
-              prefersReducedMotion
-                ? { opacity: 0 }
-                : { scaleY: 0.94, rotateX: -10, opacity: 0 }
-            }
-            transition={prefersReducedMotion ? { duration: 0.01 } : APPLE_SPRING}
-          >
-            {/* Top 1px Iridescent Prism Beam */}
-            <div
-              aria-hidden="true"
-              className="pointer-events-none absolute inset-x-0 top-0 h-px gb-prism-hairline opacity-80"
-            />
+    <div
+      className="fixed inset-0 z-[100] flex items-start justify-center sg-scrim bg-black/75 px-4 pt-[14vh] backdrop-blur-md animate-in fade-in duration-150 motion-reduce:animate-none"
+      onMouseDown={(e) => e.target === e.currentTarget && setOpen(false)}
+    >
+      <div
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command palette"
+        onKeyDown={onDialogKeyDown}
+        className="gb-iridescent-card gb-apple-dock relative w-full max-w-lg overflow-hidden rounded-2xl bg-[#09090b]/95 border border-[rgba(176,199,217,0.2)] shadow-[0_30px_90px_rgba(0,0,0,0.92)] overscroll-contain animate-in zoom-in-95 duration-150 motion-reduce:animate-none"
+      >
+        {/* Top 1px Iridescent Prism Beam */}
+        <div
+          aria-hidden="true"
+          className="pointer-events-none absolute inset-x-0 top-0 h-px gb-prism-hairline opacity-80"
+        />
 
-            <div className="flex items-center gap-3 border-b border-[rgba(176,199,217,0.14)] px-4 focus-within:border-[rgba(215,239,248,0.35)] transition-colors">
-              <Search className="h-4 w-4 text-zinc-400 shrink-0" aria-hidden="true" />
-              <input
-                ref={inputRef}
-                value={q}
-                onChange={(e) => (setQ(e.target.value), setIdx(0))}
-                onKeyDown={onInputKey}
-                role="combobox"
-                aria-label="Jump to…"
-                aria-expanded="true"
-                aria-controls="gb-cmdk-list"
-                aria-activedescendant={items[idx] ? `gb-cmdk-${idx}` : undefined}
-                placeholder="Jump to…"
-                className="h-12 w-full bg-transparent text-base text-white placeholder:text-zinc-400 focus:outline-none border-none shadow-none focus:shadow-none"
-              />
-              <button
-                ref={closeBtnRef}
-                type="button"
-                onClick={() => setOpen(false)}
-                aria-label="Close command palette"
-                className="gb-apple-pill rounded-md px-2 py-1 font-mono text-[10px] text-zinc-300 hover:text-white cursor-pointer shrink-0"
-              >
-                ESC
-              </button>
-            </div>
-            <ul id="gb-cmdk-list" role="listbox" className="max-h-[50vh] overflow-y-auto p-2 overscroll-contain custom-scrollbar">
-              {items.length === 0 && (
-                <li className="px-3 py-6 text-center text-sm text-zinc-400">
-                  Nothing in this region of space.
-                </li>
-              )}
-              {items.map((d, i) => (
-                <li
-                  key={d.href}
-                  id={`gb-cmdk-${i}`}
-                  role="option"
-                  aria-selected={i === idx}
-                  onMouseMove={() => setIdx(i)}
-                  onClick={() => go(d.href)}
-                  className={`flex min-h-[44px] cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm transition-colors border ${
-                    i === idx
-                      ? "bg-white/[0.1] border-[rgba(215,239,248,0.28)] text-white font-semibold shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.18)]"
-                      : "border-transparent text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+        <div className="flex items-center gap-3 border-b border-[rgba(176,199,217,0.14)] px-4 focus-within:border-[rgba(215,239,248,0.35)] transition-colors">
+          <Search className="h-4 w-4 text-zinc-400 shrink-0" aria-hidden="true" />
+          <input
+            ref={inputRef}
+            value={q}
+            onChange={(e) => {
+              setQ(e.target.value);
+              setIdx(0);
+            }}
+            onKeyDown={onInputKey}
+            role="combobox"
+            aria-label="Jump to…"
+            aria-expanded="true"
+            aria-controls="gb-cmdk-list"
+            aria-activedescendant={items[idx] ? `gb-cmdk-${idx}` : undefined}
+            placeholder="Jump to…"
+            className="h-12 w-full bg-transparent text-base text-white placeholder:text-zinc-400 focus:outline-none border-none shadow-none focus:shadow-none"
+          />
+          <button
+            ref={closeBtnRef}
+            type="button"
+            onClick={() => setOpen(false)}
+            aria-label="Close command palette"
+            className="gb-apple-pill rounded-md px-2 py-1 font-mono text-[10px] text-zinc-300 hover:text-white cursor-pointer shrink-0"
+          >
+            ESC
+          </button>
+        </div>
+        <ul id="gb-cmdk-list" role="listbox" className="max-h-[50vh] overflow-y-auto p-2 overscroll-contain custom-scrollbar">
+          {items.length === 0 && (
+            <li className="px-3 py-6 text-center text-sm text-zinc-400">
+              Nothing in this region of space.
+            </li>
+          )}
+          {items.map((d, i) => (
+            <li
+              key={d.href}
+              id={`gb-cmdk-${i}`}
+              role="option"
+              aria-selected={i === idx}
+              onMouseMove={() => setIdx(i)}
+              onClick={() => go(d.href)}
+              className={`flex min-h-[44px] cursor-pointer items-center justify-between gap-2 rounded-xl px-3 py-2.5 text-sm transition-colors border ${
+                i === idx
+                  ? "bg-white/[0.1] border-[rgba(215,239,248,0.28)] text-white font-semibold shadow-[inset_0_1px_0.5px_rgba(255,255,255,0.18)]"
+                  : "border-transparent text-zinc-300 hover:bg-white/[0.06] hover:text-white"
+              }`}
+            >
+              <span className="flex min-w-0 items-center gap-2 font-medium">
+                <span
+                  aria-hidden="true"
+                  className={`h-1.5 w-1.5 rounded-full shrink-0 transition-opacity ${
+                    i === idx ? "bg-[#00d294] opacity-100" : "opacity-0"
                   }`}
-                >
-                  <span className="flex min-w-0 items-center gap-2 font-medium">
-                    <span
-                      aria-hidden="true"
-                      className={`h-1.5 w-1.5 rounded-full shrink-0 transition-opacity ${
-                        i === idx ? "bg-[#00d294] opacity-100" : "opacity-0"
-                      }`}
-                    />
-                    <span className="truncate">{d.label}</span>
-                  </span>
-                  <span className={`flex min-w-0 items-center gap-2 text-xs ${i === idx ? "text-zinc-200" : "text-zinc-400"}`}>
-                    <span className="truncate">{d.hint}</span>
-                    {i === idx && <CornerDownLeft className="h-3 w-3 shrink-0" aria-hidden="true" />}
-                  </span>
-                </li>
-              ))}
-            </ul>
-          </motion.div>
-        </motion.div>
-      )}
-    </AnimatePresence>
+                />
+                <span className="truncate">{d.label}</span>
+              </span>
+              <span className={`flex min-w-0 items-center gap-2 text-xs ${i === idx ? "text-zinc-200" : "text-zinc-400"}`}>
+                <span className="truncate">{d.hint}</span>
+                {i === idx && <CornerDownLeft className="h-3 w-3 shrink-0" aria-hidden="true" />}
+              </span>
+            </li>
+          ))}
+        </ul>
+      </div>
+    </div>
   );
 }

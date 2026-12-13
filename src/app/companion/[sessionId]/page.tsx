@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useState, useRef, Suspense, use, useMemo } from 'react';
+import React, { useEffect, useState, useRef, Suspense, use, useMemo, useCallback, useSyncExternalStore } from 'react';
 import { useSearchParams } from 'next/navigation';
 import {
   Lock,
@@ -51,25 +51,53 @@ export interface SyncQAItem {
 
 export type TeleprompterFontSize = 'sm' | 'md' | 'xl';
 
+const COMPANION_META_TAG_RE = /<<<META[\s\S]*?>>>/gi;
+const COMPANION_UPPER_TAG_RE = /<<<[A-Z0-9_]+>>>/gi;
+const COMPANION_END_TAG_RE = /<<<END[A-Z0-9_]*>>>/gi;
+const COMPANION_GENERIC_TAG_RE = /<<<[^>]*>>>/gi;
+const COMPANION_CRLF_RE = /\r\n/g;
+const COMPANION_IGNORE_RE = /<<<\s*IGNORE(?:\s*>>>|\b)/i;
+const MAX_COMPANION_QAS = 80;
+const MAX_TAG_STRIP_CACHE = 128;
+const companionStripCache = new Map<string, string>();
+
 export function stripRawAiTags(text: string): string {
   if (!text) return '';
-  const buffered = holdUnclosedTagBuffer(text)
-    .replace(/<<<META[\s\S]*?>>>/gi, '')
-    .replace(/<<<[A-Z0-9_]+>>>/gi, '')
-    .replace(/<<<END[A-Z0-9_]*>>>/gi, '')
-    .replace(/<<<[^>]*>>>/gi, '');
-  return stripRawMarkdownAsterisks(cleanStreamText(buffered))
-    .replace(/\r\n/g, '\n')
+  if (text.length <= 16384) {
+    const cached = companionStripCache.get(text);
+    if (cached !== undefined) {
+      companionStripCache.delete(text);
+      companionStripCache.set(text, cached);
+      return cached;
+    }
+  }
+  const buffered =
+    text.includes('<') || text.includes('[')
+      ? holdUnclosedTagBuffer(text)
+          .replace(COMPANION_META_TAG_RE, '')
+          .replace(COMPANION_UPPER_TAG_RE, '')
+          .replace(COMPANION_END_TAG_RE, '')
+          .replace(COMPANION_GENERIC_TAG_RE, '')
+      : text;
+  const cleaned = stripRawMarkdownAsterisks(cleanStreamText(buffered))
+    .replace(COMPANION_CRLF_RE, '\n')
     .trim();
+  if (text.length <= 16384) {
+    if (companionStripCache.size >= MAX_TAG_STRIP_CACHE) {
+      const oldest = companionStripCache.keys().next().value;
+      if (oldest !== undefined) companionStripCache.delete(oldest);
+    }
+    companionStripCache.set(text, cleaned);
+  }
+  return cleaned;
 }
 
 export function shouldIgnoreCompanionQA(
   payload: (Partial<SyncQAItem> & { answer?: string }) | null | undefined
 ): boolean {
   if (!payload || typeof payload !== 'object') return true;
-  const ignorePattern = /<<<\s*IGNORE(?:\s*>>>|\b)/i;
   const rawFields = [payload.quickAnswer, payload.startHook, payload.answer];
-  if (rawFields.some((val) => typeof val === 'string' && ignorePattern.test(val))) {
+  if (rawFields.some((val) => typeof val === 'string' && COMPANION_IGNORE_RE.test(val))) {
     return true;
   }
 
@@ -392,6 +420,30 @@ interface PageProps {
   params: Promise<{ sessionId: string }>;
 }
 
+const CompanionLiveTicker = React.memo(function CompanionLiveTicker({
+  subscribeLiveTranscript,
+  getLiveTranscript,
+}: {
+  subscribeLiveTranscript: (listener: () => void) => () => void;
+  getLiveTranscript: () => string;
+}) {
+  const liveTranscript = useSyncExternalStore(
+    subscribeLiveTranscript,
+    getLiveTranscript,
+    () => ''
+  );
+  if (!liveTranscript) return null;
+  return (
+    <div className="px-3 py-1.5 bg-[#111113] rounded-xl border border-white/[0.08]">
+      <div className="text-xs font-mono text-zinc-400 flex items-center gap-1.5 mb-0.5">
+        <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
+        ЧУЮ ЗАРАЗ
+      </div>
+      <div className="text-xs text-zinc-200 italic truncate font-sans">{liveTranscript}</div>
+    </div>
+  );
+});
+
 function CompanionContent({ params }: PageProps) {
   const { sessionId } = use(params);
   const searchParams = useSearchParams();
@@ -399,7 +451,6 @@ function CompanionContent({ params }: PageProps) {
 
   const [activeQA, setActiveQA] = useState<SyncQAItem | null>(null);
   const [qas, setQas] = useState<SyncQAItem[]>([]);
-  const [liveTranscript, setLiveTranscript] = useState<string>('');
   const [isCapturing, setIsCapturing] = useState<boolean>(false);
   const [isFrozen, setIsFrozen] = useState<boolean>(false);
   const [showTranslation, setShowTranslation] = useState<boolean>(true);
@@ -413,17 +464,34 @@ function CompanionContent({ params }: PageProps) {
   const [isWakeLockActive, setIsWakeLockActive] = useState<boolean>(false);
   const [activeRemoteAction, setActiveRemoteAction] = useState<string | null>(null);
 
+  const liveTranscriptRef = useRef<string>('');
+  const liveTranscriptSubsRef = useRef<Set<() => void>>(new Set());
+  const subscribeLiveTranscript = useCallback((listener: () => void) => {
+    liveTranscriptSubsRef.current.add(listener);
+    return () => {
+      liveTranscriptSubsRef.current.delete(listener);
+    };
+  }, []);
+  const getLiveTranscript = useCallback(() => liveTranscriptRef.current, []);
+  const updateLiveTranscript = useCallback((nextText: string) => {
+    if (nextText === liveTranscriptRef.current) return;
+    liveTranscriptRef.current = nextText;
+    liveTranscriptSubsRef.current.forEach((cb) => cb());
+  }, []);
+
   const lastUpdatedRef = useRef<number>(0);
   const eventSourceRef = useRef<EventSource | null>(null);
   const scrollContainerRef = useRef<HTMLDivElement>(null);
+  const remoteActionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [canScrollMoreDown, setCanScrollMoreDown] = useState<boolean>(false);
 
-  const checkScrollOverflow = () => {
+  const checkScrollOverflow = useCallback(() => {
     if (!scrollContainerRef.current) return;
     const el = scrollContainerRef.current;
     const hasMore = el.scrollHeight - el.scrollTop - el.clientHeight > 24;
     setCanScrollMoreDown(hasMore);
-  };
+  }, []);
 
   // Auto-scroll reset on new question arrival and detect overflow
   useEffect(() => {
@@ -434,28 +502,41 @@ function CompanionContent({ params }: PageProps) {
       checkScrollOverflow();
     }, 120);
     return () => clearTimeout(timer);
-  }, [activeQA?.id]);
+  }, [activeQA?.id, checkScrollOverflow]);
 
   useEffect(() => {
     window.addEventListener('resize', checkScrollOverflow);
     return () => window.removeEventListener('resize', checkScrollOverflow);
+  }, [checkScrollOverflow]);
+
+  useEffect(() => {
+    return () => {
+      if (remoteActionTimerRef.current) clearTimeout(remoteActionTimerRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
   }, []);
 
   // Screen WakeLock API: prevents phone screen from sleeping during the interview
   useEffect(() => {
     let wakeLockObj: { release: () => Promise<void> } | null = null;
+    let isCancelled = false;
     const requestWakeLock = async () => {
       try {
         if ('wakeLock' in navigator) {
-          wakeLockObj = await (
+          const acquired = await (
             navigator as unknown as {
               wakeLock: { request: (type: string) => Promise<{ release: () => Promise<void> }> };
             }
           ).wakeLock.request('screen');
+          if (isCancelled) {
+            void acquired?.release?.().catch(() => {});
+            return;
+          }
+          wakeLockObj = acquired;
           setIsWakeLockActive(true);
         }
       } catch {
-        setIsWakeLockActive(false);
+        if (!isCancelled) setIsWakeLockActive(false);
       }
     };
 
@@ -469,8 +550,9 @@ function CompanionContent({ params }: PageProps) {
 
     document.addEventListener('visibilitychange', handleVisibilityChange);
     return () => {
+      isCancelled = true;
       document.removeEventListener('visibilitychange', handleVisibilityChange);
-      if (wakeLockObj) void wakeLockObj.release();
+      if (wakeLockObj) void wakeLockObj.release().catch(() => {});
     };
   }, []);
 
@@ -504,13 +586,14 @@ function CompanionContent({ params }: PageProps) {
         typeof data.lastUpdated === 'number' ? data.lastUpdated : 0
       );
       setIsCapturing(Boolean(data.isCapturing));
-      setLiveTranscript(data.liveTranscript || '');
+      updateLiveTranscript(data.liveTranscript || '');
       if (typeof data.isFrozen === 'boolean') setIsFrozen(data.isFrozen);
 
       if (data.qas && Array.isArray(data.qas)) {
-        setQas(data.qas);
+        const capped = data.qas.slice(0, MAX_COMPANION_QAS);
+        setQas(capped);
         const active =
-          data.qas.find((q: { id?: string }) => q.id === data.activeId) || data.qas[0];
+          capped.find((q: { id?: string }) => q.id === data.activeId) || capped[0];
         if (active) setActiveQA(active);
       }
     };
@@ -562,7 +645,7 @@ function CompanionContent({ params }: PageProps) {
                     next[existingIdx] = data.payload;
                     return next;
                   }
-                  return [data.payload, ...prev];
+                  return [data.payload, ...prev.slice(0, MAX_COMPANION_QAS - 1)];
                 });
                 if (typeof data.isFrozen === 'boolean') {
                   setIsFrozen(data.isFrozen);
@@ -577,11 +660,11 @@ function CompanionContent({ params }: PageProps) {
                   setIsFrozen(data.payload.isFrozen);
                 }
                 if (typeof data.payload.liveTranscript === 'string') {
-                  setLiveTranscript(data.payload.liveTranscript);
+                  updateLiveTranscript(data.payload.liveTranscript);
                 }
               } else if (data.type === 'LIVE_TRANSCRIPT' && data.payload) {
                 if (typeof data.payload.text === 'string') {
-                  setLiveTranscript(data.payload.text);
+                  updateLiveTranscript(data.payload.text);
                 }
               } else if (data.type === 'FREEZE_TOGGLE' && data.payload) {
                 setIsFrozen(!!data.payload.isFrozen);
@@ -618,13 +701,17 @@ function CompanionContent({ params }: PageProps) {
       document.removeEventListener('visibilitychange', handleSyncVisibility);
       controller.dispose();
     };
-  }, [token, sessionId]);
+  }, [token, sessionId, updateLiveTranscript]);
 
   // Remote Action Dispatcher: sends commands from phone to companion stream & sync store
-  const sendRemoteAction = async (action: string, payload: Record<string, unknown> = {}) => {
+  const sendRemoteAction = useCallback((action: string, payload: Record<string, unknown> = {}) => {
     if (!token) return;
     setActiveRemoteAction(action);
-    setTimeout(() => setActiveRemoteAction(null), 800);
+    if (remoteActionTimerRef.current) clearTimeout(remoteActionTimerRef.current);
+    remoteActionTimerRef.current = setTimeout(() => {
+      remoteActionTimerRef.current = null;
+      setActiveRemoteAction(null);
+    }, 800);
 
     // 1. Send to /api/companion/stream POST
     fetch('/api/companion/stream', {
@@ -645,15 +732,15 @@ function CompanionContent({ params }: PageProps) {
       },
       body: JSON.stringify({ action, activeId: activeQA?.id, ...payload }),
     }).catch(() => {});
-  };
+  }, [activeQA?.id, token]);
 
-  const handleToggleFreeze = () => {
+  const handleToggleFreeze = useCallback(() => {
     const next = !isFrozen;
     setIsFrozen(next);
     sendRemoteAction('FREEZE_TOGGLE', { isFrozen: next });
-  };
+  }, [isFrozen, sendRemoteAction]);
 
-  const handlePrevCard = () => {
+  const handlePrevCard = useCallback(() => {
     if (!activeQA || qas.length <= 1) return;
     const currentIdx = qas.findIndex((q) => q.id === activeQA.id);
     if (currentIdx > 0) {
@@ -661,9 +748,9 @@ function CompanionContent({ params }: PageProps) {
       setActiveQA(prev);
       sendRemoteAction('SELECT_QA', { activeId: prev.id });
     }
-  };
+  }, [activeQA, qas, sendRemoteAction]);
 
-  const handleNextCard = () => {
+  const handleNextCard = useCallback(() => {
     if (!activeQA || qas.length <= 1) return;
     const currentIdx = qas.findIndex((q) => q.id === activeQA.id);
     if (currentIdx >= 0 && currentIdx < qas.length - 1) {
@@ -671,13 +758,17 @@ function CompanionContent({ params }: PageProps) {
       setActiveQA(next);
       sendRemoteAction('SELECT_QA', { activeId: next.id });
     }
-  };
+  }, [activeQA, qas, sendRemoteAction]);
 
-  const handleCopyCode = (code: string) => {
+  const handleCopyCode = useCallback((code: string) => {
     navigator.clipboard.writeText(code);
     setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
-  };
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => {
+      copyTimerRef.current = null;
+      setCopiedCode(false);
+    }, 2000);
+  }, []);
 
   // Font sizing styles based on Eyeline distance selector (strict minimum >= 14px)
   const hookFontClass =
@@ -695,7 +786,7 @@ function CompanionContent({ params }: PageProps) {
       : 'text-[14px] leading-[22px] font-normal';
 
   const rawHook = activeQA?.startHook || activeQA?.quickAnswer || '';
-  const cleanHook = stripRawAiTags(rawHook);
+  const cleanHook = useMemo(() => stripRawAiTags(rawHook), [rawHook]);
 
   const containerBgClass = isOledMode ? 'bg-[#000000]' : 'bg-[#09090b]';
 
@@ -865,16 +956,11 @@ function CompanionContent({ params }: PageProps) {
 
         {/* ── Bottom Section: Remote Control Triggers & Navigation ── */}
         <footer className="pt-2 border-t border-white/[0.08] space-y-2.5 shrink-0">
-          {/* Live Transcript ticker (if listening) */}
-          {liveTranscript && (
-            <div className="px-3 py-1.5 bg-[#111113] rounded-xl border border-white/[0.08]">
-              <div className="text-xs font-mono text-zinc-400 flex items-center gap-1.5 mb-0.5">
-                <span className="w-1.5 h-1.5 bg-white rounded-full animate-pulse" />
-                ЧУЮ ЗАРАЗ
-              </div>
-              <div className="text-xs text-zinc-200 italic truncate font-sans">{liveTranscript}</div>
-            </div>
-          )}
+          {/* Live Transcript ticker (isolated leaf subscriber so interim STT never re-renders the teleprompter card) */}
+          <CompanionLiveTicker
+            subscribeLiveTranscript={subscribeLiveTranscript}
+            getLiveTranscript={getLiveTranscript}
+          />
 
           {/* ── 4 Tactile Apple Remote Trigger Buttons ── */}
           <div className="grid grid-cols-4 gap-2">

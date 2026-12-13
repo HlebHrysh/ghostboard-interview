@@ -87,16 +87,32 @@ const KEYTERM_STOPWORDS = new Set([
   'года', 'лет', 'создание', 'поддержка', 'архитектура', 'сервисы', 'системы', 'технологии'
 ]);
 
+const CLEAN_KEYTERM_EDGE_RE =
+  /^[\s*•\-–—#\d\.\),;:!?"'()[\]{}]+|[\s*•\-–—#\d\.\),;:!?"'()[\]{}]+$/g;
+const KEYTERM_WS_SPLIT_RE = /\s+/;
+const KEYTERM_PURE_SYMBOLS_RE = /^[\d\s.,/\\#!@$%^&*()+=[\]{}|;:'"<>?~`-]+$/;
+const KEYTERM_MARKDOWN_SYM_RE = /[*_`#]/g;
+const KEYTERM_TECH_PUNCT_RE =
+  /\b(?:[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)+|\.NET|C\+\+|C#|[A-Za-z]+\/[A-Za-z]+)\b/g;
+const KEYTERM_CAMEL_PASCAL_RE =
+  /\b[A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+\b|\b[a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+\b/g;
+const KEYTERM_ACRONYMS_RE = /\b[A-Z]{2,6}\b/g;
+const KEYTERM_CAPITALIZED_PHRASES_RE = /\b[A-Z][a-zA-Z0-9]*(?:\s+[A-Z][a-zA-Z0-9]*)?\b/g;
+const KEYTERM_CHUNK_SPLIT_RE = /[\n\r,;|•·]+/;
+
+const DG_KEEPALIVE_PAYLOAD = '{"type":"KeepAlive"}';
+const DG_CLOSE_STREAM_PAYLOAD = '{"type":"CloseStream"}';
+
 function cleanKeytermCandidate(raw: string): string {
   return raw
     .trim()
-    .replace(/^[\s*•\-–—#\d\.\),;:!?"'()[\]{}]+|[\s*•\-–—#\d\.\),;:!?"'()[\]{}]+$/g, '')
+    .replace(CLEAN_KEYTERM_EDGE_RE, '')
     .trim();
 }
 
 function normalizeExtractedTerm(raw: string): string {
   const cleaned = cleanKeytermCandidate(raw);
-  const words = cleaned.split(/\s+/).filter(Boolean);
+  const words = cleaned.split(KEYTERM_WS_SPLIT_RE).filter(Boolean);
   if (words.length === 2) {
     const w0Lower = words[0].toLowerCase();
     const w1Lower = words[1].toLowerCase();
@@ -112,14 +128,14 @@ function normalizeExtractedTerm(raw: string): string {
 
 function isValidKeytermCandidate(term: string): boolean {
   if (!term || term.length < 2 || term.length > 35) return false;
-  const words = term.split(/\s+/).filter(Boolean);
+  const words = term.split(KEYTERM_WS_SPLIT_RE).filter(Boolean);
   if (words.length < 1 || words.length > 2) return false;
 
   const nonStopwords = words.filter((w) => !KEYTERM_STOPWORDS.has(w.toLowerCase()));
   if (nonStopwords.length === 0) return false;
 
   // Reject purely numeric or symbol tokens
-  if (/^[\d\s.,/\\#!@$%^&*()+=[\]{}|;:'"<>?~`-]+$/.test(term)) return false;
+  if (KEYTERM_PURE_SYMBOLS_RE.test(term)) return false;
 
   return true;
 }
@@ -129,33 +145,33 @@ function isValidKeytermCandidate(term: string): boolean {
  */
 function extractTechTermsFromProse(text: string): string[] {
   const extracted: string[] = [];
-  const clean = text.replace(/[*_`#]/g, ' ');
+  const clean = text.replace(KEYTERM_MARKDOWN_SYM_RE, ' ');
+  let match: RegExpExecArray | null;
 
   // 1. Tech tokens with internal dots/symbols/slashes (.js, C++, C#, .NET, CI/CD)
-  const techPunct = /\b(?:[A-Za-z0-9]+(?:\.[A-Za-z0-9]+)+|\.NET|C\+\+|C#|[A-Za-z]+\/[A-Za-z]+)\b/g;
-  let match: RegExpExecArray | null;
-  while ((match = techPunct.exec(clean)) !== null) {
+  KEYTERM_TECH_PUNCT_RE.lastIndex = 0;
+  while ((match = KEYTERM_TECH_PUNCT_RE.exec(clean)) !== null) {
     const term = cleanKeytermCandidate(match[0]);
     if (isValidKeytermCandidate(term)) extracted.push(term);
   }
 
   // 2. PascalCase / CamelCase / MixedCase tokens (e.g. ClickHouse, ScyllaDB, Temporal, Zustand)
-  const camelOrPascal = /\b[A-Z][a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+\b|\b[a-z0-9]+(?:[A-Z][A-Za-z0-9]*)+\b/g;
-  while ((match = camelOrPascal.exec(clean)) !== null) {
+  KEYTERM_CAMEL_PASCAL_RE.lastIndex = 0;
+  while ((match = KEYTERM_CAMEL_PASCAL_RE.exec(clean)) !== null) {
     const term = cleanKeytermCandidate(match[0]);
     if (isValidKeytermCandidate(term)) extracted.push(term);
   }
 
   // 3. All-caps acronyms (2-6 chars): e.g. AWS, GCP, SQL, JWT, LLM, REST, OLAP
-  const acronyms = /\b[A-Z]{2,6}\b/g;
-  while ((match = acronyms.exec(clean)) !== null) {
+  KEYTERM_ACRONYMS_RE.lastIndex = 0;
+  while ((match = KEYTERM_ACRONYMS_RE.exec(clean)) !== null) {
     const term = cleanKeytermCandidate(match[0]);
     if (isValidKeytermCandidate(term)) extracted.push(term);
   }
 
   // 4. Proper capitalized words / two-word tech phrases (e.g. Temporal, Kafka, Docker, Spring Boot)
-  const capitalizedPhrases = /\b[A-Z][a-zA-Z0-9]*(?:\s+[A-Z][a-zA-Z0-9]*)?\b/g;
-  while ((match = capitalizedPhrases.exec(clean)) !== null) {
+  KEYTERM_CAPITALIZED_PHRASES_RE.lastIndex = 0;
+  while ((match = KEYTERM_CAPITALIZED_PHRASES_RE.exec(clean)) !== null) {
     const term = cleanKeytermCandidate(match[0]);
     if (isValidKeytermCandidate(term)) extracted.push(term);
   }
@@ -178,23 +194,23 @@ export function buildDynamicKeyterms(customStackOrCv?: string | string[]): strin
   if (Array.isArray(customStackOrCv)) {
     for (const item of customStackOrCv) {
       if (!item || typeof item !== 'string') continue;
-      const chunks = item.split(/[\n\r,;|•·]+/).map(cleanKeytermCandidate).filter(Boolean);
+      const chunks = item.split(KEYTERM_CHUNK_SPLIT_RE).map(cleanKeytermCandidate).filter(Boolean);
       for (const chunk of chunks) {
         const norm = normalizeExtractedTerm(chunk);
         if (isValidKeytermCandidate(norm)) {
           candidateCustomTerms.push(norm);
-        } else if (chunk.split(/\s+/).length > 2) {
+        } else if (chunk.split(KEYTERM_WS_SPLIT_RE).length > 2) {
           candidateCustomTerms.push(...extractTechTermsFromProse(chunk));
         }
       }
     }
   } else if (typeof customStackOrCv === 'string' && customStackOrCv.trim().length > 0) {
-    const chunks = customStackOrCv.split(/[\n\r,;|•·]+/).map(cleanKeytermCandidate).filter(Boolean);
+    const chunks = customStackOrCv.split(KEYTERM_CHUNK_SPLIT_RE).map(cleanKeytermCandidate).filter(Boolean);
     for (const chunk of chunks) {
       const norm = normalizeExtractedTerm(chunk);
       if (isValidKeytermCandidate(norm)) {
         candidateCustomTerms.push(norm);
-      } else if (chunk.split(/\s+/).length > 2) {
+      } else if (chunk.split(KEYTERM_WS_SPLIT_RE).length > 2) {
         candidateCustomTerms.push(...extractTechTermsFromProse(chunk));
       }
     }
@@ -353,10 +369,12 @@ export class DeepgramLiveClient {
   private boundOnlineHandler: (() => void) | null = null;
   private currentWsUrl: string | null = null;
 
-  // 1. Bounded ring buffer holding up to 4 seconds (~60 chunks) of 16kHz PCM audio captured while WS is connecting/reconnecting
-  private pendingAudioQueue: ArrayBuffer[] = [];
+  // 1. Bounded O(1) ring buffer holding up to 4 seconds (~60 chunks) of 16kHz PCM audio captured while WS is connecting/reconnecting
   public static readonly MAX_BUFFERED_CHUNKS = 60;
   public static readonly MAX_RECONNECT_ATTEMPTS = 8;
+  private audioRingBuf: (ArrayBuffer | undefined)[] = new Array(DeepgramLiveClient.MAX_BUFFERED_CHUNKS);
+  private audioRingHead = 0;
+  private audioRingCount = 0;
 
   constructor(options?: DeepgramLiveOptions) {
     if (options) {
@@ -373,11 +391,16 @@ export class DeepgramLiveClient {
   }
 
   public getPendingQueueLength(): number {
-    return this.pendingAudioQueue.length;
+    return this.audioRingCount;
   }
 
   public getPendingAudioQueue(): ArrayBuffer[] {
-    return [...this.pendingAudioQueue];
+    const cap = DeepgramLiveClient.MAX_BUFFERED_CHUNKS;
+    const result: ArrayBuffer[] = new Array(this.audioRingCount);
+    for (let i = 0; i < this.audioRingCount; i++) {
+      result[i] = this.audioRingBuf[(this.audioRingHead + i) % cap] as ArrayBuffer;
+    }
+    return result;
   }
 
   private normalizeLanguageCode(lang?: string): string {
@@ -386,7 +409,13 @@ export class DeepgramLiveClient {
     return lang;
   }
 
-  private hasSpeechEnergy(buffer: ArrayBuffer): boolean {
+  private hasSpeechEnergy(buffer: ArrayBuffer | Int16Array): boolean {
+    if (buffer instanceof Int16Array) {
+      for (let i = 0; i < buffer.length; i += 8) {
+        if (Math.abs(buffer[i]) > 400) return true;
+      }
+      return false;
+    }
     if (buffer.byteLength < 2) return false;
     const view = new Int16Array(buffer, 0, Math.floor(buffer.byteLength / 2));
     for (let i = 0; i < view.length; i += 8) {
@@ -453,13 +482,16 @@ export class DeepgramLiveClient {
   /**
    * Send audio chunks (PCM 16kHz linear16).
    * When ws.readyState === WebSocket.OPEN, flush any buffered chunks first, then send pcmChunk.
-   * When ws is connecting/reconnecting, push into pendingAudioQueue (dropping oldest if > MAX_BUFFERED_CHUNKS)
+   * When ws is connecting/reconnecting, push into ring buffer (dropping oldest if > MAX_BUFFERED_CHUNKS)
    * so ZERO syllables are lost during a micro-reconnect!
    */
   public sendAudio(data: ArrayBuffer | Int16Array): void {
-    const buffer =
+    // Zero-copy fast path when Int16Array spans the full underlying ArrayBuffer
+    const buffer: ArrayBuffer =
       data instanceof Int16Array
-        ? (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
+        ? data.byteOffset === 0 && data.byteLength === data.buffer.byteLength
+          ? (data.buffer as ArrayBuffer)
+          : (data.buffer.slice(data.byteOffset, data.byteOffset + data.byteLength) as ArrayBuffer)
         : data;
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       if (this.socket.bufferedAmount > 256 * 1024) {
@@ -471,8 +503,8 @@ export class DeepgramLiveClient {
       }
       this.backpressureSince = 0;
 
-      while (this.pendingAudioQueue.length > 0) {
-        const queued = this.pendingAudioQueue.shift();
+      while (this.audioRingCount > 0) {
+        const queued = this.shiftPendingAudio();
         if (queued) {
           try {
             this.socket.send(queued);
@@ -483,9 +515,7 @@ export class DeepgramLiveClient {
               this.lastVoicedAudioSentTime = now;
             }
           } catch {
-            if (this.pendingAudioQueue.length < DeepgramLiveClient.MAX_BUFFERED_CHUNKS) {
-              this.pendingAudioQueue.unshift(queued);
-            }
+            this.unshiftPendingAudio(queued);
             this.enqueuePendingAudio(buffer);
             return;
           }
@@ -496,7 +526,7 @@ export class DeepgramLiveClient {
         const now = Date.now();
         this.lastAudioSentTime = now;
         this.lastActivitySentTime = now;
-        if (this.hasSpeechEnergy(buffer)) {
+        if (this.hasSpeechEnergy(data instanceof Int16Array ? data : buffer)) {
           this.lastVoicedAudioSentTime = now;
         }
       } catch {
@@ -509,10 +539,42 @@ export class DeepgramLiveClient {
   }
 
   private enqueuePendingAudio(buffer: ArrayBuffer): void {
-    if (this.pendingAudioQueue.length >= DeepgramLiveClient.MAX_BUFFERED_CHUNKS) {
-      this.pendingAudioQueue.shift();
+    const cap = DeepgramLiveClient.MAX_BUFFERED_CHUNKS;
+    if (this.audioRingCount >= cap) {
+      // Overwrite oldest element at head and advance head in O(1)
+      this.audioRingBuf[this.audioRingHead] = buffer;
+      this.audioRingHead = (this.audioRingHead + 1) % cap;
+      return;
     }
-    this.pendingAudioQueue.push(buffer);
+    const tail = (this.audioRingHead + this.audioRingCount) % cap;
+    this.audioRingBuf[tail] = buffer;
+    this.audioRingCount++;
+  }
+
+  private shiftPendingAudio(): ArrayBuffer | undefined {
+    if (this.audioRingCount === 0) return undefined;
+    const cap = DeepgramLiveClient.MAX_BUFFERED_CHUNKS;
+    const item = this.audioRingBuf[this.audioRingHead];
+    this.audioRingBuf[this.audioRingHead] = undefined;
+    this.audioRingHead = (this.audioRingHead + 1) % cap;
+    this.audioRingCount--;
+    return item;
+  }
+
+  private unshiftPendingAudio(buffer: ArrayBuffer): void {
+    const cap = DeepgramLiveClient.MAX_BUFFERED_CHUNKS;
+    if (this.audioRingCount >= cap) return;
+    this.audioRingHead = (this.audioRingHead - 1 + cap) % cap;
+    this.audioRingBuf[this.audioRingHead] = buffer;
+    this.audioRingCount++;
+  }
+
+  private clearPendingAudio(): void {
+    if (this.audioRingCount > 0) {
+      this.audioRingBuf.fill(undefined);
+    }
+    this.audioRingHead = 0;
+    this.audioRingCount = 0;
   }
 
   public async setLanguage(newLang: string): Promise<void> {
@@ -721,8 +783,8 @@ export class DeepgramLiveClient {
       options.onStateChange?.('connected');
 
       // Flush any pre-connect buffered audio frames immediately upon socket open
-      while (this.pendingAudioQueue.length > 0) {
-        const queued = this.pendingAudioQueue.shift();
+      while (this.audioRingCount > 0) {
+        const queued = this.shiftPendingAudio();
         if (queued && this.socket && this.socket.readyState === WebSocket.OPEN) {
           try {
             this.socket.send(queued);
@@ -733,9 +795,7 @@ export class DeepgramLiveClient {
               this.lastVoicedAudioSentTime = sentNow;
             }
           } catch {
-            if (this.pendingAudioQueue.length < DeepgramLiveClient.MAX_BUFFERED_CHUNKS) {
-              this.pendingAudioQueue.unshift(queued);
-            }
+            this.unshiftPendingAudio(queued);
             break;
           }
         }
@@ -754,7 +814,7 @@ export class DeepgramLiveClient {
           const now = Date.now();
           if (now - this.lastActivitySentTime >= 5000) {
             try {
-              this.socket.send(JSON.stringify({ type: 'KeepAlive' }));
+              this.socket.send(DG_KEEPALIVE_PAYLOAD);
               this.lastActivitySentTime = now;
             } catch {}
           }
@@ -1020,7 +1080,8 @@ export class DeepgramLiveClient {
     this.reconnectAttempts = 0;
     this.authRetryCount = 0;
     this.backpressureSince = 0;
-    this.pendingAudioQueue = [];
+    this.currentWsUrl = null;
+    this.clearPendingAudio();
 
     if (this.reconnectTimer) {
       clearTimeout(this.reconnectTimer);
@@ -1041,7 +1102,7 @@ export class DeepgramLiveClient {
 
     if (this.socket && this.socket.readyState === WebSocket.OPEN) {
       try {
-        this.socket.send(JSON.stringify({ type: 'CloseStream' }));
+        this.socket.send(DG_CLOSE_STREAM_PAYLOAD);
       } catch {}
     }
     this.cleanup();
@@ -1065,6 +1126,7 @@ export class DeepgramLiveClient {
       } catch {}
       try {
         this.processor.port.onmessage = null;
+        this.processor.port.onmessageerror = null;
       } catch {}
       try {
         this.sourceNode?.disconnect(this.processor);

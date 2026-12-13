@@ -48,8 +48,7 @@ export async function GET(req: NextRequest) {
     }
 
     // 1. Fetch the last 5 sessions to build the skill profile safely
-    const allSessions = await getUserSessions(user.id);
-    const recentHistory = allSessions.slice(0, 5);
+    const recentHistory = await getUserSessions(user.id, { take: 5 });
 
     if (!recentHistory || recentHistory.length === 0) {
       return NextResponse.json({ 

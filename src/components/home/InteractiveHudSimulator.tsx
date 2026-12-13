@@ -435,6 +435,37 @@ function renderPillarWithAnchor(text: string, isBilingual: boolean): React.React
   return renderBilingualPhrase(buffered, isBilingual);
 }
 
+const HighlightedCodeLine = React.memo(function HighlightedCodeLine({
+  line,
+  lineNumber,
+  showCursor,
+}: {
+  line: string;
+  lineNumber: number;
+  showCursor: boolean;
+}) {
+  const tokens = useMemo(() => highlightCode(line), [line]);
+  return (
+    <div className="flex items-start gap-3">
+      <span className="select-none text-zinc-600 w-5 text-right shrink-0 text-xs tabular-nums">
+        {lineNumber}
+      </span>
+      <span className="whitespace-pre flex-1">
+        {tokens.length > 0
+          ? tokens.map((tok, j) => (
+              <span key={j} className={TOKEN_CLASS[tok.kind]}>
+                {tok.value}
+              </span>
+            ))
+          : '\u00A0'}
+        {showCursor && (
+          <span className="inline-block w-1.5 h-4 ml-1 rounded-sm bg-sky-300 animate-pulse align-middle" />
+        )}
+      </span>
+    </div>
+  );
+});
+
 const SimulatorCodeBlock = React.memo(function SimulatorCodeBlock({
   rawDeepDive,
   isGenerating,
@@ -494,28 +525,14 @@ const SimulatorCodeBlock = React.memo(function SimulatorCodeBlock({
                 </div>
                 <pre className="p-3 font-mono text-[12.5px] leading-relaxed overflow-x-auto text-zinc-100">
                   <code>
-                    {lines.map((line, i) => {
-                      const tokens = highlightCode(line);
-                      return (
-                        <div key={i} className="flex items-start gap-3">
-                          <span className="select-none text-zinc-600 w-5 text-right shrink-0 text-xs tabular-nums">
-                            {i + 1}
-                          </span>
-                          <span className="whitespace-pre flex-1">
-                            {tokens.length > 0
-                              ? tokens.map((tok, j) => (
-                                  <span key={j} className={TOKEN_CLASS[tok.kind]}>
-                                    {tok.value}
-                                  </span>
-                                ))
-                              : '\u00A0'}
-                            {isGenerating && bIdx === blocks.length - 1 && i === lines.length - 1 && (
-                              <span className="inline-block w-1.5 h-4 ml-1 rounded-sm bg-sky-300 animate-pulse align-middle" />
-                            )}
-                          </span>
-                        </div>
-                      );
-                    })}
+                    {lines.map((line, i) => (
+                      <HighlightedCodeLine
+                        key={i}
+                        line={line}
+                        lineNumber={i + 1}
+                        showCursor={isGenerating && bIdx === blocks.length - 1 && i === lines.length - 1}
+                      />
+                    ))}
                   </code>
                 </pre>
               </div>
@@ -662,7 +679,211 @@ const SimulatorAnswerView = React.memo(function SimulatorAnswerView({
   );
 });
 
-export function InteractiveHudSimulator({ t }: Props) {
+const RecruiterIdeLayer = React.memo(function RecruiterIdeLayer({
+  hidden,
+}: {
+  hidden: boolean;
+}) {
+  return (
+    <div
+      aria-hidden={hidden}
+      className="col-start-1 row-start-1 p-3 sm:p-6 flex flex-col justify-between min-h-[500px] sm:min-h-[540px] select-none"
+    >
+      <div className="rounded-2xl border border-white/[0.08] bg-[#08090d] p-4 sm:p-5 flex-1 flex flex-col justify-between">
+        <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-zinc-400 pb-3 mb-3 border-b border-white/[0.07]">
+          <span>src/services/payment_service.ts</span>
+          <span className="inline-flex items-center gap-1.5 text-emerald-200">
+            <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
+            <span>Zoom Screen Share: Clean IDE · 0px HUD Leak</span>
+          </span>
+        </div>
+
+        <pre className="text-zinc-300 font-mono text-xs sm:text-[13px] leading-6 overflow-x-auto my-auto">
+{`export async function processIdempotentPayment(
+  orderId: string,
+  idempotencyKey: string,
+  amountCents: number
+): Promise<PaymentReceipt> {
+  // 1. Atomic Redis lock to eliminate split-brain race conditions
+  const lock = await redis.set(\`lock:pay:\${idempotencyKey}\`, '1', 'NX', 'PX', 15000);
+  if (!lock) throw new ConflictError('Duplicate in-flight checkout');
+
+  // 2. Serializable ledger commit inside PostgreSQL transaction
+  return await db.transaction(async (tx) => {
+    const existing = await tx.payments.findUnique({ where: { idempotencyKey } });
+    if (existing) return existing;
+
+    return await tx.payments.create({
+      data: { orderId, idempotencyKey, amountCents, status: 'SETTLED' },
+    });
+  });
+}`}
+        </pre>
+
+        <div className="mt-4 pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-zinc-400">
+          <span>OS Compositor Buffer: Ghostboard HWND blacklisted</span>
+          <span className="text-emerald-300">100% Clean Capture</span>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+const SimulatorPromptBar = React.memo(function SimulatorPromptBar({
+  manualInputRef,
+  ui,
+  isListening,
+  isGenerating,
+  activeModifier,
+  bridgePhrase,
+  toolbarOpen,
+  onToggleToolbar,
+  onSubmitQuery,
+  onToggleSpeech,
+  onModifierClick,
+  onTriggerBridge,
+}: {
+  manualInputRef: React.RefObject<HTMLInputElement | null>;
+  ui: SimUiCopy;
+  isListening: boolean;
+  isGenerating: boolean;
+  activeModifier: DirectorModifier;
+  bridgePhrase: string | null;
+  toolbarOpen: boolean;
+  onToggleToolbar: () => void;
+  onSubmitQuery: (query: string) => void;
+  onToggleSpeech: () => void;
+  onModifierClick: (mod: DirectorModifier) => void;
+  onTriggerBridge: () => void;
+}) {
+  const [manualInput, setManualInput] = useState('');
+
+  const handleSubmit = useCallback(
+    (e?: React.FormEvent) => {
+      if (e) e.preventDefault();
+      const q = manualInput.trim();
+      if (!q || isGenerating) return;
+      setManualInput('');
+      onSubmitQuery(q);
+    },
+    [isGenerating, manualInput, onSubmitQuery]
+  );
+
+  return (
+    <div className="p-2.5 sm:p-3.5 border-t border-white/[0.08] bg-[#080A0F] space-y-2.5 select-none">
+      <form onSubmit={handleSubmit} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
+        <div className="relative flex-1 min-w-[200px] flex items-center">
+          <input
+            ref={manualInputRef}
+            type="text"
+            value={manualInput}
+            onChange={(e) => setManualInput(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                e.preventDefault();
+                handleSubmit();
+              }
+            }}
+            placeholder={ui.inputPlaceholder}
+            className="w-full bg-[#050507] border border-white/[0.1] rounded-xl pl-3.5 pr-10 py-2 text-xs sm:text-sm text-white placeholder-zinc-400 focus:outline-none focus:border-sky-400/50 transition"
+          />
+          <button
+            type="button"
+            onClick={onToggleSpeech}
+            title={isListening ? ui.micStopTitle : ui.micStartTitle}
+            className={`absolute right-2 p-1.5 rounded-lg transition cursor-pointer ${
+              isListening
+                ? 'bg-sky-500 text-white animate-pulse'
+                : 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
+            }`}
+          >
+            {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
+          </button>
+        </div>
+
+        <div className="flex items-center justify-end gap-2 ml-auto sm:ml-0 shrink-0">
+          <button
+            type="button"
+            onClick={() => handleSubmit()}
+            disabled={!manualInput.trim() || isGenerating}
+            className="gb-apple-primary px-4 py-2 rounded-xl text-xs gap-1.5 shrink-0"
+          >
+            <span>{ui.askBtn}</span>
+            <Send className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={onToggleToolbar}
+            aria-expanded={toolbarOpen}
+            className="gb-apple-pill gap-1.5 px-3 py-2 rounded-xl text-xs font-mono shrink-0"
+            title={ui.toolsToggleLabel}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
+            <ChevronDown
+              className={`w-3.5 h-3.5 transition-transform ${toolbarOpen ? 'rotate-180' : ''}`}
+            />
+          </button>
+        </div>
+      </form>
+
+      {/* Collapsible Secondary Modifiers & Shortcuts Toolbar (CSS Grid 0fr -> 1fr) */}
+      <div className="gb-accordion-panel" data-open={toolbarOpen ? 'true' : 'false'}>
+        <div className="gb-accordion-inner">
+          <div className="pt-2 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-1.5 flex-wrap">
+              {ui.modifiers.map((mod) => {
+                const Icon = mod.Icon;
+                const active = activeModifier === mod.id;
+                return (
+                  <button
+                    key={mod.id}
+                    type="button"
+                    onClick={() => onModifierClick(mod.id)}
+                    disabled={isGenerating}
+                    title={mod.title}
+                    className={`px-2.5 py-1 rounded-lg text-xs font-mono gap-1.5 ${
+                      active ? 'gb-apple-primary' : 'gb-apple-pill'
+                    }`}
+                  >
+                    <Icon className={`w-3 h-3 ${active ? '' : 'text-sky-400'}`} />
+                    <span>{mod.label}</span>
+                    <span className="opacity-70">[{mod.keyHint}]</span>
+                  </button>
+                );
+              })}
+
+              <button
+                type="button"
+                onClick={onTriggerBridge}
+                title={ui.buyTimeTitle}
+                className={`px-2.5 py-1 rounded-lg text-xs font-mono gap-1.5 ${
+                  bridgePhrase ? 'gb-apple-primary' : 'gb-apple-pill'
+                }`}
+              >
+                <MessageCircle
+                  className={`w-3 h-3 ${bridgePhrase ? '' : 'text-amber-300'}`}
+                />
+                <span>{ui.buyTimeLabel}</span>
+                <span className="opacity-70">[5]</span>
+              </button>
+            </div>
+
+            <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-400">
+              <span>{ui.hotkeySpace}</span>
+              <span className="text-zinc-700">·</span>
+              <span>{ui.hotkeyMic}</span>
+              <span className="text-zinc-700">·</span>
+              <span>{ui.hotkeyFocus}</span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+});
+
+export const InteractiveHudSimulator = React.memo(function InteractiveHudSimulator({ t }: Props) {
   const { locale } = useLocale();
   const ui = locale === 'ua' ? SIM_UI.ua : SIM_UI.en;
   const hasUserInteractedRef = useRef(false);
@@ -672,7 +893,9 @@ export function InteractiveHudSimulator({ t }: Props) {
   const viewMode: ViewMode = splitPercent >= 92 ? 'candidate' : splitPercent <= 8 ? 'recruiter' : 'split';
   const stageGridRef = useRef<HTMLDivElement>(null);
   const stageRectRef = useRef<DOMRect | null>(null);
-  const layer1ContainerRef = useRef<HTMLDivElement>(null);
+  const stageRectDirtyRef = useRef(true);
+  const curtainRafRef = useRef<number>(0);
+  const pendingCurtainXRef = useRef<number | null>(null);
   const layer2Ref = useRef<HTMLDivElement>(null);
   const dividerTrackRef = useRef<HTMLDivElement>(null);
   const dividerHandleRef = useRef<HTMLDivElement>(null);
@@ -701,7 +924,6 @@ export function InteractiveHudSimulator({ t }: Props) {
   const [bridgePhrase, setBridgePhrase] = useState<string | null>(null);
   const [screenshotNotice, setScreenshotNotice] = useState<string | null>(null);
 
-  const [manualInput, setManualInput] = useState('');
   const [activeQuestion, setActiveQuestion] = useState(ui.seed.activeQuestionShort);
 
   const [isListening, setIsListening] = useState(false);
@@ -709,8 +931,10 @@ export function InteractiveHudSimulator({ t }: Props) {
   const vuMeterRef = useRef<HTMLDivElement>(null);
 
   const [isGenerating, setIsGenerating] = useState(false);
+  const isGeneratingRef = useRef(false);
   const [ttftMs, setTtftMs] = useState<number | null>(420);
-  const [liveTtftCounter, setLiveTtftCounter] = useState('~300ms–1.2s');
+  const ttftReadoutRef = useRef<HTMLSpanElement>(null);
+  const ttftPostReadoutRef = useRef<HTMLSpanElement>(null);
   const [aiMeta, setAiMeta] = useState<MetaTagInfo | null>({
     domain: 'Backend',
     level: 'Senior',
@@ -729,6 +953,10 @@ export function InteractiveHudSimulator({ t }: Props) {
   const [displayedPillars, setDisplayedPillars] = useState<string[]>(ui.seed.pillars);
   const [displayedDeepDive, setDisplayedDeepDive] = useState(ui.seed.deepDive);
 
+  const pacerHookLenRef = useRef(ui.seed.hook.length);
+  const pacerPillarLensRef = useRef<number[]>(ui.seed.pillars.map((p) => p.length));
+  const pacerDeepDiveLenRef = useRef(ui.seed.deepDive.length);
+
   const targetAnswerRef = useRef<{
     hook: string;
     pillars: string[];
@@ -742,6 +970,11 @@ export function InteractiveHudSimulator({ t }: Props) {
   const abortControllerRef = useRef<AbortController | null>(null);
   const pacerTimerRef = useRef<number | null>(null);
   const ttftTimerRef = useRef<number | null>(null);
+  const chunkParseRafRef = useRef<number>(0);
+  const copyCodeTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const copyHookTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const screenshotTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const queuedTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const frozenRef = useRef(false);
   const answerScrollRef = useRef<HTMLDivElement>(null);
   const manualInputRef = useRef<HTMLInputElement>(null);
@@ -750,25 +983,50 @@ export function InteractiveHudSimulator({ t }: Props) {
   // Sync seed snapshot cleanly when locale changes before interaction
   useEffect(() => {
     const nextUi = locale === 'ua' ? SIM_UI.ua : SIM_UI.en;
-    setSelectedLanguage(locale === 'ua' ? 'uk' : 'en');
-    if (hasUserInteractedRef.current) return;
+    const id = window.requestAnimationFrame(() => {
+      setSelectedLanguage(locale === 'ua' ? 'uk' : 'en');
+      if (hasUserInteractedRef.current) return;
 
-    setActiveQuestion(nextUi.seed.activeQuestionShort);
-    setAiMeta({
-      domain: 'Backend',
-      level: 'Senior',
-      language: nextUi.seed.metaLang,
-      raw: nextUi.seed.metaRaw,
+      setActiveQuestion(nextUi.seed.activeQuestionShort);
+      setAiMeta({
+        domain: 'Backend',
+        level: 'Senior',
+        language: nextUi.seed.metaLang,
+        raw: nextUi.seed.metaRaw,
+      });
+      targetAnswerRef.current = {
+        hook: nextUi.seed.hook,
+        pillars: nextUi.seed.pillars,
+        deepDive: nextUi.seed.deepDive,
+      };
+      pacerHookLenRef.current = nextUi.seed.hook.length;
+      pacerPillarLensRef.current = nextUi.seed.pillars.map((p) => p.length);
+      pacerDeepDiveLenRef.current = nextUi.seed.deepDive.length;
+      setDisplayedHook(nextUi.seed.hook);
+      setDisplayedPillars(nextUi.seed.pillars);
+      setDisplayedDeepDive(nextUi.seed.deepDive);
     });
-    targetAnswerRef.current = {
-      hook: nextUi.seed.hook,
-      pillars: nextUi.seed.pillars,
-      deepDive: nextUi.seed.deepDive,
-    };
-    setDisplayedHook(nextUi.seed.hook);
-    setDisplayedPillars(nextUi.seed.pillars);
-    setDisplayedDeepDive(nextUi.seed.deepDive);
+    return () => window.cancelAnimationFrame(id);
   }, [locale]);
+
+  useEffect(() => {
+    return () => {
+      abortControllerRef.current?.abort();
+      if (pacerTimerRef.current) window.clearInterval(pacerTimerRef.current);
+      if (ttftTimerRef.current) window.clearInterval(ttftTimerRef.current);
+      if (chunkParseRafRef.current) window.cancelAnimationFrame(chunkParseRafRef.current);
+      if (curtainRafRef.current) window.cancelAnimationFrame(curtainRafRef.current);
+      if (copyCodeTimerRef.current) clearTimeout(copyCodeTimerRef.current);
+      if (copyHookTimerRef.current) clearTimeout(copyHookTimerRef.current);
+      if (screenshotTimerRef.current) clearTimeout(screenshotTimerRef.current);
+      if (queuedTimerRef.current) clearTimeout(queuedTimerRef.current);
+      try {
+        recognitionRef.current?.stop();
+      } catch {
+        // Ignore cleanup errors on stopped speech recognizer
+      }
+    };
+  }, []);
 
   useEffect(() => {
     frozenRef.current = isFrozen;
@@ -875,15 +1133,18 @@ export function InteractiveHudSimulator({ t }: Props) {
   );
 
   useEffect(() => {
-    const invalidateRect = () => {
-      stageRectRef.current = null;
+    const markDirty = () => {
+      stageRectDirtyRef.current = true;
     };
-    window.addEventListener('scroll', invalidateRect, { passive: true });
-    window.addEventListener('resize', invalidateRect, { passive: true });
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(markDirty) : null;
+    if (stageGridRef.current) ro?.observe(stageGridRef.current);
+    window.addEventListener('scroll', markDirty, { passive: true });
+    window.addEventListener('resize', markDirty, { passive: true });
     return () => {
       if (commitSplitTimerRef.current) window.clearTimeout(commitSplitTimerRef.current);
-      window.removeEventListener('scroll', invalidateRect);
-      window.removeEventListener('resize', invalidateRect);
+      ro?.disconnect();
+      window.removeEventListener('scroll', markDirty);
+      window.removeEventListener('resize', markDirty);
     };
   }, []);
 
@@ -891,9 +1152,12 @@ export function InteractiveHudSimulator({ t }: Props) {
     (clientX: number) => {
       const el = stageGridRef.current;
       if (!el) return;
-      const rect = stageRectRef.current || el.getBoundingClientRect();
-      stageRectRef.current = rect;
-      if (rect.width <= 0) return;
+      if (stageRectDirtyRef.current || !stageRectRef.current) {
+        stageRectRef.current = el.getBoundingClientRect();
+        stageRectDirtyRef.current = false;
+      }
+      const rect = stageRectRef.current;
+      if (!rect || rect.width <= 0) return;
       const pct = ((clientX - rect.left) / rect.width) * 100;
       applySplitPercent(pct, false);
     },
@@ -905,7 +1169,7 @@ export function InteractiveHudSimulator({ t }: Props) {
       e.preventDefault();
       e.stopPropagation();
       isDraggingCurtainRef.current = true;
-      stageRectRef.current = stageGridRef.current?.getBoundingClientRect() ?? null;
+      stageRectDirtyRef.current = true;
       e.currentTarget.setPointerCapture(e.pointerId);
       updateSplitFromClientX(e.clientX);
     },
@@ -915,7 +1179,15 @@ export function InteractiveHudSimulator({ t }: Props) {
   const handleCurtainPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
       if (!isDraggingCurtainRef.current) return;
-      updateSplitFromClientX(e.clientX);
+      pendingCurtainXRef.current = e.clientX;
+      if (!curtainRafRef.current) {
+        curtainRafRef.current = window.requestAnimationFrame(() => {
+          curtainRafRef.current = 0;
+          if (pendingCurtainXRef.current != null && isDraggingCurtainRef.current) {
+            updateSplitFromClientX(pendingCurtainXRef.current);
+          }
+        });
+      }
     },
     [updateSplitFromClientX]
   );
@@ -923,7 +1195,12 @@ export function InteractiveHudSimulator({ t }: Props) {
   const handleCurtainPointerUp = useCallback((e: React.PointerEvent<HTMLDivElement>) => {
     if (!isDraggingCurtainRef.current) return;
     isDraggingCurtainRef.current = false;
-    stageRectRef.current = null;
+    pendingCurtainXRef.current = null;
+    if (curtainRafRef.current) {
+      window.cancelAnimationFrame(curtainRafRef.current);
+      curtainRafRef.current = 0;
+    }
+    stageRectDirtyRef.current = true;
     setSplitPercent(currentSplitRef.current);
     try {
       e.currentTarget.releasePointerCapture(e.pointerId);
@@ -933,51 +1210,56 @@ export function InteractiveHudSimulator({ t }: Props) {
   }, []);
 
   const startSmoothPacer = useCallback(() => {
-    if (pacerTimerRef.current) clearInterval(pacerTimerRef.current);
+    if (pacerTimerRef.current) {
+      window.clearInterval(pacerTimerRef.current);
+      pacerTimerRef.current = null;
+    }
 
     pacerTimerRef.current = window.setInterval(() => {
-      if (frozenRef.current) return;
+      if (frozenRef.current || document.hidden) return;
 
       const target = targetAnswerRef.current;
       const targetHook = target.hook;
       const targetPillars = target.pillars;
       const targetDeepDive = target.deepDive;
 
-      let hookDone = false;
-      setDisplayedHook((prev) => {
-        if (prev.length < targetHook.length) {
-          return targetHook.slice(0, prev.length + 2);
+      if (pacerHookLenRef.current < targetHook.length) {
+        pacerHookLenRef.current = Math.min(targetHook.length, pacerHookLenRef.current + 2);
+        setDisplayedHook(targetHook.slice(0, pacerHookLenRef.current));
+        return;
+      }
+
+      const lens = pacerPillarLensRef.current;
+      let pillarAdvanced = false;
+      for (let i = 0; i < targetPillars.length; i++) {
+        const tgt = targetPillars[i] || '';
+        const curLen = lens[i] || 0;
+        if (curLen < tgt.length) {
+          lens[i] = Math.min(tgt.length, curLen + 2);
+          pillarAdvanced = true;
+          break;
         }
-        hookDone = true;
-        return prev;
-      });
+      }
+      if (pillarAdvanced) {
+        setDisplayedPillars(targetPillars.map((tgt, idx) => tgt.slice(0, lens[idx] || 0)));
+        return;
+      }
 
-      if (!hookDone) return;
+      if (pacerDeepDiveLenRef.current < targetDeepDive.length) {
+        pacerDeepDiveLenRef.current = Math.min(
+          targetDeepDive.length,
+          pacerDeepDiveLenRef.current + 3
+        );
+        setDisplayedDeepDive(targetDeepDive.slice(0, pacerDeepDiveLenRef.current));
+        return;
+      }
 
-      let pillarsDone = false;
-      setDisplayedPillars((prevPillars) => {
-        const next = [...prevPillars];
-        for (let i = 0; i < targetPillars.length; i++) {
-          const cur = next[i] || '';
-          const tgt = targetPillars[i] || '';
-          if (cur.length < tgt.length) {
-            next[i] = tgt.slice(0, cur.length + 2);
-            return next;
-          }
-        }
-        pillarsDone = true;
-        return next;
-      });
-
-      if (!pillarsDone) return;
-
-      setDisplayedDeepDive((prev) => {
-        if (prev.length < targetDeepDive.length) {
-          return targetDeepDive.slice(0, prev.length + 3);
-        }
-        return prev;
-      });
-    }, 13);
+      // Auto-halt pacer completely when stream is finished and all text is revealed (0% idle CPU)
+      if (!isGeneratingRef.current && pacerTimerRef.current) {
+        window.clearInterval(pacerTimerRef.current);
+        pacerTimerRef.current = null;
+      }
+    }, 16);
   }, []);
 
   const triggerAiQuery = useCallback(
@@ -1008,23 +1290,29 @@ export function InteractiveHudSimulator({ t }: Props) {
 
       setBridgePhrase(null);
       setActiveQuestion(q);
+      isGeneratingRef.current = true;
       setIsGenerating(true);
       setHudError(null);
       setTtftMs(null);
 
       targetAnswerRef.current = { hook: '', pillars: [], deepDive: '' };
+      pacerHookLenRef.current = 0;
+      pacerPillarLensRef.current = [];
+      pacerDeepDiveLenRef.current = 0;
       setDisplayedHook('');
       setDisplayedPillars([]);
       setDisplayedDeepDive('');
 
       const requestStartMs = performance.now();
-      setLiveTtftCounter('20ms');
+      if (ttftReadoutRef.current) ttftReadoutRef.current.textContent = '20ms';
+      if (ttftPostReadoutRef.current) ttftPostReadoutRef.current.textContent = '20ms';
       if (ttftTimerRef.current) clearInterval(ttftTimerRef.current);
       ttftTimerRef.current = window.setInterval(() => {
-        if (frozenRef.current) return;
-        const elapsedMs = Math.round(performance.now() - requestStartMs);
-        setLiveTtftCounter(`${elapsedMs}ms`);
-      }, 24);
+        if (frozenRef.current || document.hidden) return;
+        const text = `${Math.round(performance.now() - requestStartMs)}ms`;
+        if (ttftReadoutRef.current) ttftReadoutRef.current.textContent = text;
+        if (ttftPostReadoutRef.current) ttftPostReadoutRef.current.textContent = text;
+      }, 32);
 
       startSmoothPacer();
 
@@ -1066,6 +1354,35 @@ export function InteractiveHudSimulator({ t }: Props) {
         let fullText = '';
         let firstTokenTime: number | null = null;
 
+        const commitParsedStream = () => {
+          const safeAccumulated = holdUnclosedTagBuffer(fullText);
+          const structured = parseStructuredGhostboardOutput(safeAccumulated);
+          const cleanHook = cleanStreamText(structured.hook);
+          const cleanPillars = structured.pillars.map((p) => cleanStreamText(p)).filter(Boolean);
+          const cleanDeepDive = cleanStreamText(structured.deepDive);
+
+          if (
+            !firstTokenTime &&
+            (cleanHook.length > 0 || (!fullText.startsWith('<') && fullText.trim().length > 0))
+          ) {
+            firstTokenTime = performance.now();
+            const ms = Math.round(firstTokenTime - requestStartMs);
+            setTtftMs(ms);
+            if (ttftTimerRef.current) {
+              clearInterval(ttftTimerRef.current);
+              ttftTimerRef.current = null;
+            }
+          }
+          targetAnswerRef.current = {
+            hook: cleanHook,
+            pillars: cleanPillars,
+            deepDive: cleanDeepDive,
+          };
+          if (structured.meta) {
+            setAiMeta(structured.meta);
+          }
+        };
+
         while (true) {
           const { done, value } = await reader.read();
           if (done) break;
@@ -1075,6 +1392,7 @@ export function InteractiveHudSimulator({ t }: Props) {
           buffer = lines.pop() || '';
 
           let currentEvent = 'chunk';
+          let receivedChunkText = false;
           for (const line of lines) {
             const trimmed = line.trim();
             if (!trimmed) continue;
@@ -1094,8 +1412,10 @@ export function InteractiveHudSimulator({ t }: Props) {
                 if (currentEvent === 'telemetry') {
                   const ms = parsed.ttftMs || Math.round(performance.now() - requestStartMs);
                   setTtftMs(ms);
-                  setLiveTtftCounter(`${ms}ms`);
-                  if (ttftTimerRef.current) clearInterval(ttftTimerRef.current);
+                  if (ttftTimerRef.current) {
+                    clearInterval(ttftTimerRef.current);
+                    ttftTimerRef.current = null;
+                  }
                 } else if (currentEvent === 'meta') {
                   setAiMeta({
                     domain: parsed.domain || 'Engineering',
@@ -1105,33 +1425,7 @@ export function InteractiveHudSimulator({ t }: Props) {
                   });
                 } else if (currentEvent === 'chunk' && parsed.text) {
                   fullText += parsed.text;
-
-                  const safeAccumulated = holdUnclosedTagBuffer(fullText);
-                  const structured = parseStructuredGhostboardOutput(safeAccumulated);
-                  const cleanHook = cleanStreamText(structured.hook);
-                  const cleanPillars = structured.pillars
-                    .map((p) => cleanStreamText(p))
-                    .filter(Boolean);
-                  const cleanDeepDive = cleanStreamText(structured.deepDive);
-
-                  if (
-                    !firstTokenTime &&
-                    (cleanHook.length > 0 || (!fullText.startsWith('<') && fullText.trim().length > 0))
-                  ) {
-                    firstTokenTime = performance.now();
-                    const ms = Math.round(firstTokenTime - requestStartMs);
-                    setTtftMs(ms);
-                    setLiveTtftCounter(`${ms}ms`);
-                    if (ttftTimerRef.current) clearInterval(ttftTimerRef.current);
-                  }
-                  targetAnswerRef.current = {
-                    hook: cleanHook,
-                    pillars: cleanPillars,
-                    deepDive: cleanDeepDive,
-                  };
-                  if (structured.meta) {
-                    setAiMeta(structured.meta);
-                  }
+                  receivedChunkText = true;
                 } else if (currentEvent === 'error') {
                   throw new StreamPayloadError(parsed.message || ui.errAiGen);
                 }
@@ -1140,6 +1434,22 @@ export function InteractiveHudSimulator({ t }: Props) {
               }
             }
           }
+
+          if (receivedChunkText) {
+            if (!firstTokenTime) {
+              commitParsedStream();
+            } else if (!chunkParseRafRef.current) {
+              chunkParseRafRef.current = window.requestAnimationFrame(() => {
+                chunkParseRafRef.current = 0;
+                commitParsedStream();
+              });
+            }
+          }
+        }
+
+        if (chunkParseRafRef.current) {
+          window.cancelAnimationFrame(chunkParseRafRef.current);
+          chunkParseRafRef.current = 0;
         }
 
         const finalStructured = parseStructuredGhostboardOutput(holdUnclosedTagBuffer(fullText));
@@ -1164,8 +1474,12 @@ export function InteractiveHudSimulator({ t }: Props) {
         const msg = (err as Error)?.message || ui.errGeneric;
         setHudError({ code: 'AI_STREAM_ERROR', message: msg });
       } finally {
+        isGeneratingRef.current = false;
         setIsGenerating(false);
-        if (ttftTimerRef.current) clearInterval(ttftTimerRef.current);
+        if (ttftTimerRef.current) {
+          clearInterval(ttftTimerRef.current);
+          ttftTimerRef.current = null;
+        }
       }
     },
     [activeModifier, applySplitPercent, locale, selectedLanguage, startSmoothPacer, ui, viewMode]
@@ -1179,7 +1493,8 @@ export function InteractiveHudSimulator({ t }: Props) {
         setQueuedQueries((pending) => {
           if (pending.length > 0) {
             const latest = pending[pending.length - 1];
-            setTimeout(() => {
+            if (queuedTimerRef.current) clearTimeout(queuedTimerRef.current);
+            queuedTimerRef.current = setTimeout(() => {
               triggerAiQuery(latest.query, latest.modifier, latest.lang);
             }, 0);
           }
@@ -1190,15 +1505,11 @@ export function InteractiveHudSimulator({ t }: Props) {
     });
   }, [triggerAiQuery]);
 
-  const handleManualSubmit = useCallback(
-    (e?: React.FormEvent) => {
-      if (e) e.preventDefault();
-      if (!manualInput.trim() || isGenerating) return;
-      const q = manualInput.trim();
-      setManualInput('');
+  const handleSubmitPromptQuery = useCallback(
+    (q: string) => {
       triggerAiQuery(q, activeModifier, selectedLanguage);
     },
-    [activeModifier, isGenerating, manualInput, selectedLanguage, triggerAiQuery]
+    [activeModifier, selectedLanguage, triggerAiQuery]
   );
 
   const handleChipClick = useCallback(
@@ -1369,16 +1680,18 @@ export function InteractiveHudSimulator({ t }: Props) {
   const handleCopyCode = useCallback((code: string) => {
     navigator.clipboard.writeText(code);
     setCopiedCode(true);
-    setTimeout(() => setCopiedCode(false), 2000);
+    if (copyCodeTimerRef.current) clearTimeout(copyCodeTimerRef.current);
+    copyCodeTimerRef.current = setTimeout(() => setCopiedCode(false), 2000);
   }, []);
 
   const handleCopyHook = useCallback((hook: string) => {
     navigator.clipboard.writeText(sanitizeRenderText(hook));
     setCopiedHook(true);
-    setTimeout(() => setCopiedHook(false), 2000);
+    if (copyHookTimerRef.current) clearTimeout(copyHookTimerRef.current);
+    copyHookTimerRef.current = setTimeout(() => setCopiedHook(false), 2000);
   }, []);
 
-  const setPresetMode = (mode: ViewMode) => {
+  const setPresetMode = useCallback((mode: ViewMode) => {
     const nextPct = mode === 'candidate' ? 100 : mode === 'split' ? 54 : 0;
     applySplitPercent(nextPct, true);
     trackFunnelEvent('stealth_toggle_switched', {
@@ -1386,7 +1699,11 @@ export function InteractiveHudSimulator({ t }: Props) {
       mode: mode === 'recruiter' ? 'recruiter' : 'candidate',
       splitView: mode,
     });
-  };
+  }, [applySplitPercent, locale]);
+
+  const handleToggleToolbar = useCallback(() => {
+    setToolbarOpen((o) => !o);
+  }, []);
 
   return (
     <section
@@ -1504,48 +1821,7 @@ export function InteractiveHudSimulator({ t }: Props) {
             className="relative grid grid-cols-1 overflow-hidden bg-[#050507]"
           >
             {/* LAYER 1 (Bottom / Full Width): Clean VS Code Screen Share (Recruiter View) */}
-            <div
-              ref={layer1ContainerRef}
-              aria-hidden={splitPercent > 95}
-              className="col-start-1 row-start-1 p-3 sm:p-6 flex flex-col justify-between min-h-[500px] sm:min-h-[540px] select-none"
-            >
-              <div className="rounded-2xl border border-white/[0.08] bg-[#08090d] p-4 sm:p-5 flex-1 flex flex-col justify-between">
-                <div className="flex flex-wrap items-center justify-between gap-2 text-xs font-mono text-zinc-400 pb-3 mb-3 border-b border-white/[0.07]">
-                  <span>src/services/payment_service.ts</span>
-                  <span className="inline-flex items-center gap-1.5 text-emerald-200">
-                    <ShieldCheck className="w-3.5 h-3.5 text-emerald-400" />
-                    <span>Zoom Screen Share: Clean IDE · 0px HUD Leak</span>
-                  </span>
-                </div>
-
-                <pre className="text-zinc-300 font-mono text-xs sm:text-[13px] leading-6 overflow-x-auto my-auto">
-{`export async function processIdempotentPayment(
-  orderId: string,
-  idempotencyKey: string,
-  amountCents: number
-): Promise<PaymentReceipt> {
-  // 1. Atomic Redis lock to eliminate split-brain race conditions
-  const lock = await redis.set(\`lock:pay:\${idempotencyKey}\`, '1', 'NX', 'PX', 15000);
-  if (!lock) throw new ConflictError('Duplicate in-flight checkout');
-
-  // 2. Serializable ledger commit inside PostgreSQL transaction
-  return await db.transaction(async (tx) => {
-    const existing = await tx.payments.findUnique({ where: { idempotencyKey } });
-    if (existing) return existing;
-
-    return await tx.payments.create({
-      data: { orderId, idempotencyKey, amountCents, status: 'SETTLED' },
-    });
-  });
-}`}
-                </pre>
-
-                <div className="mt-4 pt-3 border-t border-white/[0.06] flex flex-wrap items-center justify-between gap-2 text-[11px] font-mono text-zinc-400">
-                  <span>OS Compositor Buffer: Ghostboard HWND blacklisted</span>
-                  <span className="text-emerald-300">100% Clean Capture</span>
-                </div>
-              </div>
-            </div>
+            <RecruiterIdeLayer hidden={splitPercent > 95} />
 
             {/* LAYER 2 (Top / Direct clip-path with zero nested RenderPass): Floating Ghostboard Eyeline HUD */}
             <div
@@ -1615,8 +1891,8 @@ export function InteractiveHudSimulator({ t }: Props) {
                           : ui.statusReady}
                       </span>
                       <span className="text-zinc-600">·</span>
-                      <span className="text-sky-300 font-semibold">
-                        {ttftMs ? `~${ttftMs}ms` : liveTtftCounter}
+                      <span ref={ttftReadoutRef} className="text-sky-300 font-semibold">
+                        {ttftMs ? `~${ttftMs}ms` : '~300ms–1.2s'}
                       </span>
                     </span>
 
@@ -1750,7 +2026,8 @@ export function InteractiveHudSimulator({ t }: Props) {
                             type="button"
                             onClick={() => {
                               setScreenshotNotice(ui.screenshotDoneMsg);
-                              setTimeout(() => setScreenshotNotice(null), 2600);
+                              if (screenshotTimerRef.current) clearTimeout(screenshotTimerRef.current);
+                              screenshotTimerRef.current = setTimeout(() => setScreenshotNotice(null), 2600);
                               setIsOptionsOpen(false);
                             }}
                             className="w-full px-2.5 py-1.5 rounded-lg bg-white/[0.05] hover:bg-white/[0.1] border border-white/[0.09] text-xs font-mono text-zinc-200 flex items-center justify-center gap-1.5 cursor-pointer"
@@ -1848,116 +2125,20 @@ export function InteractiveHudSimulator({ t }: Props) {
                 </div>
 
                 {/* Prompt Bar + Collapsible Secondary Modifiers & Shortcuts */}
-                <div className="p-2.5 sm:p-3.5 border-t border-white/[0.08] bg-[#080A0F] space-y-2.5 select-none">
-                  <form onSubmit={handleManualSubmit} className="flex flex-wrap sm:flex-nowrap items-center gap-2">
-                    <div className="relative flex-1 min-w-[200px] flex items-center">
-                      <input
-                        ref={manualInputRef}
-                        type="text"
-                        value={manualInput}
-                        onChange={(e) => setManualInput(e.target.value)}
-                        onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
-                            e.preventDefault();
-                            handleManualSubmit();
-                          }
-                        }}
-                        placeholder={ui.inputPlaceholder}
-                        className="w-full bg-[#050507] border border-white/[0.1] rounded-xl pl-3.5 pr-10 py-2 text-xs sm:text-sm text-white placeholder-zinc-400 focus:outline-none focus:border-sky-400/50 transition"
-                      />
-                      <button
-                        type="button"
-                        onClick={toggleSpeech}
-                        title={isListening ? ui.micStopTitle : ui.micStartTitle}
-                        className={`absolute right-2 p-1.5 rounded-lg transition cursor-pointer ${
-                          isListening
-                            ? 'bg-sky-500 text-white animate-pulse'
-                            : 'text-zinc-400 hover:text-white hover:bg-white/[0.08]'
-                        }`}
-                      >
-                        {isListening ? <MicOff className="w-3.5 h-3.5" /> : <Mic className="w-3.5 h-3.5" />}
-                      </button>
-                    </div>
-
-                    <div className="flex items-center justify-end gap-2 ml-auto sm:ml-0 shrink-0">
-                      <button
-                        type="button"
-                        onClick={() => handleManualSubmit()}
-                        disabled={!manualInput.trim() || isGenerating}
-                        className="gb-apple-primary px-4 py-2 rounded-xl text-xs gap-1.5 shrink-0"
-                      >
-                        <span>{ui.askBtn}</span>
-                        <Send className="w-3.5 h-3.5" />
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => setToolbarOpen((o) => !o)}
-                        aria-expanded={toolbarOpen}
-                        className="gb-apple-pill gap-1.5 px-3 py-2 rounded-xl text-xs font-mono shrink-0"
-                        title={ui.toolsToggleLabel}
-                      >
-                        <SlidersHorizontal className="w-3.5 h-3.5 text-sky-400" />
-                        <ChevronDown
-                          className={`w-3.5 h-3.5 transition-transform ${toolbarOpen ? 'rotate-180' : ''}`}
-                        />
-                      </button>
-                    </div>
-                  </form>
-
-                  {/* Collapsible Secondary Modifiers & Shortcuts Toolbar (CSS Grid 0fr -> 1fr) */}
-                  <div className="gb-accordion-panel" data-open={toolbarOpen ? 'true' : 'false'}>
-                    <div className="gb-accordion-inner">
-                      <div className="pt-2 border-t border-white/[0.07] flex flex-wrap items-center justify-between gap-2">
-                        <div className="flex items-center gap-1.5 flex-wrap">
-                          {ui.modifiers.map((mod) => {
-                            const Icon = mod.Icon;
-                            const active = activeModifier === mod.id;
-                            return (
-                              <button
-                                key={mod.id}
-                                type="button"
-                                onClick={() => handleModifierClick(mod.id)}
-                                disabled={isGenerating}
-                                title={mod.title}
-                                className={`px-2.5 py-1 rounded-lg text-xs font-mono gap-1.5 ${
-                                  active ? 'gb-apple-primary' : 'gb-apple-pill'
-                                }`}
-                              >
-                                <Icon className={`w-3 h-3 ${active ? '' : 'text-sky-400'}`} />
-                                <span>{mod.label}</span>
-                                <span className="opacity-70">[{mod.keyHint}]</span>
-                              </button>
-                            );
-                          })}
-
-                          <button
-                            type="button"
-                            onClick={handleTriggerBridge}
-                            title={ui.buyTimeTitle}
-                            className={`px-2.5 py-1 rounded-lg text-xs font-mono gap-1.5 ${
-                              bridgePhrase ? 'gb-apple-primary' : 'gb-apple-pill'
-                            }`}
-                          >
-                            <MessageCircle
-                              className={`w-3 h-3 ${bridgePhrase ? '' : 'text-amber-300'}`}
-                            />
-                            <span>{ui.buyTimeLabel}</span>
-                            <span className="opacity-70">[5]</span>
-                          </button>
-                        </div>
-
-                        <div className="flex items-center gap-2 text-[11px] font-mono text-zinc-400">
-                          <span>{ui.hotkeySpace}</span>
-                          <span className="text-zinc-700">·</span>
-                          <span>{ui.hotkeyMic}</span>
-                          <span className="text-zinc-700">·</span>
-                          <span>{ui.hotkeyFocus}</span>
-                        </div>
-                      </div>
-                    </div>
-                  </div>
-                </div>
+                <SimulatorPromptBar
+                  manualInputRef={manualInputRef}
+                  ui={ui}
+                  isListening={isListening}
+                  isGenerating={isGenerating}
+                  activeModifier={activeModifier}
+                  bridgePhrase={bridgePhrase}
+                  toolbarOpen={toolbarOpen}
+                  onToggleToolbar={handleToggleToolbar}
+                  onSubmitQuery={handleSubmitPromptQuery}
+                  onToggleSpeech={toggleSpeech}
+                  onModifierClick={handleModifierClick}
+                  onTriggerBridge={handleTriggerBridge}
+                />
               </div>
             </div>
 
@@ -2054,7 +2235,11 @@ export function InteractiveHudSimulator({ t }: Props) {
                 </div>
                 <div className="text-xs leading-snug">
                   <span className="font-semibold text-[#FAFAFA] tabular-nums">
-                    {ui.firstTokenPrefix} {ttftMs ? `~${ttftMs}ms` : liveTtftCounter} {ui.firstTokenSuffix}
+                    {ui.firstTokenPrefix}{' '}
+                    <span ref={ttftPostReadoutRef}>
+                      {ttftMs ? `~${ttftMs}ms` : '~300ms–1.2s'}
+                    </span>{' '}
+                    {ui.firstTokenSuffix}
                   </span>
                   <span className="block text-xs text-zinc-400 mt-0.5">{ui.desktopAutoSub}</span>
                 </div>
@@ -2080,5 +2265,5 @@ export function InteractiveHudSimulator({ t }: Props) {
       </div>
     </section>
   );
-}
+});
 export default InteractiveHudSimulator;

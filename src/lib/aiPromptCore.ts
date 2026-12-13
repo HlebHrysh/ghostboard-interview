@@ -240,6 +240,20 @@ function determineSeniority(profile?: CandidateContext): AiSeniority {
   return 'Senior';
 }
 
+const OUTPUT_LANG_NAMES: Record<string, string> = {
+  uk: 'Ukrainian (Українська мова). Все простою українською мовою своїми словами, технічні терміни англійською',
+  en: 'English (Simple, clear conversational Technical English at B2 level)',
+  ru: 'Russian (Русский язык). Все простым живым русским языком своими словами, технические термины на английском',
+  pl: 'Polish (Język polski)',
+  de: 'German (Deutsch)',
+  fr: 'French (Français)',
+  es: 'Spanish (Español)',
+  pt: 'Portuguese (Português)',
+  it: 'Italian (Italiano)',
+  cs: 'Czech (Čeština)',
+  nl: 'Dutch (Nederlands)',
+};
+
 /**
  * Builds language rules and instructions.
  */
@@ -309,21 +323,7 @@ Example: Optimistic locking checks a version number on save instead of locking r
     };
   }
 
-  const LANG_NAMES: Record<string, string> = {
-    uk: 'Ukrainian (Українська мова). Все простою українською мовою своїми словами, технічні терміни англійською',
-    en: 'English (Simple, clear conversational Technical English at B2 level)',
-    ru: 'Russian (Русский язык). Все простым живым русским языком своими словами, технические термины на английском',
-    pl: 'Polish (Język polski)',
-    de: 'German (Deutsch)',
-    fr: 'French (Français)',
-    es: 'Spanish (Español)',
-    pt: 'Portuguese (Português)',
-    it: 'Italian (Italiano)',
-    cs: 'Czech (Čeština)',
-    nl: 'Dutch (Nederlands)',
-  };
-
-  const name = LANG_NAMES[outputLanguage] || `the language with code "${outputLanguage}"`;
+  const name = OUTPUT_LANG_NAMES[outputLanguage] || `the language with code "${outputLanguage}"`;
   return {
     targetLangCode: outputLanguage,
     isBilingual: false,
@@ -541,7 +541,8 @@ export function buildGhostboardSystemPrompt(options: {
 
   // Resume / CV Context injection (sanitized to eliminate factory boilerplate & fake stories)
   const cvPieces: string[] = [];
-  if (profile?.role?.trim()) cvPieces.push(`Target Role: ${profile.role.trim()}`);
+  const targetRole = profile?.role?.trim();
+  if (targetRole) cvPieces.push(`Target Role: ${targetRole}`);
   const rawLevel = profile?.level?.trim() || profile?.experienceLevel?.trim();
   if (rawLevel) cvPieces.push(`Level: ${rawLevel}`);
   const resolvedStack =
@@ -550,15 +551,19 @@ export function buildGhostboardSystemPrompt(options: {
       ? profile.techStack.join(', ')
       : undefined);
   if (resolvedStack) cvPieces.push(`Stack: ${resolvedStack}`);
-  if (profile?.cvContext?.trim()) cvPieces.push(`CV Context: ${profile.cvContext.trim().slice(0, 500)}`);
-  if (profile?.resumeContext?.trim()) cvPieces.push(`Resume: ${profile.resumeContext.trim().slice(0, 500)}`);
-  if (profile?.customBio?.trim()) cvPieces.push(`Bio: ${profile.customBio.trim().slice(0, 500)}`);
+  const cvCtx = profile?.cvContext?.trim();
+  if (cvCtx) cvPieces.push(`CV Context: ${cvCtx.slice(0, 500)}`);
+  const resumeCtx = profile?.resumeContext?.trim();
+  if (resumeCtx) cvPieces.push(`Resume: ${resumeCtx.slice(0, 500)}`);
+  const customBio = profile?.customBio?.trim();
+  if (customBio) cvPieces.push(`Bio: ${customBio.slice(0, 500)}`);
   const customCtx = profile?.customContext?.trim();
   if (customCtx && !customCtx.startsWith(DEFAULT_CUSTOM_CONTEXT_PREFIX)) {
     cvPieces.push(`Context: ${customCtx.slice(0, 500)}`);
   }
-  if (profile?.jobDescription?.trim()) {
-    cvPieces.push(`Job: ${profile.jobDescription.trim().slice(0, 300)}`);
+  const jobDesc = profile?.jobDescription?.trim();
+  if (jobDesc) {
+    cvPieces.push(`Job: ${jobDesc.slice(0, 300)}`);
   }
 
   const rawNuances = (profile?.customNuances || profile?.aiDirectives?.customNuances || '').trim();
@@ -582,9 +587,7 @@ export function buildGhostboardSystemPrompt(options: {
     }
   }
 
-  const hasRealCv = Boolean(
-    profile?.cvContext?.trim() || profile?.resumeContext?.trim() || profile?.customBio?.trim()
-  );
+  const hasRealCv = Boolean(cvCtx || resumeCtx || customBio);
 
   const cvContextString =
     cvPieces.length > 0
@@ -837,24 +840,58 @@ export function parseBilingualParts(text: string): Array<{ text: string; isTrans
   return parts;
 }
 
+const TRAILING_END_RE = /(?:\r?\n|\s)*(?:<<<\s*END\s*>>>|\[DONE\])\s*$/gi;
+const TRAILING_OPEN_DELIM_RE = /(?:\r?\n|\s)*<{3,}[^\n<>]*>{0,2}$/i;
+const TRAILING_LONE_ANGLE_RE = /(?:^|\r?\n)[ \t]*<{1,2}$/;
+const TRAILING_PARTIAL_TAG_RE =
+  /(?:\r?\n|\s)*<{1,2}[ \t]*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)$/i;
+const TRAILING_PARTIAL_DONE_RE = /(?:\r?\n|\s)*\[(?:D(?:O(?:N(?:E\]?)?)?)?)?$/i;
+const TRAILING_ANGLES_RE = /(?:^|\s)(?:<{3,}|>{3,})\s*$/g;
+
+const IGNORE_ONLY_RE = /^\s*<<<\s*IGNORE\s*>>>(?:\s*(?:<<<\s*END\s*>>>|\[DONE\]))?\s*$/i;
+const META_EXTRACT_RE = /<<<META:\s*([^>]+)>>>/i;
+const META_STRIP_RE = /<<<\s*META:[^>]+>>>/gi;
+const IGNORE_STRIP_RE = /<<<\s*IGNORE\s*>>>/gi;
+const PHASE_1_TAG_RE = /<<<PHASE_1:HOOK>>>/i;
+const PHASE_1_BODY_RE =
+  /<<<PHASE_1:HOOK>>>([\s\S]*?)(?:<<<PHASE_2:PILLARS>>>|<<<PHASE_3:DEEP_DIVE>>>|<<<PHASE_4:TRAP>>>|<<<END>>>|\[DONE\]|$)/i;
+const PHASE_1_FALLBACK_RE =
+  /^([\s\S]*?)(?:<<<PHASE_2:PILLARS>>>|<<<PHASE_3:DEEP_DIVE>>>|<<<PHASE_4:TRAP>>>|<<<END>>>|\[DONE\]|$)/i;
+const PHASE_2_BODY_RE =
+  /<<<PHASE_2:PILLARS>>>([\s\S]*?)(?:<<<PHASE_3:DEEP_DIVE>>>|<<<PHASE_4:TRAP>>>|<<<END>>>|\[DONE\]|$)/i;
+const INLINE_BULLET_RE = /([^\n])\s*•\s+/g;
+const LINE_BULLET_RE = /^\s*•\s+/gm;
+const LEADING_BULLET_RE = /^[•\-\*]\s*/;
+const ANY_PHASE_TAG_RE = /<<<\s*PHASE[-_]?[1-4]:[A-Za-z0-9_]+\s*>>>/gi;
+const ANY_END_TAG_RE = /<<<\s*END\s*>>>/gi;
+const PHASE_3_BODY_RE =
+  /<<<PHASE_3:DEEP_DIVE>>>([\s\S]*?)(?:<<<PHASE_4:TRAP>>>|<<<END>>>|\[DONE\]|$)/i;
+const PHASE_4_TAG_RE = /<<<PHASE_4:TRAP>>>/i;
+const PHASE_4_BODY_RE = /<<<PHASE_4:TRAP>>>([\s\S]*?)(?:<<<END>>>|\[DONE\]|$)/i;
+const Q_PREFIX_RE = /^(?:Q|Question)\s*:\s*/i;
+const A_PREFIX_RE = /^(?:A|Answer)\s*:\s*/i;
+const Q_LINE_RE = /(?:^|\n)\s*(?:Q|Question)\s*:\s*([^\n]+)/i;
+const A_LINE_RE = /(?:^|\n)\s*(?:A|Answer)\s*:\s*([\s\S]+)/i;
+const TRAILING_PIPE_RE = /\|{1,2}$/;
+
 /**
  * Strips partial stream delimiters and unclosed tags that occur at the trailing end
  * of an in-flight stream buffer before they fully arrive, preventing flicker.
  */
 export function stripTrailingPartialTags(text: string): string {
   if (!text) return '';
+  if (!text.includes('<') && !text.includes('[') && !text.includes('>')) {
+    return text.trim();
+  }
   return text
-    .replace(/(?:\r?\n|\s)*(?:<<<\s*END\s*>>>|\[DONE\])\s*$/gi, '')
+    .replace(TRAILING_END_RE, '')
     // Strip trailing partial delimiters: e.g. <<<PHASE_4:TRAP, <<<PHASE_4, <<<META: C++
-    .replace(/(?:\r?\n|\s)*<{3,}[^\n<>]*>{0,2}$/i, '')
+    .replace(TRAILING_OPEN_DELIM_RE, '')
     // Lone < or << at start of buffer or start of a new line (preserves inline C++ std::cout <<)
-    .replace(/(?:^|\r?\n)[ \t]*<{1,2}$/, '')
-    .replace(
-      /(?:\r?\n|\s)*<{1,2}[ \t]*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)$/i,
-      ''
-    )
-    .replace(/(?:\r?\n|\s)*\[(?:D(?:O(?:N(?:E\]?)?)?)?)?$/i, '')
-    .replace(/(?:^|\s)(?:<{3,}|>{3,})\s*$/g, '')
+    .replace(TRAILING_LONE_ANGLE_RE, '')
+    .replace(TRAILING_PARTIAL_TAG_RE, '')
+    .replace(TRAILING_PARTIAL_DONE_RE, '')
+    .replace(TRAILING_ANGLES_RE, '')
     .trim();
 }
 
@@ -915,12 +952,13 @@ export function parseStructuredGhostboardOutput(raw: string): {
   let deepDive = '';
   let followUpTrap: { question: string; answer: string } | undefined = undefined;
 
-  if (!raw || /^\s*<<<\s*IGNORE\s*>>>(?:\s*(?:<<<\s*END\s*>>>|\[DONE\]))?\s*$/i.test(raw)) {
+  if (!raw || (raw.includes('<') && IGNORE_ONLY_RE.test(raw))) {
     return { hook, pillars, deepDive, followUpTrap };
   }
 
   // 1. Meta Tag extraction (even from partial/early chunks)
-  const metaMatch = raw.match(/<<<META:\s*([^>]+)>>>/i);
+  const hasAngleTags = raw.includes('<');
+  const metaMatch = hasAngleTags ? raw.match(META_EXTRACT_RE) : null;
   if (metaMatch) {
     const parts = metaMatch[1].split('|').map((p) => p.trim());
     meta = {
@@ -932,30 +970,26 @@ export function parseStructuredGhostboardOutput(raw: string): {
   }
 
   // Remove meta tag / ignore guardrail and clean trailing partial delimiters
-  const cleanRaw = raw
-    .replace(/<<<\s*META:[^>]+>>>/gi, '')
-    .replace(/<<<\s*IGNORE\s*>>>/gi, '')
-    .replace(/(?:\r?\n|\s)*<{3,}[^\n<>]*>{0,2}$/i, '')
-    .replace(/(?:^|\r?\n)[ \t]*<{1,2}$/, '')
-    .replace(
-      /(?:\r?\n|\s)*<{1,2}[ \t]*(?:M(?:E(?:T(?:A[^\n>]*)?)?)?|P(?:H(?:A(?:S(?:E[^\n>]*)?)?)?)?|E(?:N(?:D)?)?|I(?:G(?:N(?:O(?:R(?:E)?)?)?)?)?)$/i,
-      ''
-    );
+  const cleanRaw = raw.includes('<') || raw.includes('[')
+    ? raw
+        .replace(META_STRIP_RE, '')
+        .replace(IGNORE_STRIP_RE, '')
+        .replace(TRAILING_OPEN_DELIM_RE, '')
+        .replace(TRAILING_LONE_ANGLE_RE, '')
+        .replace(TRAILING_PARTIAL_TAG_RE, '')
+    : raw;
 
   // 2. Phase 1: Hook
-  const hasPhase1 = /<<<PHASE_1:HOOK>>>/i.test(cleanRaw);
+  const cleanHasAngle = cleanRaw.includes('<');
+  const hasPhase1 = cleanHasAngle && PHASE_1_TAG_RE.test(cleanRaw);
   if (hasPhase1) {
-    const hookMatch = cleanRaw.match(
-      /<<<PHASE_1:HOOK>>>([\s\S]*?)(?:<<<PHASE_2:PILLARS>>>|<<<PHASE_3:DEEP_DIVE>>>|<<<PHASE_4:TRAP>>>|<<<END>>>|\[DONE\]|$)/i
-    );
+    const hookMatch = cleanRaw.match(PHASE_1_BODY_RE);
     if (hookMatch) {
       hook = stripTrailingPartialTags(hookMatch[1]);
     }
   } else {
     // Resilient fallback: LLM omitted <<<PHASE_1:HOOK>>> or text is streaming before tag arrives
-    const fallbackMatch = cleanRaw.match(
-      /^([\s\S]*?)(?:<<<PHASE_2:PILLARS>>>|<<<PHASE_3:DEEP_DIVE>>>|<<<PHASE_4:TRAP>>>|<<<END>>>|\[DONE\]|$)/i
-    );
+    const fallbackMatch = cleanRaw.match(PHASE_1_FALLBACK_RE);
     if (fallbackMatch) {
       hook = stripTrailingPartialTags(fallbackMatch[1]);
     }
@@ -969,34 +1003,30 @@ export function parseStructuredGhostboardOutput(raw: string): {
     extractedCodeBlocks.push(...hookExtracted.codeBlocks);
   }
 
-  const pillarsMatch = cleanRaw.match(
-    /<<<PHASE_2:PILLARS>>>([\s\S]*?)(?:<<<PHASE_3:DEEP_DIVE>>>|<<<PHASE_4:TRAP>>>|<<<END>>>|\[DONE\]|$)/i
-  );
+  const pillarsMatch = cleanHasAngle ? cleanRaw.match(PHASE_2_BODY_RE) : null;
   if (pillarsMatch) {
     const pillarsExtracted = extractFencedCodeBlocks(pillarsMatch[1]);
     if (pillarsExtracted.codeBlocks.length > 0) {
       extractedCodeBlocks.push(...pillarsExtracted.codeBlocks);
     }
-    const normalizedPillarsText = pillarsExtracted.prose
-      .replace(/([^\n])\s*•\s+/g, '$1\n- ')
-      .replace(/^\s*•\s+/gm, '- ');
+    const normalizedPillarsText = pillarsExtracted.prose.includes('•')
+      ? pillarsExtracted.prose.replace(INLINE_BULLET_RE, '$1\n- ').replace(LINE_BULLET_RE, '- ')
+      : pillarsExtracted.prose;
     pillars = normalizedPillarsText
       .split('\n')
       .map((line) =>
         stripTrailingPartialTags(
           line
-            .replace(/^[•\-\*]\s*/, '')
-            .replace(/<<<\s*PHASE[-_]?[1-4]:[A-Za-z0-9_]+\s*>>>/gi, '')
-            .replace(/<<<\s*END\s*>>>/gi, '')
+            .replace(LEADING_BULLET_RE, '')
+            .replace(ANY_PHASE_TAG_RE, '')
+            .replace(ANY_END_TAG_RE, '')
         )
       )
       .filter((line) => line.length > 0 && !line.startsWith('<<<') && !line.includes('[DONE]'));
   }
 
   // 4. Phase 3: Deep Dive
-  const deepDiveMatch = cleanRaw.match(
-    /<<<PHASE_3:DEEP_DIVE>>>([\s\S]*?)(?:<<<PHASE_4:TRAP>>>|<<<END>>>|\[DONE\]|$)/i
-  );
+  const deepDiveMatch = cleanHasAngle ? cleanRaw.match(PHASE_3_BODY_RE) : null;
   if (deepDiveMatch) {
     deepDive = stripTrailingPartialTags(deepDiveMatch[1]);
   }
@@ -1005,11 +1035,9 @@ export function parseStructuredGhostboardOutput(raw: string): {
   }
 
   // 5. Phase 4: Follow-Up Trap Shield
-  const hasPhase4 = /<<<PHASE_4:TRAP>>>/i.test(cleanRaw);
+  const hasPhase4 = cleanHasAngle && PHASE_4_TAG_RE.test(cleanRaw);
   if (hasPhase4) {
-    const trapMatch = cleanRaw.match(
-      /<<<PHASE_4:TRAP>>>([\s\S]*?)(?:<<<END>>>|\[DONE\]|$)/i
-    );
+    const trapMatch = cleanRaw.match(PHASE_4_BODY_RE);
     if (trapMatch) {
       const rawTrap = stripTrailingPartialTags(trapMatch[1]);
       if (rawTrap.trim()) {
@@ -1018,17 +1046,17 @@ export function parseStructuredGhostboardOutput(raw: string): {
 
         if (rawTrap.includes('|||')) {
           const [qPart, ...aParts] = rawTrap.split('|||');
-          question = stripTrailingPartialTags(qPart.replace(/^(?:Q|Question)\s*:\s*/i, '').trim());
-          answer = stripTrailingPartialTags(aParts.join('|||').replace(/^(?:A|Answer)\s*:\s*/i, '').trim());
+          question = stripTrailingPartialTags(qPart.replace(Q_PREFIX_RE, '').trim());
+          answer = stripTrailingPartialTags(aParts.join('|||').replace(A_PREFIX_RE, '').trim());
         } else {
-          const qMatch = rawTrap.match(/(?:^|\n)\s*(?:Q|Question)\s*:\s*([^\n]+)/i);
-          const aMatch = rawTrap.match(/(?:^|\n)\s*(?:A|Answer)\s*:\s*([\s\S]+)/i);
-          question = qMatch ? stripTrailingPartialTags(qMatch[1].replace(/\|{1,2}$/, '').trim()) : '';
+          const qMatch = rawTrap.match(Q_LINE_RE);
+          const aMatch = rawTrap.match(A_LINE_RE);
+          question = qMatch ? stripTrailingPartialTags(qMatch[1].replace(TRAILING_PIPE_RE, '').trim()) : '';
           answer = aMatch ? stripTrailingPartialTags(aMatch[1].trim()) : '';
 
           if (!question && !answer && rawTrap.trim()) {
             const lines = rawTrap.split('\n').map((l) => l.trim()).filter(Boolean);
-            if (lines.length > 0) question = lines[0].replace(/\|{1,2}$/, '').trim();
+            if (lines.length > 0) question = lines[0].replace(TRAILING_PIPE_RE, '').trim();
             if (lines.length > 1) answer = lines.slice(1).join(' ');
           }
         }

@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useEffect, useRef } from "react";
 
 interface LuminousBorderCardProps {
   children: React.ReactNode;
@@ -9,14 +9,49 @@ interface LuminousBorderCardProps {
   animated?: boolean;
 }
 
-export function LuminousBorderCard({
+export const LuminousBorderCard = React.memo(function LuminousBorderCard({
   children,
   className = "",
   badge,
   animated = true,
 }: LuminousBorderCardProps) {
+  const cardRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    const el = cardRef.current;
+    if (!el || !animated) return;
+
+    let isIntersecting = true;
+    const syncPaused = () => {
+      const paused = !isIntersecting || document.hidden;
+      if (paused) el.setAttribute("data-paused", "true");
+      else el.removeAttribute("data-paused");
+    };
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== "undefined") {
+      io = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            isIntersecting = entry.isIntersecting;
+            syncPaused();
+          }
+        },
+        { rootMargin: "120px 0px" }
+      );
+      io.observe(el);
+    }
+
+    document.addEventListener("visibilitychange", syncPaused);
+    return () => {
+      io?.disconnect();
+      document.removeEventListener("visibilitychange", syncPaused);
+    };
+  }, [animated]);
+
   return (
     <div
+      ref={cardRef}
       className={`group relative overflow-hidden rounded-2xl bg-white/[0.04] p-px transition-shadow duration-300 hover:shadow-[0_0_40px_rgba(48,128,255,0.14),0_0_24px_rgba(141,84,255,0.12)] ${className}`}
     >
       {/* Animated rotating Iridescent Prism border beam (sized to cover card diagonal without 3x overscan) */}
@@ -51,4 +86,4 @@ export function LuminousBorderCard({
       </div>
     </div>
   );
-}
+});

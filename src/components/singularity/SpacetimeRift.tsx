@@ -1,7 +1,7 @@
 "use client";
 
-import { useRef } from "react";
-import { motion, useMotionValue, useSpring, useTransform } from "framer-motion";
+import { useEffect, useRef } from "react";
+import { motion, useMotionValue, useReducedMotion, useSpring, useTransform } from "framer-motion";
 
 const CRACKS = [
   "M50 0 L46 14 L54 26 L45 41 L55 55 L47 70 L53 84 L50 100",
@@ -13,19 +13,69 @@ const CRACKS = [
 /** 404 Spacetime Rift: fractured light that parts toward the cursor. */
 export function SpacetimeRift({ children }: { children?: React.ReactNode }) {
   const ref = useRef<HTMLDivElement>(null);
+  const rectRef = useRef<DOMRect | null>(null);
+  const rectDirtyRef = useRef(true);
+  const rafRef = useRef<number>(0);
+  const pendingXRef = useRef<number | null>(null);
+  const reduce = useReducedMotion();
   const px = useMotionValue(0);
   const gap = useSpring(useTransform(px, (v) => 6 + Math.abs(v) * 10), { stiffness: 120, damping: 18 });
   const left = useTransform(gap, (g) => -g);
+
+  useEffect(() => {
+    const el = ref.current;
+    if (!el) return;
+    const markDirty = () => {
+      rectDirtyRef.current = true;
+    };
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(markDirty) : null;
+    ro?.observe(el);
+    window.addEventListener("scroll", markDirty, { passive: true });
+    window.addEventListener("resize", markDirty, { passive: true });
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      ro?.disconnect();
+      window.removeEventListener("scroll", markDirty);
+      window.removeEventListener("resize", markDirty);
+    };
+  }, []);
+
+  const flushMove = () => {
+    rafRef.current = 0;
+    const el = ref.current;
+    const clientX = pendingXRef.current;
+    if (!el || clientX == null) return;
+    if (rectDirtyRef.current || !rectRef.current) {
+      rectRef.current = el.getBoundingClientRect();
+      rectDirtyRef.current = false;
+    }
+    const r = rectRef.current;
+    if (!r || r.width <= 0) return;
+    px.set(1 - Math.min(1, Math.abs(clientX - (r.left + r.width / 2)) / (r.width / 2)));
+  };
 
   return (
     <div
       ref={ref}
       className="relative"
-      onPointerMove={(e) => {
-        const r = e.currentTarget.getBoundingClientRect();
-        px.set(1 - Math.min(1, Math.abs(e.clientX - (r.left + r.width / 2)) / (r.width / 2)));
+      onPointerEnter={() => {
+        rectDirtyRef.current = true;
       }}
-      onPointerLeave={() => px.set(0)}
+      onPointerMove={(e) => {
+        if (reduce || e.pointerType === "touch") return;
+        pendingXRef.current = e.clientX;
+        if (!rafRef.current) {
+          rafRef.current = window.requestAnimationFrame(flushMove);
+        }
+      }}
+      onPointerLeave={() => {
+        pendingXRef.current = null;
+        if (rafRef.current) {
+          window.cancelAnimationFrame(rafRef.current);
+          rafRef.current = 0;
+        }
+        px.set(0);
+      }}
     >
       <div aria-hidden className="pointer-events-none absolute inset-y-[-30%] left-1/2 w-[260px] -translate-x-1/2">
         {[left, gap].map((x, i) => (

@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import Link from 'next/link';
 import { motion } from 'framer-motion';
 import { Check, ShieldCheck, ArrowRight, Zap, Clock } from 'lucide-react';
@@ -20,7 +20,7 @@ interface Props {
 
 const SPRING_PHYSICS = { type: 'spring' as const, stiffness: 350, damping: 28, mass: 0.6 };
 
-export function TransparentPricingSection({ t }: Props) {
+export const TransparentPricingSection = React.memo(function TransparentPricingSection({ t }: Props) {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
   const isPl = locale === 'pl';
@@ -36,94 +36,97 @@ export function TransparentPricingSection({ t }: Props) {
   };
 
   const plansMap: Record<string, BillingPlanDefinition | undefined> = BILLING_PLANS;
-  const proMonthly = plansMap.pro_monthly;
-  const proAnnual = plansMap.pro_annual;
-  const lifetimePlan = plansMap.lifetime;
   const sprintPlan = plansMap.sprint_7d;
 
-  const freePrice = formatMoney(0, 'USD');
-  const proPrice =
-    billingInterval === 'annual' && proAnnual
+  const plans = useMemo(() => {
+    const proMonthly = plansMap.pro_monthly;
+    const proAnnual = plansMap.pro_annual;
+    const lifetimePlan = plansMap.lifetime;
+
+    const freePrice = formatMoney(0, 'USD');
+    const proPrice =
+      billingInterval === 'annual' && proAnnual
+        ? formatMoney(proAnnual.monthlyEquivalentMinor.USD, 'USD')
+        : proMonthly
+          ? formatMoney(proMonthly.amountsMinor.USD, 'USD')
+          : formatMoney(0, 'USD');
+    const proAnnualTotal = proAnnual ? formatMoney(proAnnual.amountsMinor.USD, 'USD') : proPrice;
+    const proDiscount = proAnnual?.discountPercent ?? 20;
+    const lifetimePrice = lifetimePlan ? formatMoney(lifetimePlan.amountsMinor.USD, 'USD') : '$79';
+    const annualEquivPrice = proAnnual
       ? formatMoney(proAnnual.monthlyEquivalentMinor.USD, 'USD')
-      : proMonthly
-        ? formatMoney(proMonthly.amountsMinor.USD, 'USD')
-        : formatMoney(0, 'USD');
-  const proAnnualTotal = proAnnual ? formatMoney(proAnnual.amountsMinor.USD, 'USD') : proPrice;
-  const proDiscount = proAnnual?.discountPercent ?? 20;
-  const lifetimePrice = lifetimePlan ? formatMoney(lifetimePlan.amountsMinor.USD, 'USD') : '$79';
-  const annualEquivPrice = proAnnual
-    ? formatMoney(proAnnual.monthlyEquivalentMinor.USD, 'USD')
-    : proPrice;
+      : proPrice;
 
-  const proCta = isUa
-    ? `Оформити Pro (${proPrice}/міс)`
-    : isPl
-      ? `Wybierz Pro (${proPrice}/mies.)`
-      : billingInterval === 'annual'
-        ? `Upgrade to Pro (${proPrice}/mo)`
-        : t.pricing.offerPack.cta.replace(/\s*→\s*$/, '');
+    const proCta = isUa
+      ? `Оформити Pro (${proPrice}/міс)`
+      : isPl
+        ? `Wybierz Pro (${proPrice}/mies.)`
+        : billingInterval === 'annual'
+          ? `Upgrade to Pro (${proPrice}/mo)`
+          : t.pricing.offerPack.cta.replace(/\s*→\s*$/, '');
 
-  const plans = [
-    {
-      id: 'sandbox',
-      data: {
-        ...t.pricing.sandbox,
-        price: freePrice,
-        features: [
-          isUa
-            ? `${FREE_TIER_QUOTAS.aiAnswers} безкоштовних AI-відповідей у live-сесії`
-            : isPl
-              ? `${FREE_TIER_QUOTAS.aiAnswers} darmowych odpowiedzi AI na żywo`
-              : `${FREE_TIER_QUOTAS.aiAnswers} free trial AI answers in live copilot`,
-          ...t.pricing.sandbox.features.slice(1, 4),
-        ],
+    return [
+      {
+        id: 'sandbox',
+        data: {
+          ...t.pricing.sandbox,
+          price: freePrice,
+          features: [
+            isUa
+              ? `${FREE_TIER_QUOTAS.aiAnswers} безкоштовних AI-відповідей у live-сесії`
+              : isPl
+                ? `${FREE_TIER_QUOTAS.aiAnswers} darmowych odpowiedzi AI na żywo`
+                : `${FREE_TIER_QUOTAS.aiAnswers} free trial AI answers in live copilot`,
+            ...t.pricing.sandbox.features.slice(1, 4),
+          ],
+        },
+        ctaText: t.pricing.sandbox.cta.replace(/\s*→\s*$/, ''),
+        popular: false,
+        url: '/interview',
+        subNote: null as string | null,
       },
-      ctaText: t.pricing.sandbox.cta.replace(/\s*→\s*$/, ''),
-      popular: false,
-      url: '/interview',
-      subNote: null as string | null,
-    },
-    {
-      id: 'pro',
-      data: {
-        ...t.pricing.offerPack,
-        price: proPrice,
+      {
+        id: 'pro',
+        data: {
+          ...t.pricing.offerPack,
+          price: proPrice,
+        },
+        ctaText: proCta,
+        popular: true,
+        url:
+          billingInterval === 'annual'
+            ? '/pricing?plan=pro_annual&interval=annual'
+            : '/pricing?plan=pro_monthly&interval=monthly',
+        subNote:
+          billingInterval === 'annual'
+            ? isUa
+              ? `Оплата ${proAnnualTotal}/рік (-${proDiscount}%)`
+              : isPl
+                ? `Rozliczenie ${proAnnualTotal}/rok (-${proDiscount}%)`
+                : `Billed ${proAnnualTotal}/yr (-${proDiscount}%)`
+            : isUa
+              ? `${annualEquivPrice}/міс при річній оплаті (-${proDiscount}%)`
+              : isPl
+                ? `${annualEquivPrice}/mies. przy płatności rocznej (-${proDiscount}%)`
+                : `${annualEquivPrice}/mo billed annually (-${proDiscount}%)`,
       },
-      ctaText: proCta,
-      popular: true,
-      url:
-        billingInterval === 'annual'
-          ? '/pricing?plan=pro_annual&interval=annual'
-          : '/pricing?plan=pro_monthly&interval=monthly',
-      subNote:
-        billingInterval === 'annual'
-          ? isUa
-            ? `Оплата ${proAnnualTotal}/рік (-${proDiscount}%)`
-            : isPl
-              ? `Rozliczenie ${proAnnualTotal}/rok (-${proDiscount}%)`
-              : `Billed ${proAnnualTotal}/yr (-${proDiscount}%)`
-          : isUa
-            ? `${annualEquivPrice}/міс при річній оплаті (-${proDiscount}%)`
-            : isPl
-              ? `${annualEquivPrice}/mies. przy płatności rocznej (-${proDiscount}%)`
-              : `${annualEquivPrice}/mo billed annually (-${proDiscount}%)`,
-    },
-    {
-      id: 'unlimited',
-      data: {
-        ...t.pricing.unlimited,
-        price: lifetimePrice,
+      {
+        id: 'unlimited',
+        data: {
+          ...t.pricing.unlimited,
+          price: lifetimePrice,
+        },
+        ctaText: t.pricing.unlimited.cta.replace(/\s*→\s*$/, ''),
+        popular: false,
+        url: '/pricing?plan=lifetime',
+        subNote: isUa
+          ? 'Одноразовий платіж · назавжди'
+          : isPl
+            ? 'Jednorazowa płatność · na zawsze'
+            : 'Single payment · lifetime Pro access',
       },
-      ctaText: t.pricing.unlimited.cta.replace(/\s*→\s*$/, ''),
-      popular: false,
-      url: '/pricing?plan=lifetime',
-      subNote: isUa
-        ? 'Одноразовий платіж · назавжди'
-        : isPl
-          ? 'Jednorazowa płatność · na zawsze'
-          : 'Single payment · lifetime Pro access',
-    },
-  ];
+    ];
+  }, [billingInterval, isPl, isUa, plansMap, t.pricing]);
 
   return (
     <section
@@ -315,5 +318,5 @@ export function TransparentPricingSection({ t }: Props) {
       </div>
     </section>
   );
-}
+});
 export default TransparentPricingSection;

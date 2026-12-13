@@ -1,18 +1,14 @@
 'use client';
 
-import React, { useRef, useCallback, useState } from 'react';
+import React, { useRef, useCallback, useEffect, useState } from 'react';
 import {
   ShieldCheck,
-  Award,
   Share2,
   Copy,
   Check,
-  ExternalLink,
   QrCode,
   Sparkles,
-  Zap,
   Calendar,
-  CheckCircle2,
 } from 'lucide-react';
 import { toast } from 'sonner';
 import { SpiderRadarChart, ArenaCriteriaScores } from './SpiderRadarChart';
@@ -40,16 +36,22 @@ interface HologramScorecard3DProps {
   showShareActions?: boolean;
 }
 
-export const HologramScorecard3D: React.FC<HologramScorecard3DProps> = ({
+export const HologramScorecard3D: React.FC<HologramScorecard3DProps> = React.memo(function HologramScorecard3D({
   data: dataProp,
   scorecard,
   showShareActions = true,
-}) => {
+}) {
   const data = (dataProp || scorecard)!;
   const { locale } = useLocale();
   const sc = getModalsTranslations(locale).scorecard;
   const cardRef = useRef<HTMLDivElement>(null);
   const rectRef = useRef<DOMRect | null>(null);
+  const rectDirtyRef = useRef(true);
+  const rafRef = useRef<number>(0);
+  const pendingMoveRef = useRef<{ x: number; y: number } | null>(null);
+  const coarseRef = useRef(false);
+  const reducedMotionRef = useRef(false);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [copied, setCopied] = useState(false);
   const [showQr, setShowQr] = useState(false);
 
@@ -57,43 +59,85 @@ export const HologramScorecard3D: React.FC<HologramScorecard3DProps> = ({
     ? `${window.location.origin}/scorecard/${data.slug}`
     : `/scorecard/${data.slug}`;
 
-  // ── 3D Card Interactive Tilt ───────────────────────────────────────────────
+  useEffect(() => {
+    const mqCoarse = window.matchMedia('(pointer: coarse)');
+    const mqReduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const syncFlags = () => {
+      coarseRef.current = mqCoarse.matches;
+      reducedMotionRef.current = mqReduce.matches;
+    };
+    syncFlags();
+
+    const markDirty = () => {
+      rectDirtyRef.current = true;
+    };
+    const ro = typeof ResizeObserver !== 'undefined' ? new ResizeObserver(markDirty) : null;
+    if (cardRef.current) ro?.observe(cardRef.current);
+
+    mqCoarse.addEventListener('change', syncFlags);
+    mqReduce.addEventListener('change', syncFlags);
+    window.addEventListener('scroll', markDirty, { passive: true });
+    window.addEventListener('resize', markDirty, { passive: true });
+
+    return () => {
+      if (rafRef.current) cancelAnimationFrame(rafRef.current);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      ro?.disconnect();
+      mqCoarse.removeEventListener('change', syncFlags);
+      mqReduce.removeEventListener('change', syncFlags);
+      window.removeEventListener('scroll', markDirty);
+      window.removeEventListener('resize', markDirty);
+    };
+  }, []);
+
+  // ── 3D Card Interactive Tilt (RAF-coalesced, cached rect) ──────────────────
   const handleMouseMove = useCallback((e: React.MouseEvent<HTMLDivElement>) => {
-    if (typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches) {
-      return;
-    }
-    const card = cardRef.current;
-    if (!card) return;
+    if (coarseRef.current) return;
+    pendingMoveRef.current = { x: e.clientX, y: e.clientY };
+    if (rafRef.current) return;
+    rafRef.current = requestAnimationFrame(() => {
+      rafRef.current = 0;
+      const card = cardRef.current;
+      const pos = pendingMoveRef.current;
+      if (!card || !pos) return;
 
-    const rect = rectRef.current || card.getBoundingClientRect();
-    rectRef.current = rect;
-    const x = e.clientX - rect.left;
-    const y = e.clientY - rect.top;
+      if (rectDirtyRef.current || !rectRef.current) {
+        rectRef.current = card.getBoundingClientRect();
+        rectDirtyRef.current = false;
+      }
+      const rect = rectRef.current;
+      if (!rect || rect.width <= 0 || rect.height <= 0) return;
+      const x = pos.x - rect.left;
+      const y = pos.y - rect.top;
 
-    const centerX = rect.width / 2;
-    const centerY = rect.height / 2;
+      card.style.setProperty('--mouse-x', `${x}px`);
+      card.style.setProperty('--mouse-y', `${y}px`);
 
-    const rotateX = ((y - centerY) / centerY) * -12; // tilt up to 12 deg
-    const rotateY = ((x - centerX) / centerX) * 12;
-
-    card.style.setProperty('--mouse-x', `${x}px`);
-    card.style.setProperty('--mouse-y', `${y}px`);
-
-    card.style.transform = `perspective(1200px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) scale3d(1.02, 1.02, 1.02)`;
+      if (!reducedMotionRef.current) {
+        const centerX = rect.width / 2;
+        const centerY = rect.height / 2;
+        const rotateX = ((y - centerY) / centerY) * -12;
+        const rotateY = ((x - centerX) / centerX) * 12;
+        card.style.transform = `perspective(1200px) rotateX(${rotateX.toFixed(2)}deg) rotateY(${rotateY.toFixed(2)}deg) scale3d(1.02, 1.02, 1.02)`;
+      }
+    });
   }, []);
 
   const handleMouseEnter = useCallback(() => {
-    if (typeof window !== 'undefined' && window.matchMedia('(pointer: coarse)').matches) {
-      return;
-    }
+    if (coarseRef.current) return;
+    rectDirtyRef.current = true;
     const card = cardRef.current;
     if (!card) return;
-    rectRef.current = card.getBoundingClientRect();
     card.style.transition = 'transform 0.1s ease-out';
   }, []);
 
   const handleMouseLeave = useCallback(() => {
-    rectRef.current = null;
+    pendingMoveRef.current = null;
+    if (rafRef.current) {
+      cancelAnimationFrame(rafRef.current);
+      rafRef.current = 0;
+    }
+    rectDirtyRef.current = true;
     const card = cardRef.current;
     if (!card) return;
     card.style.transition = 'transform 0.5s ease-out';
@@ -105,7 +149,8 @@ export const HologramScorecard3D: React.FC<HologramScorecard3DProps> = ({
       navigator.clipboard.writeText(publicUrl);
       setCopied(true);
       toast.success(sc.toastLink);
-      setTimeout(() => setCopied(false), 2500);
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+      copyTimerRef.current = setTimeout(() => setCopied(false), 2500);
     }
   };
 
@@ -317,4 +362,4 @@ export const HologramScorecard3D: React.FC<HologramScorecard3DProps> = ({
       )}
     </div>
   );
-};
+});

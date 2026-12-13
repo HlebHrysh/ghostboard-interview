@@ -1,8 +1,8 @@
 'use client';
 
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useMemo, useRef } from 'react';
 import Link from 'next/link';
-import { motion } from 'framer-motion';
+import dynamic from 'next/dynamic';
 import {
   Sparkles,
   ArrowRight,
@@ -12,33 +12,43 @@ import {
   Mic,
   MicOff,
   Send,
-  CheckCircle2,
-  AlertCircle,
   Clock,
   Award,
   Cpu,
   ArrowLeft,
   Settings2,
   FastForward,
-  ChevronDown,
-  ChevronUp,
   Zap,
   Flame,
   Keyboard,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { HologramScorecard3D, ScorecardData } from '@/components/arena/HologramScorecard3D';
+import type { ScorecardData } from '@/components/arena/HologramScorecard3D';
 import { GhostDetectiveLogo } from '@/components/ui/GhostDetectiveLogo';
 import { useLocale } from '@/contexts/LocaleContext';
 import { LangDropdown } from '@/components/ui/LangDropdown';
-import { getArenaTranslations, getArenaUiTranslations } from '@/lib/arenaI18n';
-import { getStoredCandidateProfile, type CandidateProfile } from '@/components/CandidateProfileModal';
+import type { ArenaI18n, ArenaUiI18n } from '@/lib/arenaI18n';
+import type { SupportedLocale } from '@/lib/i18n';
+import { hydrateI18n, type SerializedI18n } from '@/lib/hydrateI18n';
+import { getStoredCandidateProfile, type CandidateProfile } from '@/lib/candidateProfile';
 import { SubpageStripesContainer } from '@/components/ui/SubpageStripesContainer';
 import { ARENA_VOICES, ArenaVoice } from '@/lib/arenaVoices';
-import { VoiceSelectorModal } from '@/components/arena/VoiceSelectorModal';
-import { InterviewerVoiceWave } from '@/components/arena/InterviewerVoiceWave';
-import { SeniorRubricTrapView } from './SeniorRubricTrapView';
 import { UpgradedEvaluationResult } from '../api/ai/arena/evaluationHelper';
+
+const HologramScorecard3D = dynamic(
+  () => import('@/components/arena/HologramScorecard3D').then((m) => m.HologramScorecard3D),
+  { ssr: false }
+);
+
+const VoiceSelectorModal = dynamic(
+  () => import('@/components/arena/VoiceSelectorModal').then((m) => m.VoiceSelectorModal),
+  { ssr: false }
+);
+
+const SeniorRubricTrapView = dynamic(
+  () => import('./SeniorRubricTrapView').then((m) => m.SeniorRubricTrapView),
+  { ssr: false }
+);
 
 interface ArenaQuestion {
   id: string;
@@ -136,10 +146,56 @@ Requirements:
   },
 ];
 
-export function ArenaViewUpgraded() {
+export interface ArenaViewUpgradedProps {
+  initialLocale?: SupportedLocale;
+  initialArena?: SerializedI18n<ArenaI18n>;
+  initialArenaUi?: SerializedI18n<ArenaUiI18n>;
+}
+
+export function ArenaViewUpgraded({
+  initialLocale,
+  initialArena,
+  initialArenaUi,
+}: ArenaViewUpgradedProps) {
   const { locale } = useLocale();
-  const a = getArenaTranslations(locale);
-  const ui = getArenaUiTranslations(locale);
+  const hydratedArena = useMemo(() => (initialArena ? hydrateI18n(initialArena) : null), [initialArena]);
+  const hydratedUi = useMemo(() => (initialArenaUi ? hydrateI18n(initialArenaUi) : null), [initialArenaUi]);
+  const [a, setA] = useState<ArenaI18n | null>(hydratedArena);
+  const [ui, setUi] = useState<ArenaUiI18n | null>(hydratedUi);
+
+  useEffect(() => {
+    if (locale === initialLocale && hydratedArena && hydratedUi) {
+      setA(hydratedArena);
+      setUi(hydratedUi);
+      return;
+    }
+    let cancelled = false;
+    void import('@/lib/arenaI18n').then((m) => {
+      if (cancelled) return;
+      setA(m.getArenaTranslations(locale));
+      setUi(m.getArenaUiTranslations(locale));
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [locale, initialLocale, hydratedArena, hydratedUi]);
+
+  if (!a || !ui) {
+    return <div className="min-h-screen bg-[#050507]" />;
+  }
+
+  return <ArenaViewContent locale={locale} a={a} ui={ui} />;
+}
+
+function ArenaViewContent({
+  locale,
+  a,
+  ui,
+}: {
+  locale: SupportedLocale;
+  a: ArenaI18n;
+  ui: ArenaUiI18n;
+}) {
   const levels = a.levels || ['Junior', 'Middle', 'Senior', 'Staff'];
 
   // ── Stage: 'setup' | 'battle' | 'round_review' | 'finished'
@@ -823,11 +879,7 @@ export function ArenaViewUpgraded() {
                       }`}
                     >
                       {active && (
-                        <motion.span
-                          layoutId="arena-setup-mode"
-                          transition={{ type: 'spring', stiffness: 300, damping: 26 }}
-                          className="absolute inset-0 rounded-xl bg-white shadow-lg -z-10"
-                        />
+                        <span className="absolute inset-0 rounded-xl bg-white shadow-lg -z-10 animate-in fade-in duration-150 motion-reduce:animate-none" />
                       )}
                       {mode.label}
                     </button>
@@ -1214,13 +1266,15 @@ export function ArenaViewUpgraded() {
       </main>
 
       {/* Voice Selector Modal */}
-      <VoiceSelectorModal
-        isOpen={isVoiceModalOpen}
-        onClose={() => setIsVoiceModalOpen(false)}
-        selectedVoice={selectedVoice}
-        onSelectVoice={handleSelectVoice}
-        locale={locale}
-      />
+      {isVoiceModalOpen && (
+        <VoiceSelectorModal
+          isOpen={isVoiceModalOpen}
+          onClose={() => setIsVoiceModalOpen(false)}
+          selectedVoice={selectedVoice}
+          onSelectVoice={handleSelectVoice}
+          locale={locale}
+        />
+      )}
     </SubpageStripesContainer>
   );
 }

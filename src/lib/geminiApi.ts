@@ -35,10 +35,18 @@ interface GeminiCandidateLike {
 export function extractGeminiTextFromCandidate(candidate: GeminiCandidateLike | undefined): string {
   const parts = candidate?.content?.parts;
   if (!Array.isArray(parts) || parts.length === 0) return '';
-  return parts
-    .filter((part) => !part?.thought)
-    .map((part) => part?.text ?? '')
-    .join('');
+  if (parts.length === 1) {
+    const first = parts[0];
+    return first && !first.thought ? first.text ?? '' : '';
+  }
+  let text = '';
+  for (let i = 0; i < parts.length; i++) {
+    const part = parts[i];
+    if (part && !part.thought && part.text) {
+      text += part.text;
+    }
+  }
+  return text;
 }
 
 export const HEDGE_STAGGER_MS = 900;
@@ -147,29 +155,44 @@ export function getPrioritizedModels(pool: string[] = FLASH_MODELS): string[] {
   return [...healthy, ...demoted];
 }
 
-export function getCleanGeminiKey(): string | null {
-  const rawKey = process.env.GEMINI_API_KEY;
-  if (!rawKey) return null;
+const QUOTE_EDGE_REGEX = /^["']|["']$/g;
+const GEMINI_3_REGEX = /gemini-3/i;
 
-  // Clean key: strip "GEMINI_API_KEY = ", quotes, whitespace
+function normalizeEnvApiKey(rawKey: string | undefined): string | null {
+  if (!rawKey) return null;
   let clean = rawKey.trim();
-  if (clean.includes('=')) {
-    clean = clean.split('=').pop()?.trim() || clean;
+  const eqIdx = clean.lastIndexOf('=');
+  if (eqIdx !== -1) {
+    clean = clean.slice(eqIdx + 1).trim() || clean;
   }
-  clean = clean.replace(/^["']|["']$/g, '').trim();
+  clean = clean.replace(QUOTE_EDGE_REGEX, '').trim();
   return clean || null;
 }
 
+let cachedRawGeminiKey: string | undefined;
+let cachedCleanGeminiKey: string | null = null;
+
+export function getCleanGeminiKey(): string | null {
+  const rawKey = process.env.GEMINI_API_KEY;
+  if (rawKey === cachedRawGeminiKey) {
+    return cachedCleanGeminiKey;
+  }
+  cachedRawGeminiKey = rawKey;
+  cachedCleanGeminiKey = normalizeEnvApiKey(rawKey);
+  return cachedCleanGeminiKey;
+}
+
+let cachedRawGroqKey: string | undefined;
+let cachedCleanGroqKey: string | null = null;
+
 export function getCleanGroqKey(): string | null {
   const rawKey = process.env.GROQ_API_KEY;
-  if (!rawKey) return null;
-
-  let clean = rawKey.trim();
-  if (clean.includes('=')) {
-    clean = clean.split('=').pop()?.trim() || clean;
+  if (rawKey === cachedRawGroqKey) {
+    return cachedCleanGroqKey;
   }
-  clean = clean.replace(/^["']|["']$/g, '').trim();
-  return clean || null;
+  cachedRawGroqKey = rawKey;
+  cachedCleanGroqKey = normalizeEnvApiKey(rawKey);
+  return cachedCleanGroqKey;
 }
 
 export interface GeminiCallOptions {
@@ -198,7 +221,7 @@ export function doesModelSupportThinkingBudget(model: string): boolean {
 function getLowestSafeThinkingConfig(model: string): Record<string, unknown> {
   // Gemini 3.x models reject thinkingLevel:'minimal' on some endpoints (e.g. 3.8 Flash)
   // and deprecate thinkingBudget in favor of thinkingLevel: 'low'.
-  if (/gemini-3/i.test(model)) {
+  if (GEMINI_3_REGEX.test(model)) {
     return { thinkingLevel: 'low' };
   }
   return { thinkingBudget: 0 };
@@ -229,7 +252,7 @@ function sanitizeGenerationConfigForModel(
   } else if (options?.zeroThinkingBudget !== false) {
     if (!cfg.thinkingConfig) {
       cfg.thinkingConfig = getLowestSafeThinkingConfig(model);
-    } else if (/gemini-3/i.test(model) && typeof cfg.thinkingConfig === 'object') {
+    } else if (GEMINI_3_REGEX.test(model) && typeof cfg.thinkingConfig === 'object') {
       const tc = cfg.thinkingConfig as Record<string, unknown>;
       if (tc.thinkingBudget === 0 && !tc.thinkingLevel) {
         cfg.thinkingConfig = { thinkingLevel: 'low' };
@@ -305,6 +328,23 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
   const overallBudget = Math.max(GEMINI_OVERALL_DEADLINE_MS, (options.timeoutMs || 0) * 2);
   const deadline = Date.now() + overallBudget;
 
+  // Hoist loop-invariant request payloads and headers across model fallback iterations
+  const contentsPayload =
+    options.contents || (options.prompt ? [{ role: 'user', parts: [{ text: options.prompt }] }] : []);
+  const systemInstructionObj = options.systemInstruction
+    ? { parts: [{ text: options.systemInstruction }] }
+    : undefined;
+  const requestHeaders = {
+    'Content-Type': 'application/json',
+    'x-goog-api-key': apiKey,
+  };
+  const buildRequestBody = (gCfg: Record<string, unknown>) =>
+    JSON.stringify(
+      systemInstructionObj
+        ? { systemInstruction: systemInstructionObj, contents: contentsPayload, generationConfig: gCfg }
+        : { contents: contentsPayload, generationConfig: gCfg }
+    );
+
   for (const model of modelsToTry) {
     if (options.signal?.aborted) {
       lastError = 'Request aborted';
@@ -345,23 +385,9 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
         { zeroThinkingBudget: options.zeroThinkingBudget }
       );
 
-      const contentsPayload =
-        options.contents || (options.prompt ? [{ role: 'user', parts: [{ text: options.prompt }] }] : []);
-      const buildRequestBody = (gCfg: Record<string, unknown>) =>
-        JSON.stringify({
-          ...(options.systemInstruction
-            ? { systemInstruction: { parts: [{ text: options.systemInstruction }] } }
-            : {}),
-          contents: contentsPayload,
-          generationConfig: gCfg,
-        });
-
       let res = await fetch(url, {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-goog-api-key': apiKey,
-        },
+        headers: requestHeaders,
         body: buildRequestBody(genConfig),
         signal: controller.signal,
       });
@@ -385,10 +411,7 @@ export async function callGeminiWithFallback(options: GeminiCallOptions): Promis
           delete genConfig.topK;
           res = await fetch(url, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              'x-goog-api-key': apiKey,
-            },
+            headers: requestHeaders,
             body: buildRequestBody(genConfig),
             signal: controller.signal,
           });
@@ -610,6 +633,29 @@ export interface HedgedStreamRaceOptions {
   signal?: AbortSignal;
 }
 
+function extractSseDataPayload(rawLine: string): string | null {
+  const trimmed = rawLine.trim();
+  if (!trimmed || !trimmed.startsWith('data:')) return null;
+  let start = 5;
+  while (start < trimmed.length && (trimmed.charCodeAt(start) === 32 || trimmed.charCodeAt(start) === 9)) {
+    start++;
+  }
+  const payload = trimmed.slice(start).trim();
+  return !payload || payload === '[DONE]' ? null : payload;
+}
+
+function extractSseDeltaText(jsonStr: string, type: 'groq' | 'gemini'): string {
+  try {
+    const parsed = JSON.parse(jsonStr);
+    if (type === 'groq') {
+      return parsed.choices?.[0]?.delta?.content || '';
+    }
+    return extractGeminiTextFromCandidate(parsed.candidates?.[0]);
+  } catch {
+    return '';
+  }
+}
+
 export async function runHedgedStreamRace(
   options: HedgedStreamRaceOptions
 ): Promise<HedgedStreamContender | null> {
@@ -628,6 +674,18 @@ export async function runHedgedStreamRace(
   const maxTokens = options.maxTokens ?? 850;
   const temperature = options.temperature ?? 0.3;
 
+  // Precompute invariant Gemini request metadata once outside contender retries
+  const geminiHeaders = apiKey
+    ? {
+        'Content-Type': 'application/json',
+        'x-goog-api-key': apiKey,
+        Accept: 'text/event-stream',
+      }
+    : null;
+  const systemInstructionObj = options.systemInstruction
+    ? { parts: [{ text: options.systemInstruction }] }
+    : undefined;
+
   let winnerDeclared = false;
   let resolveWinner!: (winner: HedgedStreamContender | null) => void;
   const winnerPromise = new Promise<HedgedStreamContender | null>((resolve) => {
@@ -635,6 +693,7 @@ export async function runHedgedStreamRace(
   });
 
   const activeControllers = new Map<string, AbortController>();
+  const activeReaders = new Map<string, ReadableStreamDefaultReader<Uint8Array>>();
   let activeContendersCount = 0;
   let activeGeminiContendersCount = 0;
   let onContenderFinished: (() => void) | null = null;
@@ -659,6 +718,15 @@ export async function runHedgedStreamRace(
         } catch {}
       }
     }
+    // Immediately cancel losing stream readers to release sockets & response buffers without waiting for finally
+    for (const [id, r] of activeReaders.entries()) {
+      if (!winner || id !== winner.model) {
+        try {
+          void r.cancel().catch(() => {});
+        } catch {}
+      }
+    }
+    activeReaders.clear();
     wakeScheduler?.();
     onContenderFinished?.();
     if (winner) {
@@ -754,6 +822,7 @@ export async function runHedgedStreamRace(
       }
 
       reader = res.body.getReader();
+      activeReaders.set(modelName, reader);
       const decoder = new TextDecoder();
       let buffer = '';
 
@@ -762,37 +831,33 @@ export async function runHedgedStreamRace(
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
+        if (buffer.indexOf('\n') === -1) continue;
         const lines = buffer.split('\n');
         buffer = lines.pop() || '';
 
         for (let i = 0; i < lines.length; i++) {
-          const line = lines[i].trim();
-          if (!line || !line.startsWith('data:')) continue;
-          const dataStr = line.replace(/^data:\s*/, '');
-          if (dataStr === '[DONE]') continue;
+          const dataStr = extractSseDataPayload(lines[i]);
+          if (!dataStr) continue;
 
-          try {
-            const parsed = JSON.parse(dataStr);
-            const deltaText = parsed.choices?.[0]?.delta?.content;
-            if (deltaText) {
-              clearTimeout(contenderTimeoutId);
-              const ttftMs = Date.now() - startTime;
-              const claimed = declareWinner({
-                model: modelName,
-                firstChunk: deltaText,
-                remainingLines: lines.slice(i + 1),
-                reader,
-                decoder,
-                initialBuffer: buffer,
-                type: 'groq',
-                ttftMs,
-              });
-              if (claimed) {
-                won = true;
-              }
-              return;
+          const deltaText = extractSseDeltaText(dataStr, 'groq');
+          if (deltaText) {
+            clearTimeout(contenderTimeoutId);
+            const ttftMs = Date.now() - startTime;
+            const claimed = declareWinner({
+              model: modelName,
+              firstChunk: deltaText,
+              remainingLines: lines.slice(i + 1),
+              reader,
+              decoder,
+              initialBuffer: buffer,
+              type: 'groq',
+              ttftMs,
+            });
+            if (claimed) {
+              won = true;
             }
-          } catch {}
+            return;
+          }
         }
       }
     } catch {
@@ -801,6 +866,7 @@ export async function runHedgedStreamRace(
       }
     } finally {
       clearTimeout(contenderTimeoutId);
+      activeReaders.delete(modelName);
       if (reader && !won) {
         reader.cancel().catch(() => {});
       }
@@ -838,20 +904,14 @@ export async function runHedgedStreamRace(
         { simplified }
       );
 
-      const headers = {
-        'Content-Type': 'application/json',
-        'x-goog-api-key': apiKey,
-        Accept: 'text/event-stream',
-      };
+      const headers = geminiHeaders!;
 
       const buildStreamBody = (gCfg: Record<string, unknown>) =>
-        JSON.stringify({
-          ...(options.systemInstruction
-            ? { systemInstruction: { parts: [{ text: options.systemInstruction }] } }
-            : {}),
-          contents: options.contents,
-          generationConfig: gCfg,
-        });
+        JSON.stringify(
+          systemInstructionObj
+            ? { systemInstruction: systemInstructionObj, contents: options.contents, generationConfig: gCfg }
+            : { contents: options.contents, generationConfig: gCfg }
+        );
 
       let res = await fetch(url, {
         method: 'POST',
@@ -919,6 +979,7 @@ export async function runHedgedStreamRace(
       }
 
       reader = res.body.getReader();
+      activeReaders.set(model, reader);
       const decoder = new TextDecoder();
       let buffer = '';
 
@@ -927,38 +988,33 @@ export async function runHedgedStreamRace(
         if (done) break;
 
         buffer += decoder.decode(value, { stream: true });
+        if (buffer.indexOf('\n') === -1) continue;
         const lines = buffer.split('\n');
         buffer = lines.pop() || '';
 
         for (let i = 0; i < lines.length; i++) {
-          const line = lines[i].trim();
-          if (!line || !line.startsWith('data:')) continue;
-          const jsonStr = line.replace(/^data:\s*/, '');
-          if (jsonStr === '[DONE]') continue;
+          const jsonStr = extractSseDataPayload(lines[i]);
+          if (!jsonStr) continue;
 
-          try {
-            const parsed = JSON.parse(jsonStr);
-            const candidate = parsed.candidates?.[0];
-            const textChunk = extractGeminiTextFromCandidate(candidate);
-            if (textChunk) {
-              clearTimeout(contenderTimeoutId);
-              const ttftMs = Date.now() - startTime;
-              const claimed = declareWinner({
-                model,
-                firstChunk: textChunk,
-                remainingLines: lines.slice(i + 1),
-                reader,
-                decoder,
-                initialBuffer: buffer,
-                type: 'gemini',
-                ttftMs,
-              });
-              if (claimed) {
-                won = true;
-              }
-              return;
+          const textChunk = extractSseDeltaText(jsonStr, 'gemini');
+          if (textChunk) {
+            clearTimeout(contenderTimeoutId);
+            const ttftMs = Date.now() - startTime;
+            const claimed = declareWinner({
+              model,
+              firstChunk: textChunk,
+              remainingLines: lines.slice(i + 1),
+              reader,
+              decoder,
+              initialBuffer: buffer,
+              type: 'gemini',
+              ttftMs,
+            });
+            if (claimed) {
+              won = true;
             }
-          } catch {}
+            return;
+          }
         }
       }
     } catch {
@@ -970,6 +1026,7 @@ export async function runHedgedStreamRace(
       }
     } finally {
       clearTimeout(contenderTimeoutId);
+      activeReaders.delete(model);
       if (reader && !won) {
         reader.cancel().catch(() => {});
       }
@@ -1160,22 +1217,12 @@ export async function* iterateHedgedStreamChunks(
     if (winner.remainingLines && winner.remainingLines.length > 0) {
       for (const line of winner.remainingLines) {
         if (signal?.aborted) return;
-        const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith('data:')) continue;
-        const jsonStr = trimmed.replace(/^data:\s*/, '').trim();
-        if (jsonStr === '[DONE]') continue;
-        try {
-          const parsed = JSON.parse(jsonStr);
-          let textChunk = '';
-          if (winner.type === 'groq') {
-            textChunk = parsed.choices?.[0]?.delta?.content || '';
-          } else {
-            textChunk = extractGeminiTextFromCandidate(parsed.candidates?.[0]);
-          }
-          if (textChunk) {
-            yield textChunk;
-          }
-        } catch {}
+        const jsonStr = extractSseDataPayload(line);
+        if (!jsonStr) continue;
+        const textChunk = extractSseDeltaText(jsonStr, winner.type);
+        if (textChunk) {
+          yield textChunk;
+        }
       }
     }
 
@@ -1189,43 +1236,25 @@ export async function* iterateHedgedStreamChunks(
       }
 
       buffer += winner.decoder.decode(value, { stream: true });
+      if (buffer.indexOf('\n') === -1) continue;
       const lines = buffer.split('\n');
       buffer = lines.pop() || '';
 
       for (const line of lines) {
-        const trimmed = line.trim();
-        if (!trimmed || !trimmed.startsWith('data:')) continue;
-        const jsonStr = trimmed.replace(/^data:\s*/, '').trim();
-        if (jsonStr === '[DONE]') continue;
-
-        try {
-          const parsed = JSON.parse(jsonStr);
-          let textChunk = '';
-          if (winner.type === 'groq') {
-            textChunk = parsed.choices?.[0]?.delta?.content || '';
-          } else {
-            textChunk = extractGeminiTextFromCandidate(parsed.candidates?.[0]);
-          }
-          if (textChunk) {
-            yield textChunk;
-          }
-        } catch {}
+        const jsonStr = extractSseDataPayload(line);
+        if (!jsonStr) continue;
+        const textChunk = extractSseDeltaText(jsonStr, winner.type);
+        if (textChunk) {
+          yield textChunk;
+        }
       }
     }
 
-    if (buffer.trim().startsWith('data:')) {
-      const jsonStr = buffer.trim().replace(/^data:\s*/, '').trim();
-      if (jsonStr !== '[DONE]') {
-        try {
-          const parsed = JSON.parse(jsonStr);
-          const textChunk =
-            winner.type === 'groq'
-              ? parsed.choices?.[0]?.delta?.content
-              : extractGeminiTextFromCandidate(parsed.candidates?.[0]);
-          if (textChunk) {
-            yield textChunk;
-          }
-        } catch {}
+    const tailPayload = extractSseDataPayload(buffer);
+    if (tailPayload) {
+      const textChunk = extractSseDeltaText(tailPayload, winner.type);
+      if (textChunk) {
+        yield textChunk;
       }
     }
   } finally {

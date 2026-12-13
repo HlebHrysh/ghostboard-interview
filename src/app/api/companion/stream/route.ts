@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { syncStore, isRedisSyncConfigured } from '@/lib/interviewSyncStore';
+import { syncStore, isRedisSyncConfigured, subscribeSyncState, InterviewSyncState } from '@/lib/interviewSyncStore';
 import { consumeUserTrialQuestion, getSessionUser } from '@/lib/serverDb';
 import { consumeOneTimeCode } from '@/lib/oneTimeCodeStore';
 import { checkRateLimit, getSafeCorsHeaders, validateOrigin } from '@/lib/rateLimit';
@@ -8,6 +8,11 @@ import { FREE_TRIAL_QUESTIONS } from '@/lib/billing/plans';
 import { applyCompanionModifier, isCompanionModifierAction } from '../modifierHelper';
 
 export const dynamic = 'force-dynamic';
+
+const SSE_ENCODER = new TextEncoder();
+const SSE_KEEPALIVE_BYTES = SSE_ENCODER.encode(': keepalive\n\n');
+const BEARER_PREFIX_RE = /^Bearer\s+/i;
+const JSON_HEADERS = { 'Content-Type': 'application/json' };
 
 export async function GET(req: NextRequest) {
   // Rate limit SSE connections: max 10 per minute per IP
@@ -52,14 +57,26 @@ export async function GET(req: NextRequest) {
   let lastSentUpdate = 0;
   let lastFrozenState = false;
   let lastPanicState = false;
+  let lastSentQaFrame = '';
+  let lastSentStatusFrame = '';
   let isClosed = false;
   let interval: ReturnType<typeof setInterval> | null = null;
   let heartbeatInterval: ReturnType<typeof setInterval> | null = null;
+  let pushTimer: ReturnType<typeof setTimeout> | null = null;
+  let unsubscribeSync: (() => void) | null = null;
   let abortListener: (() => void) | null = null;
 
   const cleanup = (controller?: ReadableStreamDefaultController<Uint8Array>) => {
     if (isClosed) return;
     isClosed = true;
+    if (unsubscribeSync) {
+      unsubscribeSync();
+      unsubscribeSync = null;
+    }
+    if (pushTimer) {
+      clearTimeout(pushTimer);
+      pushTimer = null;
+    }
     if (interval) {
       clearInterval(interval);
       interval = null;
@@ -82,19 +99,68 @@ export async function GET(req: NextRequest) {
 
   const stream = new ReadableStream<Uint8Array>({
     async start(controller) {
-      const encoder = new TextEncoder();
-
       if (req.signal.aborted) {
         cleanup(controller);
         return;
       }
 
-      const safeEnqueue = (payload: string) => {
+      const safeEnqueueBytes = (bytes: Uint8Array) => {
         if (isClosed || req.signal.aborted) return;
         try {
-          controller.enqueue(encoder.encode(payload));
+          controller.enqueue(bytes);
         } catch {
           cleanup(controller);
+        }
+      };
+
+      const safeEnqueue = (payload: string) => {
+        safeEnqueueBytes(SSE_ENCODER.encode(payload));
+      };
+
+      const buildStatusFrame = (state: InterviewSyncState) =>
+        `data: ${JSON.stringify({
+          type: 'STATUS',
+          payload: {
+            isProcessing: false,
+            isCapturing: state.isCapturing,
+            sttStatus: state.sttStatus,
+            isFrozen: state.isFrozen,
+            isPanic: state.isPanic,
+            outputLanguage: state.outputLanguage,
+            nativeLanguage: state.nativeLanguage,
+          },
+        })}\n\n`;
+
+      const emitDiff = (state: InterviewSyncState) => {
+        if (state.isFrozen !== lastFrozenState) {
+          lastFrozenState = !!state.isFrozen;
+          safeEnqueue(
+            `data: ${JSON.stringify({ type: 'FREEZE_TOGGLE', payload: { isFrozen: lastFrozenState } })}\n\n`
+          );
+        }
+
+        if (state.isPanic !== lastPanicState) {
+          lastPanicState = !!state.isPanic;
+          safeEnqueue(
+            `data: ${JSON.stringify({ type: 'PANIC_TOGGLE', payload: { isPanic: lastPanicState } })}\n\n`
+          );
+        }
+
+        if (state.lastUpdated > lastSentUpdate) {
+          lastSentUpdate = state.lastUpdated;
+          const activeQA = state.qas.find((q) => q.id === state.activeId) || state.qas[0];
+          if (activeQA) {
+            const qaFrame = `data: ${JSON.stringify({ type: 'NEW_QA', payload: activeQA, isFrozen: state.isFrozen })}\n\n`;
+            if (qaFrame !== lastSentQaFrame) {
+              lastSentQaFrame = qaFrame;
+              safeEnqueue(qaFrame);
+            }
+          }
+          const statusFrame = buildStatusFrame(state);
+          if (statusFrame !== lastSentStatusFrame) {
+            lastSentStatusFrame = statusFrame;
+            safeEnqueue(statusFrame);
+          }
         }
       };
 
@@ -113,27 +179,14 @@ export async function GET(req: NextRequest) {
 
         if (initial.qas.length > 0) {
           const payload = initial.qas.find((q) => q.id === initial.activeId) || initial.qas[0];
-          safeEnqueue(
-            `data: ${JSON.stringify({ type: 'NEW_QA', payload, isFrozen: initial.isFrozen })}\n\n`
-          );
+          lastSentQaFrame = `data: ${JSON.stringify({ type: 'NEW_QA', payload, isFrozen: initial.isFrozen })}\n\n`;
+          safeEnqueue(lastSentQaFrame);
           lastSentUpdate = initial.lastUpdated;
         }
 
         // Initial status
-        safeEnqueue(
-          `data: ${JSON.stringify({
-            type: 'STATUS',
-            payload: {
-              isProcessing: false,
-              isCapturing: initial.isCapturing,
-              sttStatus: initial.sttStatus,
-              isFrozen: initial.isFrozen,
-              isPanic: initial.isPanic,
-              outputLanguage: initial.outputLanguage,
-              nativeLanguage: initial.nativeLanguage,
-            },
-          })}\n\n`
-        );
+        lastSentStatusFrame = buildStatusFrame(initial);
+        safeEnqueue(lastSentStatusFrame);
       } catch {
         cleanup(controller);
         return;
@@ -144,64 +197,38 @@ export async function GET(req: NextRequest) {
         return;
       }
 
-      // Interval polling loop pushing SSE updates (300ms locally; 1s over Redis to spare the REST quota)
-      const pollIntervalMs = isRedisSyncConfigured() ? 1000 : 300;
+      // Subscribe to in-process state mutations for sub-millisecond local SSE delivery
       let tickInFlight = false;
-      interval = setInterval(async () => {
+      const pollState = async () => {
         if (isClosed || req.signal.aborted || tickInFlight) return;
         tickInFlight = true;
         try {
           const state = await syncStore.getState(userId);
           if (isClosed || req.signal.aborted) return;
-
-          // Push freeze state change immediately
-          if (state.isFrozen !== lastFrozenState) {
-            lastFrozenState = !!state.isFrozen;
-            safeEnqueue(
-              `data: ${JSON.stringify({ type: 'FREEZE_TOGGLE', payload: { isFrozen: lastFrozenState } })}\n\n`
-            );
-          }
-
-          // Push panic state change immediately
-          if (state.isPanic !== lastPanicState) {
-            lastPanicState = !!state.isPanic;
-            safeEnqueue(
-              `data: ${JSON.stringify({ type: 'PANIC_TOGGLE', payload: { isPanic: lastPanicState } })}\n\n`
-            );
-          }
-
-          if (state.lastUpdated > lastSentUpdate) {
-            lastSentUpdate = state.lastUpdated;
-            const activeQA = state.qas.find((q) => q.id === state.activeId) || state.qas[0];
-            if (activeQA) {
-              safeEnqueue(
-                `data: ${JSON.stringify({ type: 'NEW_QA', payload: activeQA, isFrozen: state.isFrozen })}\n\n`
-              );
-            }
-            safeEnqueue(
-              `data: ${JSON.stringify({
-                type: 'STATUS',
-                payload: {
-                  isProcessing: false,
-                  isCapturing: state.isCapturing,
-                  sttStatus: state.sttStatus,
-                  isFrozen: state.isFrozen,
-                  isPanic: state.isPanic,
-                  outputLanguage: state.outputLanguage,
-                  nativeLanguage: state.nativeLanguage,
-                },
-              })}\n\n`
-            );
-          }
+          emitDiff(state);
         } catch {
           cleanup(controller);
         } finally {
           tickInFlight = false;
         }
+      };
+
+      unsubscribeSync = subscribeSyncState(userId, () => {
+        if (isClosed || pushTimer) return;
+        pushTimer = setTimeout(() => {
+          pushTimer = null;
+          void pollState();
+        }, 0);
+      });
+
+      // Fallback interval polling (500ms locally; 1000ms over Redis to spare REST quota)
+      const pollIntervalMs = isRedisSyncConfigured() ? 1000 : 500;
+      interval = setInterval(() => {
+        void pollState();
       }, pollIntervalMs);
 
       heartbeatInterval = setInterval(() => {
-        safeEnqueue(': keepalive\n\n');
+        safeEnqueueBytes(SSE_KEEPALIVE_BYTES);
       }, 15_000);
     },
     cancel() {
@@ -234,35 +261,38 @@ export async function POST(req: NextRequest) {
       });
     }
 
-    const rateLimit = await checkRateLimit(req, 60, 60000, 'companion_post');
+    // Header / cookie auth only — no raw session tokens in query strings.
+    const token =
+      req.headers.get('authorization')?.replace(BEARER_PREFIX_RE, '') ||
+      req.cookies.get('ghostboard_session')?.value;
+
+    const [rateLimit, user, body] = await Promise.all([
+      checkRateLimit(req, 60, 60000, 'companion_post'),
+      token ? getSessionUser(token) : Promise.resolve(null),
+      req.json().catch(() => ({})),
+    ]);
+
     if (!rateLimit.allowed) {
       return new Response(JSON.stringify({ error: 'Rate limit exceeded' }), {
         status: 429,
         headers: {
-          'Content-Type': 'application/json',
+          ...JSON_HEADERS,
           'Retry-After': String(rateLimit.retryAfterSec),
         },
       });
     }
 
-    // Header / cookie auth only — no raw session tokens in query strings.
-    const token =
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '') ||
-      req.cookies.get('ghostboard_session')?.value;
-
-    const user = token ? await getSessionUser(token) : null;
     if (!user) {
       return new Response(JSON.stringify({ error: 'Unauthorized' }), { status: 401 });
     }
     if (user.isBanned) {
       return new Response(JSON.stringify({ error: 'Account suspended', code: 'ACCOUNT_SUSPENDED' }), {
         status: 403,
-        headers: { 'Content-Type': 'application/json' },
+        headers: JSON_HEADERS,
       });
     }
 
     const userId = user.id;
-    const body = await req.json().catch(() => ({}));
     const { action, activeId, isFrozen, isPanic } = body;
 
     const currentState = await syncStore.getState(userId);

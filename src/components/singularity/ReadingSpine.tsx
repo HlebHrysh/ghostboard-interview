@@ -19,26 +19,44 @@ export function ReadingSpine() {
     const mqReduce = window.matchMedia("(prefers-reduced-motion: reduce)");
     if (mqReduce.matches) return;
 
+    const mqDesktop = window.matchMedia("(min-width: 1280px)");
     let rafId = 0;
+    let cachedMaxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+
+    const updateBounds = () => {
+      cachedMaxScroll = Math.max(1, document.documentElement.scrollHeight - window.innerHeight);
+    };
+
     const syncProgress = () => {
       rafId = 0;
-      const doc = document.documentElement;
-      const maxScroll = Math.max(1, doc.scrollHeight - window.innerHeight);
-      const ratio = Math.max(0, Math.min(1, window.scrollY / maxScroll));
+      if (!mqDesktop.matches || document.hidden) return;
+      const ratio = Math.max(0, Math.min(1, window.scrollY / cachedMaxScroll));
       el.style.setProperty("--spine-p", ratio.toFixed(4));
     };
 
     const onScroll = () => {
+      if (!mqDesktop.matches || document.hidden) return;
       if (!rafId) rafId = window.requestAnimationFrame(syncProgress);
     };
 
-    syncProgress();
+    const onResize = () => {
+      updateBounds();
+      onScroll();
+    };
+
+    const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(onResize) : null;
+    ro?.observe(document.documentElement);
+
+    if (mqDesktop.matches) syncProgress();
     window.addEventListener("scroll", onScroll, { passive: true });
-    window.addEventListener("resize", onScroll, { passive: true });
+    window.addEventListener("resize", onResize, { passive: true });
+    mqDesktop.addEventListener("change", onResize);
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
+      ro?.disconnect();
       window.removeEventListener("scroll", onScroll);
-      window.removeEventListener("resize", onScroll);
+      window.removeEventListener("resize", onResize);
+      mqDesktop.removeEventListener("change", onResize);
     };
   }, []);
 

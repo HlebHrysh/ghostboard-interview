@@ -16,8 +16,67 @@ import {
   Sparkles,
   MonitorSpeaker,
 } from 'lucide-react';
-import { motion } from 'framer-motion';
-import { getSystemPagesI18n } from '@/lib/systemPagesI18n';
+import type { SystemPagesDictionary } from '@/lib/systemPagesI18n';
+
+type DiagnosticCopy = SystemPagesDictionary['guideSections']['diagnosticWidget'];
+
+const FALLBACK_DIAGNOSTIC: DiagnosticCopy = {
+  defaultMic: 'Default Microphone',
+  badge: 'Pre-Flight Hardware Check',
+  title: 'Pre-Call Hardware & STT Diagnostic',
+  subtitle: 'Verify backend latency, microphone level, and meeting tab loopback audio.',
+  runningBtn: 'Checking...',
+  runBtn: 'Run Health Check',
+  serverLatencyLabel: 'Server Latency',
+  apiHealthLabel: 'API Health',
+  readyStatus: 'Ready',
+  degradedStatus: 'Degraded',
+  geminiLabel: 'Gemini AI',
+  aiConnected: 'Connected',
+  aiEnvKey: 'Env Key',
+  deepgramLabel: 'Deepgram STT',
+  sttReady: 'Ready',
+  sttBridge: 'Bridge',
+  pingAgainBtn: 'Ping Again',
+  micStreamLabel: 'Microphone Stream',
+  micStatusActive: 'Active',
+  micStatusDenied: 'Denied',
+  micStatusRequesting: 'Requesting',
+  micStatusStandby: 'Standby',
+  inputVolumeLabel: 'Input Level',
+  voiceDetected: 'Voice signal detected',
+  speakToTest: 'Speak a test phrase',
+  micDeniedTitle: 'Microphone permission denied',
+  micDeniedHint: 'Allow microphone access in your browser site settings.',
+  micPromptHint: 'Run a quick mic check before joining the interview.',
+  stopMicBtn: 'Stop Mic Test',
+  testMicBtn: 'Test Microphone',
+  tabAudioLabel: 'Tab / System Audio',
+  tabAudioStatusIdle: 'Idle',
+  tabAudioStatusRequesting: 'Requesting',
+  tabAudioStatusActive: 'Active',
+  tabAudioStatusNoTrack: 'No Track',
+  tabAudioStatusDenied: 'Denied',
+  tabAudioHint: 'Share a browser tab with audio enabled to verify interviewer capture.',
+  tabAudioNoTrackWarn: 'No audio track detected in selected source.',
+  tabAudioDeniedHint: 'Tab audio capture was cancelled or blocked.',
+  tabAudioLiveHint: 'Play audio in the shared tab to confirm signal.',
+  tabAudioSoundDetected: 'Interviewer tab audio signal detected',
+  testTabAudioBtn: 'Test Tab Audio',
+  stopTabAudioBtn: 'Stop Tab Test',
+  tabAudioLevelLabel: 'Tab Signal Level',
+  hotkeyTrainerLabel: 'Hotkey Trainer',
+  practicedAll: 'Practiced',
+  pressKeysBadge: 'Try shortcuts',
+  hotkeyHint: 'Press 1, 2, or Space to practice HUD controls.',
+  key1Label: 'Concise',
+  key2Label: 'Deep Dive',
+  keySpaceLabel: 'Freeze',
+  hotkeyFooterNote: 'Shortcuts work inside the HUD without moving cursor focus.',
+  stealthBridgeNote: 'Everything stays local until you start a live session.',
+  practiceArenaBtn: 'Practice in Arena',
+  enterCopilotBtn: 'Open Copilot',
+};
 
 interface HealthData {
   ok: boolean;
@@ -36,10 +95,32 @@ interface HealthData {
 
 interface PreFlightDiagnosticWidgetProps {
   locale: string;
+  initialCopy?: DiagnosticCopy;
 }
 
-export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetProps) {
-  const dw = getSystemPagesI18n(locale).guideSections.diagnosticWidget;
+export function PreFlightDiagnosticWidget({ locale, initialCopy }: PreFlightDiagnosticWidgetProps) {
+  const [dwState, setDwState] = useState<DiagnosticCopy>(initialCopy ?? FALLBACK_DIAGNOSTIC);
+  const initialLocaleRef = useRef(locale);
+
+  useEffect(() => {
+    if (initialCopy && locale === initialLocaleRef.current) {
+      setDwState(initialCopy);
+      return;
+    }
+    let cancelled = false;
+    import('@/lib/systemPagesI18n')
+      .then((mod) => {
+        if (!cancelled) {
+          setDwState(mod.getSystemPagesI18n(locale).guideSections.diagnosticWidget);
+        }
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [locale, initialCopy]);
+
+  const dw = dwState;
 
   const [isRunningCheck, setIsRunningCheck] = useState(false);
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
@@ -437,10 +518,9 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                     <span className="text-white font-bold">{audioVolume}%</span>
                   </div>
                   <div className="w-full h-3 rounded-full bg-zinc-900 border border-white/10 overflow-hidden p-0.5">
-                    <motion.div
-                      className="h-full rounded-full bg-gradient-to-r from-sky-400 via-violet-400 to-emerald-400"
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-sky-400 via-violet-400 to-emerald-400 transition-[width] duration-150"
                       style={{ width: `${Math.max(4, audioVolume)}%` }}
-                      transition={{ type: 'spring', damping: 20, stiffness: 300 }}
                     />
                   </div>
                 </div>
@@ -519,10 +599,9 @@ export function PreFlightDiagnosticWidget({ locale }: PreFlightDiagnosticWidgetP
                     <span className="text-white font-bold">{tabAudioVolume}%</span>
                   </div>
                   <div className="w-full h-3 rounded-full bg-zinc-900 border border-white/10 overflow-hidden p-0.5">
-                    <motion.div
-                      className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-sky-400 to-violet-400"
+                    <div
+                      className="h-full rounded-full bg-gradient-to-r from-emerald-400 via-sky-400 to-violet-400 transition-[width] duration-150"
                       style={{ width: `${Math.max(4, tabAudioVolume)}%` }}
-                      transition={{ type: 'spring', damping: 20, stiffness: 300 }}
                     />
                   </div>
                 </div>

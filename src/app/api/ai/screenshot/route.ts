@@ -7,6 +7,7 @@ import { can } from '@/lib/plans';
 import { logger } from '@/lib/logger';
 import { extractSessionToken, resolveEffectivePlan } from '@/lib/devGuard';
 import { corsPreflight, withCors } from '@/lib/cors';
+import { BoundedCache } from '@/lib/boundedCache';
 
 const log = logger.child({ component: 'screenshotAi' });
 
@@ -15,15 +16,60 @@ interface CachedScreenshot {
   qa: Record<string, unknown>;
   timestamp: number;
 }
-const userScreenshotCache = new Map<string, CachedScreenshot>();
 const MAX_CACHED_USERS = 500;
+const userScreenshotCache = new BoundedCache<string, CachedScreenshot>({
+  maxEntries: MAX_CACHED_USERS,
+  ttlMs: 30 * 60 * 1000,
+});
+
+const ALLOWED_IMAGE_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
+const DATA_URL_PREFIX_RE = /^data:[^;]+;base64,/;
+const MARKDOWN_JSON_START_RE = /^```json\s*/i;
+const MARKDOWN_FENCE_END_RE = /\s*```$/;
+const WHITESPACE_GLOBAL_RE = /\s+/g;
+
+const SCREENSHOT_LANG_DESCRIPTIONS: Record<string, string> = {
+  uk: 'Ukrainian (Українською мовою). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Ukrainian. Keep industry-standard tech terms in English.',
+  en: 'English (Clear, natural conversational Technical English at B2 level - straightforward to pronounce and speak, without over-complicated academic vocabulary). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in English.',
+  ru: 'Russian (Русский язык). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Russian. Keep industry-standard tech terms in English.',
+  pl: 'Polish (Polski). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Polish. Keep industry-standard tech terms in English.',
+  de: 'German (Deutsch). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in German. Keep industry-standard tech terms in English.',
+  fr: 'French (Français). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in French. Keep industry-standard tech terms in English.',
+  es: 'Spanish (Español). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Spanish. Keep industry-standard tech terms in English.',
+  pt: 'Portuguese (Português). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Portuguese. Keep industry-standard tech terms in English.',
+  it: 'Italian (Italiano). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Italian. Keep industry-standard tech terms in English.',
+  cs: 'Czech (Čeština). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Czech. Keep industry-standard tech terms in English.',
+  nl: 'Dutch (Nederlands). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Dutch. Keep industry-standard tech terms in English.',
+};
 
 export async function OPTIONS(req: NextRequest) {
   return corsPreflight(req, 'GET, POST, OPTIONS');
 }
 
 export async function GET(req: NextRequest) {
-  const rateLimit = await checkRateLimit(req, 60, 60000, 'screenshot_poll');
+  // Auth guard: only authenticated sessions can poll screenshot cache
+  const token = extractSessionToken(req);
+
+  if (!token) {
+    const rateLimit = await checkRateLimit(req, 60, 60000, 'screenshot_poll');
+    if (!rateLimit.allowed) {
+      return withCors(
+        req,
+        NextResponse.json(
+          { error: 'Rate limit exceeded' },
+          { status: 429, headers: { 'Retry-After': String(rateLimit.retryAfterSec) } }
+        ),
+        'GET, POST, OPTIONS'
+      );
+    }
+    return withCors(req, NextResponse.json({ error: 'Unauthorized' }, { status: 401 }), 'GET, POST, OPTIONS');
+  }
+
+  const [rateLimit, user] = await Promise.all([
+    checkRateLimit(req, 60, 60000, 'screenshot_poll'),
+    getSessionUser(token),
+  ]);
+
   if (!rateLimit.allowed) {
     return withCors(
       req,
@@ -35,16 +81,6 @@ export async function GET(req: NextRequest) {
     );
   }
 
-  // Auth guard: only authenticated sessions can poll screenshot cache
-  const token =
-    req.cookies.get('ghostboard_session')?.value ||
-    req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
-
-  if (!token) {
-    return withCors(req, NextResponse.json({ error: 'Unauthorized' }, { status: 401 }), 'GET, POST, OPTIONS');
-  }
-
-  const user = await getSessionUser(token);
   if (!user) {
     return withCors(req, NextResponse.json({ error: 'Unauthorized' }, { status: 401 }), 'GET, POST, OPTIONS');
   }
@@ -91,9 +127,7 @@ export async function POST(req: NextRequest) {
       return withCors(req, NextResponse.json({ error: 'Origin mismatch' }, { status: 403 }), 'GET, POST, OPTIONS');
     }
 
-    const token =
-      req.cookies.get('ghostboard_session')?.value ||
-      req.headers.get('authorization')?.replace(/^Bearer\s+/i, '');
+    const token = extractSessionToken(req);
 
     if (!token) {
       return withCors(
@@ -103,7 +137,12 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const user = await getSessionUser(token);
+    const [user, rateLimit, body] = await Promise.all([
+      getSessionUser(token),
+      checkRateLimit(req, 10, 60000, 'screenshot_ai'),
+      req.json().catch(() => ({})),
+    ]);
+
     if (!user) {
       return withCors(
         req,
@@ -136,7 +175,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const rateLimit = await checkRateLimit(req, 10, 60000, 'screenshot_ai');
     if (!rateLimit.allowed) {
       return withCors(
         req,
@@ -148,7 +186,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json().catch(() => ({}));
     const { locale = 'uk', outputLanguage, helperLanguage = 'uk', candidateProfile, sessionMode = 'interview' } = body;
     const imageBase64: string | undefined = body.imageBase64;
     const mimeType: string = body.mimeType || 'image/png';
@@ -186,38 +223,24 @@ export async function POST(req: NextRequest) {
     }
 
     // Strip data URL prefix if present & validate MIME type
-    const ALLOWED_MIMES = new Set(['image/png', 'image/jpeg', 'image/webp']);
     const rawCleanMime = (typeof mimeType === 'string' ? mimeType : 'image/png').split(';')[0].trim().toLowerCase();
     const cleanMime = rawCleanMime === 'image/jpg' ? 'image/jpeg' : rawCleanMime;
-    if (!ALLOWED_MIMES.has(cleanMime)) {
+    if (!ALLOWED_IMAGE_MIMES.has(cleanMime)) {
       return withCors(
         req,
         NextResponse.json({ error: 'Unsupported image MIME type' }, { status: 400 }),
         'GET, POST, OPTIONS'
       );
     }
-    const cleanBase64 = imageBase64.replace(/^data:[^;]+;base64,/, '').trim();
+    const cleanBase64 = imageBase64.replace(DATA_URL_PREFIX_RE, '').trim();
 
     const effectiveLang = outputLanguage || locale || 'uk';
-    
-    const LANG_DESCRIPTIONS: Record<string, string> = {
-      bilingual: `BILINGUAL PROMPTER MODE:
+    const outputLangDesc =
+      effectiveLang === 'bilingual'
+        ? `BILINGUAL PROMPTER MODE:
 - Spoken "quickAnswer", "summary", and "hints" must be formulated in natural, clear Technical English (B2 level - effortless to speak aloud).
-- Immediately beside or beneath each spoken sentence and bullet point in "quickAnswer" and "hints", provide a short, clear hint/gist in parentheses in Ukrainian (or ${helperLanguage}): e.g. "(Суть: використання O(N) алгоритму для обходу дерева)".`,
-      uk: 'Ukrainian (Українською мовою). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Ukrainian. Keep industry-standard tech terms in English.',
-      en: 'English (Clear, natural conversational Technical English at B2 level - straightforward to pronounce and speak, without over-complicated academic vocabulary). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in English.',
-      ru: 'Russian (Русский язык). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Russian. Keep industry-standard tech terms in English.',
-      pl: 'Polish (Polski). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Polish. Keep industry-standard tech terms in English.',
-      de: 'German (Deutsch). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in German. Keep industry-standard tech terms in English.',
-      fr: 'French (Français). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in French. Keep industry-standard tech terms in English.',
-      es: 'Spanish (Español). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Spanish. Keep industry-standard tech terms in English.',
-      pt: 'Portuguese (Português). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Portuguese. Keep industry-standard tech terms in English.',
-      it: 'Italian (Italiano). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Italian. Keep industry-standard tech terms in English.',
-      cs: 'Czech (Čeština). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Czech. Keep industry-standard tech terms in English.',
-      nl: 'Dutch (Nederlands). All explanations, code breakdown, bugs, improvements, hints, and deliveryTip must be strictly in Dutch. Keep industry-standard tech terms in English.',
-    };
-
-    const outputLangDesc = LANG_DESCRIPTIONS[effectiveLang] || LANG_DESCRIPTIONS['en'];
+- Immediately beside or beneath each spoken sentence and bullet point in "quickAnswer" and "hints", provide a short, clear hint/gist in parentheses in Ukrainian (or ${helperLanguage}): e.g. "(Суть: використання O(N) алгоритму для обходу дерева)".`
+        : SCREENSHOT_LANG_DESCRIPTIONS[effectiveLang] || SCREENSHOT_LANG_DESCRIPTIONS['en'];
     const candidateRole = candidateProfile?.role?.trim() || 'Software Engineer';
     const candidateLevel = candidateProfile?.level || (candidateProfile?.age ? (candidateProfile.age >= 28 ? 'Senior' : candidateProfile.age >= 23 ? 'Middle' : 'Junior') : 'Middle');
     const techStackStr = Array.isArray(candidateProfile?.techStack) && candidateProfile.techStack.length > 0
@@ -329,6 +352,7 @@ Do not wrap JSON in backticks or markdown fences. Output pure JSON only.`;
           ],
         },
       ],
+      signal: req.signal,
       generationConfig: {
         responseMimeType: 'application/json',
         temperature: 0.25,
@@ -352,14 +376,10 @@ Do not wrap JSON in backticks or markdown fences. Output pure JSON only.`;
     }
 
     try {
-      const cleanJson = result.text.replace(/^```json\s*/i, '').replace(/\s*```$/, '').trim();
+      const cleanJson = result.text.replace(MARKDOWN_JSON_START_RE, '').replace(MARKDOWN_FENCE_END_RE, '').trim();
       const parsed = JSON.parse(cleanJson);
 
-      // Save to user-partitioned cache so laptop/teleprompter can fetch it
-      if (userScreenshotCache.size >= MAX_CACHED_USERS) {
-        const firstKey = userScreenshotCache.keys().next().value;
-        if (firstKey) userScreenshotCache.delete(firstKey);
-      }
+      // Save to user-partitioned bounded cache so laptop/teleprompter can fetch it
       userScreenshotCache.set(user.id, {
         qa: {
           ...parsed,
@@ -381,7 +401,7 @@ Do not wrap JSON in backticks or markdown fences. Output pure JSON only.`;
           hints: parsed.hints && parsed.hints.length > 0 ? parsed.hints : ['Знімок екрана ПК проаналізовано.'],
           codeSnippet: parsed.codeSnippet,
           deliveryTip: parsed.deliveryTip,
-          tag: parsed.language && parsed.language !== 'none' ? `#${parsed.language.replace(/\s+/g, '')}` : '#CodeReview',
+          tag: parsed.language && parsed.language !== 'none' ? `#${parsed.language.replace(WHITESPACE_GLOBAL_RE, '')}` : '#CodeReview',
           summary: parsed.summary,
           lineByLine: parsed.lineByLine,
           bugsAndFlaws: parsed.bugsAndFlaws,

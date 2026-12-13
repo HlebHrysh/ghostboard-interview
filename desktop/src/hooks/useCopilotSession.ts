@@ -193,12 +193,19 @@ export function useCopilotSession({ settings, getProfile, onHotkey }: UseCopilot
   );
 
   useEffect(() => {
+    const buf = chunkBuf.current;
     const off = subscribeHudEvents(handleEvent);
     return () => {
       off();
-      flushChunks();
+      const t = chunkTimer.current;
+      if (t) {
+        cancelAnimationFrame(t.raf);
+        clearTimeout(t.timeout);
+        chunkTimer.current = null;
+      }
+      buf.clear();
     };
-  }, [handleEvent, flushChunks]);
+  }, [handleEvent]);
 
   // ---- asking the AI -----------------------------------------------------------------------
   const activeHttp = useRef<{ abort: () => void } | null>(null);

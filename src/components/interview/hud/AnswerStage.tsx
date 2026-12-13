@@ -1,6 +1,6 @@
 'use client';
 
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef, useSyncExternalStore } from 'react';
 import { AnimatePresence, motion } from 'framer-motion';
 import {
   AlertTriangle,
@@ -64,51 +64,111 @@ const Skeleton = () => (
   </div>
 );
 
+const NOOP_SUBSCRIBE = () => () => {};
+
+const ListeningLiveTranscript = React.memo(function ListeningLiveTranscript({
+  fallbackLiveTranscript,
+  subscribeLiveTranscripts,
+  getLiveTranscript,
+}: {
+  fallbackLiveTranscript: string;
+  subscribeLiveTranscripts?: (listener: () => void) => () => void;
+  getLiveTranscript?: () => string;
+}) {
+  const live = useSyncExternalStore(
+    subscribeLiveTranscripts ?? NOOP_SUBSCRIBE,
+    getLiveTranscript ?? (() => fallbackLiveTranscript),
+    () => fallbackLiveTranscript
+  );
+  const text = live || fallbackLiveTranscript;
+  if (!text) return null;
+  return (
+    <p className="max-w-xl rounded-2xl border border-dashed border-white/15 bg-white/[0.02] px-4 py-3 text-sm italic text-zinc-300">
+      {highlightTech(text)}
+    </p>
+  );
+});
+
+const FocusTickerBanner = React.memo(function FocusTickerBanner({
+  fallbackTicker,
+  subscribeLiveTranscripts,
+  getLiveTranscript,
+}: {
+  fallbackTicker: string;
+  subscribeLiveTranscripts?: (listener: () => void) => () => void;
+  getLiveTranscript?: () => string;
+}) {
+  const live = useSyncExternalStore(
+    subscribeLiveTranscripts ?? NOOP_SUBSCRIBE,
+    getLiveTranscript ?? (() => ''),
+    () => ''
+  );
+  const text = live || fallbackTicker;
+  return (
+    <div className="flex items-center gap-2 border-b border-white/[0.07] bg-white/[0.03] px-4 py-2 text-xs">
+      <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" />
+      <span className="shrink-0 font-mono font-bold uppercase text-sky-300">Ефір:</span>
+      <p className="truncate italic text-zinc-100">{text || 'Очікування мовлення співрозмовника…'}</p>
+    </div>
+  );
+});
+
 const ListeningState: React.FC<{
   liveTranscript: string;
+  subscribeLiveTranscripts?: (listener: () => void) => () => void;
+  getLiveTranscript?: () => string;
   needsTabAudio: boolean;
   onRepickTab: () => void;
   listeningLabel: string;
-}> = ({ liveTranscript, needsTabAudio, onRepickTab, listeningLabel }) => (
-  <div className="flex min-h-full flex-col items-center justify-center gap-6 px-4 py-10 text-center">
-    <div className="relative flex h-32 w-32 items-center justify-center">
-      {[0, 1, 2].map((i) => (
-        <motion.span
-          key={i}
-          className="absolute inset-0 rounded-full border border-red-400/40"
-          initial={{ scale: 0.4, opacity: 0.8 }}
-          animate={{ scale: 1.25, opacity: 0 }}
-          transition={{ duration: 3, repeat: Infinity, delay: i * 1, ease: 'easeOut' }}
-        />
-      ))}
-      <span className="relative flex h-14 w-14 items-center justify-center rounded-full bg-red-500/15 ring-1 ring-red-400/50">
-        <span className="h-3.5 w-3.5 rounded-full bg-red-500 shadow-[0_0_16px_rgba(239,68,68,0.9)]" />
-      </span>
-    </div>
-    <div className="space-y-1.5">
-      <h3 className="font-display text-xl font-semibold text-white">Слухаю інтерв’ю…</h3>
-      <p className="max-w-sm text-sm text-zinc-400">{listeningLabel}</p>
-    </div>
-    {liveTranscript && (
-      <p className="max-w-xl rounded-2xl border border-dashed border-white/15 bg-white/[0.02] px-4 py-3 text-sm italic text-zinc-300">
-        {highlightTech(liveTranscript)}
+}> = React.memo(function ListeningState({
+  liveTranscript,
+  subscribeLiveTranscripts,
+  getLiveTranscript,
+  needsTabAudio,
+  onRepickTab,
+  listeningLabel,
+}) {
+  return (
+    <div className="flex min-h-full flex-col items-center justify-center gap-6 px-4 py-10 text-center">
+      <div className="relative flex h-32 w-32 items-center justify-center">
+        {[0, 1, 2].map((i) => (
+          <motion.span
+            key={i}
+            className="absolute inset-0 rounded-full border border-red-400/40"
+            initial={{ scale: 0.4, opacity: 0.8 }}
+            animate={{ scale: 1.25, opacity: 0 }}
+            transition={{ duration: 3, repeat: Infinity, delay: i * 1, ease: 'easeOut' }}
+          />
+        ))}
+        <span className="relative flex h-14 w-14 items-center justify-center rounded-full bg-red-500/15 ring-1 ring-red-400/50">
+          <span className="h-3.5 w-3.5 rounded-full bg-red-500 shadow-[0_0_16px_rgba(239,68,68,0.9)]" />
+        </span>
+      </div>
+      <div className="space-y-1.5">
+        <h3 className="font-display text-xl font-semibold text-white">Слухаю інтерв’ю…</h3>
+        <p className="max-w-sm text-sm text-zinc-400">{listeningLabel}</p>
+      </div>
+      <ListeningLiveTranscript
+        fallbackLiveTranscript={liveTranscript}
+        subscribeLiveTranscripts={subscribeLiveTranscripts}
+        getLiveTranscript={getLiveTranscript}
+      />
+      {needsTabAudio && (
+        <button
+          type="button"
+          onClick={onRepickTab}
+          className="gb-apple-pill gap-2 rounded-xl border-amber-400/40 px-4 py-2 text-xs font-semibold text-amber-100"
+        >
+          <AlertTriangle className="h-4 w-4 text-amber-300" />
+          Увімкніть «Поділитися звуком вкладки»
+        </button>
+      )}
+      <p className="flex items-center gap-2 text-xs text-zinc-500">
+        <Kbd>/</Kbd> запитати вручну <span className="text-zinc-700">·</span> <Kbd>Ctrl K</Kbd> команди
       </p>
-    )}
-    {needsTabAudio && (
-      <button
-        type="button"
-        onClick={onRepickTab}
-        className="gb-apple-pill gap-2 rounded-xl border-amber-400/40 px-4 py-2 text-xs font-semibold text-amber-100"
-      >
-        <AlertTriangle className="h-4 w-4 text-amber-300" />
-        Увімкніть «Поділитися звуком вкладки»
-      </button>
-    )}
-    <p className="flex items-center gap-2 text-xs text-zinc-500">
-      <Kbd>/</Kbd> запитати вручну <span className="text-zinc-700">·</span> <Kbd>Ctrl K</Kbd> команди
-    </p>
-  </div>
-);
+    </div>
+  );
+});
 
 const REFINE: { key: RefineKey; label: string; hotkey: string; tint: string; Icon: React.ElementType; title: string }[] = [
   { key: 'shorter', label: 'Коротше', hotkey: '1', tint: 'text-amber-300', Icon: Zap, title: 'Стиснути до 3 тез' },
@@ -135,6 +195,8 @@ export interface AnswerStageProps {
   pip: { supported: boolean; open: boolean; toggle: () => void };
   focusTicker: string | null;
   liveTranscript: string;
+  subscribeLiveTranscripts?: (listener: () => void) => () => void;
+  getLiveTranscript?: () => string;
   needsTabAudio: boolean;
   frozenBanner: string;
   listeningLabel: string;
@@ -147,7 +209,7 @@ export interface AnswerStageProps {
   launchpad: React.ReactNode;
 }
 
-export const AnswerStage: React.FC<AnswerStageProps> = ({
+export const AnswerStage: React.FC<AnswerStageProps> = React.memo(({
   qas,
   activeQA,
   activeIndex,
@@ -165,6 +227,8 @@ export const AnswerStage: React.FC<AnswerStageProps> = ({
   pip,
   focusTicker,
   liveTranscript,
+  subscribeLiveTranscripts,
+  getLiveTranscript,
   needsTabAudio,
   frozenBanner,
   listeningLabel,
@@ -178,7 +242,11 @@ export const AnswerStage: React.FC<AnswerStageProps> = ({
 }) => {
   const total = qas.length;
   const activeNumber = total - activeIndex;
-  const chronological = [...qas].reverse();
+  const chronological = useMemo(() => [...qas].reverse(), [qas]);
+  const tabTitles = useMemo(
+    () => chronological.map((q) => stripRawMarkdownAsterisks(cleanStreamText(q.question))),
+    [chronological]
+  );
   const isViewingOld = Boolean(activeQA && qas[0] && activeQA.id !== qas[0].id);
   const refineDisabled = !activeQA || isGenerating;
   const navRef = useRef<HTMLDivElement | null>(null);
@@ -292,7 +360,7 @@ export const AnswerStage: React.FC<AnswerStageProps> = ({
                   data-active={isActive}
                   type="button"
                   onClick={() => onSelect(q.id)}
-                  title={stripRawMarkdownAsterisks(cleanStreamText(q.question))}
+                  title={tabTitles[i]}
                   className={`relative inline-flex shrink-0 cursor-pointer items-center gap-1.5 rounded-lg border px-2.5 py-1 font-mono text-[11px] font-semibold transition-colors ${
                     isActive
                       ? 'border-sky-400/50 bg-sky-400/15 text-sky-100'
@@ -361,11 +429,11 @@ export const AnswerStage: React.FC<AnswerStageProps> = ({
       </AnimatePresence>
 
       {focusTicker !== null && (
-        <div className="flex items-center gap-2 border-b border-white/[0.07] bg-white/[0.03] px-4 py-2 text-xs">
-          <span className="h-2 w-2 shrink-0 animate-pulse rounded-full bg-emerald-400" />
-          <span className="shrink-0 font-mono font-bold uppercase text-sky-300">Ефір:</span>
-          <p className="truncate italic text-zinc-100">{focusTicker || 'Очікування мовлення співрозмовника…'}</p>
-        </div>
+        <FocusTickerBanner
+          fallbackTicker={focusTicker}
+          subscribeLiveTranscripts={subscribeLiveTranscripts}
+          getLiveTranscript={getLiveTranscript}
+        />
       )}
 
       {/* ── Body ── */}
@@ -427,6 +495,8 @@ export const AnswerStage: React.FC<AnswerStageProps> = ({
             <motion.div key="listening" className="h-full" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>
               <ListeningState
                 liveTranscript={liveTranscript}
+                subscribeLiveTranscripts={subscribeLiveTranscripts}
+                getLiveTranscript={getLiveTranscript}
                 needsTabAudio={needsTabAudio}
                 onRepickTab={onRepickTab}
                 listeningLabel={listeningLabel}
@@ -473,4 +543,6 @@ export const AnswerStage: React.FC<AnswerStageProps> = ({
       )}
     </section>
   );
-};
+});
+
+AnswerStage.displayName = 'AnswerStage';

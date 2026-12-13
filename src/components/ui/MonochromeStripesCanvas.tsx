@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
+import { usePathname } from "next/navigation";
+import { isCopilotPerformanceRoute } from "@/components/ui/GhostFx";
 
 export type StripeDirection = "vertical" | "diagonal" | "horizontal" | "perspective";
 export type StripeDensity = "tight" | "normal" | "sparse";
@@ -17,6 +19,12 @@ interface MonochromeStripesCanvasProps {
 const CONE_HALF_PX = 360;
 const MASK_HALF_PX = 800;
 
+const GAP_MAP: Record<StripeDensity, string> = {
+  tight: "16px",
+  normal: "32px",
+  sparse: "56px",
+};
+
 export function MonochromeStripesCanvas({
   density = "normal",
   direction = "vertical",
@@ -28,6 +36,8 @@ export function MonochromeStripesCanvas({
   const containerRef = useRef<HTMLDivElement>(null);
   const linesRef = useRef<HTMLDivElement>(null);
   const coneRef = useRef<HTMLDivElement>(null);
+  const pathname = usePathname();
+  const isCopilot = isCopilotPerformanceRoute(pathname);
 
   useEffect(() => {
     const el = containerRef.current;
@@ -40,6 +50,7 @@ export function MonochromeStripesCanvas({
 
     let cachedRect: DOMRect | null = null;
     let rectDirty = true;
+    let isVisible = true;
 
     const syncDefaultPositions = () => {
       if (rectDirty || !cachedRect) {
@@ -62,7 +73,7 @@ export function MonochromeStripesCanvas({
 
     syncDefaultPositions();
 
-    if (coarse || mqReduce.matches) return;
+    if (isCopilot || coarse || mqReduce.matches) return;
 
     let rafId = 0;
     let hasPointer = false;
@@ -78,9 +89,26 @@ export function MonochromeStripesCanvas({
     const ro = typeof ResizeObserver !== "undefined" ? new ResizeObserver(markDirty) : null;
     ro?.observe(el);
 
+    const io =
+      typeof IntersectionObserver !== "undefined"
+        ? new IntersectionObserver(
+            (entries) => {
+              for (const entry of entries) {
+                isVisible = entry.isIntersecting;
+                if (!isVisible && rafId) {
+                  window.cancelAnimationFrame(rafId);
+                  rafId = 0;
+                }
+              }
+            },
+            { rootMargin: "120px 0px" }
+          )
+        : null;
+    io?.observe(el);
+
     const flush = () => {
       rafId = 0;
-      if (!hasPointer) return;
+      if (!hasPointer || !isVisible || document.hidden) return;
       if (rectDirty || !cachedRect) {
         cachedRect = el.getBoundingClientRect();
         rectDirty = false;
@@ -106,7 +134,7 @@ export function MonochromeStripesCanvas({
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (e.pointerType === "touch") return;
+      if (e.pointerType === "touch" || !isVisible || document.hidden) return;
       hasPointer = true;
       lastClientX = e.clientX;
       lastClientY = e.clientY;
@@ -117,7 +145,7 @@ export function MonochromeStripesCanvas({
 
     const handleScroll = () => {
       rectDirty = true;
-      if (hasPointer && !rafId) {
+      if (hasPointer && isVisible && !document.hidden && !rafId) {
         rafId = window.requestAnimationFrame(flush);
       }
     };
@@ -142,32 +170,26 @@ export function MonochromeStripesCanvas({
     return () => {
       if (rafId) window.cancelAnimationFrame(rafId);
       ro?.disconnect();
+      io?.disconnect();
       window.removeEventListener("pointermove", handlePointerMove);
       window.removeEventListener("scroll", handleScroll);
       window.removeEventListener("resize", markDirty);
       mqReduce.removeEventListener("change", handleReduceChange);
     };
-  }, []);
+  }, [isCopilot]);
 
-  const gapMap: Record<StripeDensity, string> = {
-    tight: "16px",
-    normal: "32px",
-    sparse: "56px",
-  };
-
-  const getStripePattern = () => {
+  const stripePattern = useMemo(() => {
     switch (direction) {
       case "diagonal":
         return "repeating-linear-gradient(45deg, rgba(215,239,248,0.022) 0px, rgba(215,239,248,0.022) 1px, transparent 1px, transparent 24px)";
       case "horizontal":
-        return `repeating-linear-gradient(to bottom, rgba(215,239,248,0.018) 0px, rgba(215,239,248,0.018) 1px, transparent 1px, transparent ${gapMap[density]})`;
+        return `repeating-linear-gradient(to bottom, rgba(215,239,248,0.018) 0px, rgba(215,239,248,0.018) 1px, transparent 1px, transparent ${GAP_MAP[density]})`;
       case "perspective":
-        return `repeating-linear-gradient(to right, rgba(215,239,248,0.024) 0px, rgba(215,239,248,0.024) 1px, transparent 1px, transparent ${gapMap[density]})`;
       case "vertical":
       default:
-        return `repeating-linear-gradient(to right, rgba(215,239,248,0.024) 0px, rgba(215,239,248,0.024) 1px, transparent 1px, transparent ${gapMap[density]})`;
+        return `repeating-linear-gradient(to right, rgba(215,239,248,0.024) 0px, rgba(215,239,248,0.024) 1px, transparent 1px, transparent ${GAP_MAP[density]})`;
     }
-  };
+  }, [density, direction]);
 
   return (
     <div
@@ -187,7 +209,7 @@ export function MonochromeStripesCanvas({
           className="sg-lines pointer-events-none absolute inset-0 opacity-80"
           style={{
             contain: "strict",
-            backgroundImage: getStripePattern(),
+            backgroundImage: stripePattern,
             maskImage:
               "radial-gradient(circle 800px at 50% 50%, black 20%, rgba(0,0,0,0.35) 60%, transparent 95%)",
             WebkitMaskImage:

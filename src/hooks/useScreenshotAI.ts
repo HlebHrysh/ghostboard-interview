@@ -17,6 +17,7 @@ interface UseScreenshotAIOptions {
   hudBroadcastRef: React.MutableRefObject<BroadcastChannel | null>;
   sessionModeRef: React.MutableRefObject<'interview' | 'meeting'>;
   sessionDuration: number;
+  sessionDurationRef?: React.MutableRefObject<number>;
 }
 
 /**
@@ -65,6 +66,14 @@ export async function captureFrameFromVideoTrack(
   }
 }
 
+const MAX_SCREENSHOT_QAS = 80;
+
+function formatScreenshotTime(secs: number): string {
+  const m = Math.floor(secs / 60).toString().padStart(2, '0');
+  const s = (secs % 60).toString().padStart(2, '0');
+  return `${m}:${s}`;
+}
+
 export function useScreenshotAI({
   speechLanguageRef,
   outputLanguageRef,
@@ -78,14 +87,14 @@ export function useScreenshotAI({
   hudBroadcastRef,
   sessionModeRef,
   sessionDuration,
+  sessionDurationRef: externalDurationRef,
 }: UseScreenshotAIOptions) {
   const [isAnalyzingScreenshot, setIsAnalyzingScreenshot] = useState(false);
-
-  const formatTime = (secs: number) => {
-    const m = Math.floor(secs / 60).toString().padStart(2, '0');
-    const s = (secs % 60).toString().padStart(2, '0');
-    return `${m}:${s}`;
-  };
+  const internalDurationRef = useRef(sessionDuration);
+  if (!externalDurationRef) {
+    internalDurationRef.current = sessionDuration;
+  }
+  const sessionDurationRef = externalDurationRef || internalDurationRef;
 
   const captureScreenFrame = useCallback(async (): Promise<string | null> => {
     const activeStream =
@@ -140,7 +149,7 @@ export function useScreenshotAI({
       const finalQA: InterviewQAItem = {
         id: `qa_${now}`,
         timestamp: now,
-        timecode: formatTime(sessionDuration),
+        timecode: formatScreenshotTime(sessionDurationRef.current),
         question: data.question || 'Знімок екрана (Аналіз коду)',
         startHook: data.startHook || data.quickAnswer,
         quickAnswer: data.quickAnswer,
@@ -150,7 +159,7 @@ export function useScreenshotAI({
         deliveryTip: data.deliveryTip,
       };
 
-      setInterviewQAs((prev) => [finalQA, ...prev]);
+      setInterviewQAs((prev) => [finalQA, ...prev.slice(0, MAX_SCREENSHOT_QAS - 1)]);
 
       if (isFrozenRef.current) {
         setPendingNewCount((prev) => prev + 1);
@@ -178,7 +187,7 @@ export function useScreenshotAI({
         qa: finalQA,
       });
     }
-  }, [activeQAIdRef, hudBroadcastRef, isFrozenRef, sessionDuration, setActiveQAId, setInterviewQAs, setPendingNewCount]);
+  }, [activeQAIdRef, hudBroadcastRef, isFrozenRef, sessionDurationRef, setActiveQAId, setInterviewQAs, setPendingNewCount]);
 
   const handleTriggerScreenshot = useCallback(async () => {
     if (isAnalyzingScreenshot) return;

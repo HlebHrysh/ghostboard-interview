@@ -1,17 +1,77 @@
 'use client';
 
-import React from 'react';
+import React, { useSyncExternalStore } from 'react';
 import { motion } from 'framer-motion';
 import { CornerDownLeft, Play, Send, Snowflake, Square } from 'lucide-react';
 import { Kbd, SPRING, fmtTime } from './primitives';
 
+const NOOP_SUBSCRIBE = () => () => {};
+
+const DeckSessionTimer = React.memo(function DeckSessionTimer({
+  fallbackDuration,
+  subscribeSessionDuration,
+  getSessionDuration,
+}: {
+  fallbackDuration: number;
+  subscribeSessionDuration?: (listener: () => void) => () => void;
+  getSessionDuration?: () => number;
+}) {
+  const duration = useSyncExternalStore(
+    subscribeSessionDuration ?? NOOP_SUBSCRIBE,
+    getSessionDuration ?? (() => fallbackDuration),
+    () => fallbackDuration
+  );
+  return (
+    <span className="border-l border-white/30 pl-2 font-mono text-xs tabular-nums text-rose-100">
+      {fmtTime(duration)}
+    </span>
+  );
+});
+
+const EnterTriggerButton = React.memo(function EnterTriggerButton({
+  fallbackHasLiveTranscript,
+  subscribeLiveTranscripts,
+  getLiveTranscript,
+  onAnswerNow,
+}: {
+  fallbackHasLiveTranscript: boolean;
+  subscribeLiveTranscripts?: (listener: () => void) => () => void;
+  getLiveTranscript?: () => string;
+  onAnswerNow: () => void;
+}) {
+  const liveText = useSyncExternalStore(
+    subscribeLiveTranscripts ?? NOOP_SUBSCRIBE,
+    getLiveTranscript ?? (() => (fallbackHasLiveTranscript ? '1' : '')),
+    () => (fallbackHasLiveTranscript ? '1' : '')
+  );
+  const disabled = !(liveText || fallbackHasLiveTranscript);
+  return (
+    <motion.button
+      type="button"
+      onClick={onAnswerNow}
+      disabled={disabled}
+      whileTap={{ scale: 0.96 }}
+      transition={SPRING}
+      className="shrink-0 gap-2 rounded-xl border border-sky-400/45 bg-sky-500/15 px-3.5 py-2.5 text-sm font-semibold text-sky-100 transition-colors hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-50 inline-flex items-center"
+      title="Відповісти на поточну репліку [Enter]"
+    >
+      <span className="hidden sm:inline">Відповісти</span>
+      <CornerDownLeft className="h-4 w-4" />
+    </motion.button>
+  );
+});
+
 interface ControlDeckProps {
   isCapturing: boolean;
   sessionDuration: number;
+  subscribeSessionDuration?: (listener: () => void) => () => void;
+  getSessionDuration?: () => number;
   isFrozen: boolean;
   pendingNewCount: number;
   triggerMode: 'auto' | 'enter';
   hasLiveTranscript: boolean;
+  subscribeLiveTranscripts?: (listener: () => void) => () => void;
+  getLiveTranscript?: () => string;
   inputRef: React.RefObject<HTMLInputElement | null>;
   onStart: () => void;
   onStop: () => void;
@@ -20,13 +80,17 @@ interface ControlDeckProps {
   onAsk: (text: string) => void;
 }
 
-export const ControlDeck: React.FC<ControlDeckProps> = ({
+export const ControlDeck: React.FC<ControlDeckProps> = React.memo(({
   isCapturing,
   sessionDuration,
+  subscribeSessionDuration,
+  getSessionDuration,
   isFrozen,
   pendingNewCount,
   triggerMode,
   hasLiveTranscript,
+  subscribeLiveTranscripts,
+  getLiveTranscript,
   inputRef,
   onStart,
   onStop,
@@ -64,7 +128,11 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
         >
           <Square className="h-3.5 w-3.5 fill-white" />
           <span className="hidden sm:inline">Стоп</span>
-          <span className="border-l border-white/30 pl-2 font-mono text-xs tabular-nums text-rose-100">{fmtTime(sessionDuration)}</span>
+          <DeckSessionTimer
+            fallbackDuration={sessionDuration}
+            subscribeSessionDuration={subscribeSessionDuration}
+            getSessionDuration={getSessionDuration}
+          />
         </motion.button>
       ) : (
         <motion.button
@@ -109,18 +177,12 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
       </form>
 
       {isCapturing && triggerMode === 'enter' && (
-        <motion.button
-          type="button"
-          onClick={onAnswerNow}
-          disabled={!hasLiveTranscript}
-          whileTap={{ scale: 0.96 }}
-          transition={SPRING}
-          className="shrink-0 gap-2 rounded-xl border border-sky-400/45 bg-sky-500/15 px-3.5 py-2.5 text-sm font-semibold text-sky-100 transition-colors hover:bg-sky-500/25 disabled:cursor-not-allowed disabled:opacity-50 inline-flex items-center"
-          title="Відповісти на поточну репліку [Enter]"
-        >
-          <span className="hidden sm:inline">Відповісти</span>
-          <CornerDownLeft className="h-4 w-4" />
-        </motion.button>
+        <EnterTriggerButton
+          fallbackHasLiveTranscript={hasLiveTranscript}
+          subscribeLiveTranscripts={subscribeLiveTranscripts}
+          getLiveTranscript={getLiveTranscript}
+          onAnswerNow={onAnswerNow}
+        />
       )}
 
       <motion.button
@@ -143,4 +205,6 @@ export const ControlDeck: React.FC<ControlDeckProps> = ({
       </motion.button>
     </motion.div>
   );
-};
+});
+
+ControlDeck.displayName = 'ControlDeck';

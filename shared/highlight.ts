@@ -26,34 +26,68 @@ const KEYWORDS = new Set(
 const TOKEN_RE =
   /(\/\/[^\n]*|(?<![\w&$])#[^\n]*|(?<=^|\s)--\s[^\n]*|\/\*[\s\S]*?(?:\*\/|$))|("(?:\\.|[^"\\\n])*"?|'(?:\\.|[^'\\\n])*'?|`(?:\\.|[^`\\])*`?)|(\b\d[\d_]*(?:\.\d+)?\b)|([A-Za-z_$][\w$]*)/g;
 
+const TYPE_WORD_RE = /^[A-Z][A-Za-z0-9]*$/;
+const MAX_HIGHLIGHT_CACHE = 512;
+const MAX_HIGHLIGHT_CACHE_LEN = 2048;
+const highlightCache = new Map<string, CodeToken[]>();
+
 export function highlightCode(code: string): CodeToken[] {
+  if (!code) return [];
+
+  const canCache = code.length <= MAX_HIGHLIGHT_CACHE_LEN;
+  if (canCache) {
+    const cached = highlightCache.get(code);
+    if (cached !== undefined) {
+      highlightCache.delete(code);
+      highlightCache.set(code, cached);
+      return cached;
+    }
+  }
+
   const out: CodeToken[] = [];
   let last = 0;
+  let prevKind: CodeTokenKind | null = null;
+
   const push = (kind: CodeTokenKind, value: string) => {
     if (!value) return;
-    const prev = out[out.length - 1];
-    if (prev && prev.kind === kind) prev.value += value;
-    else out.push({ kind, value });
+    if (prevKind === kind) {
+      out[out.length - 1].value += value;
+    } else {
+      out.push({ kind, value });
+      prevKind = kind;
+    }
   };
 
-  for (const m of code.matchAll(TOKEN_RE)) {
-    const idx = m.index ?? 0;
+  TOKEN_RE.lastIndex = 0;
+  let m: RegExpExecArray | null;
+  while ((m = TOKEN_RE.exec(code)) !== null) {
+    const idx = m.index;
     if (idx > last) push('txt', code.slice(last, idx));
     if (m[1] !== undefined) {
       push('com', m[1]);
-    } else if (m[2] !== undefined) push('str', m[2]);
-    else if (m[3] !== undefined) push('num', m[3]);
-    else if (m[4] !== undefined) {
+    } else if (m[2] !== undefined) {
+      push('str', m[2]);
+    } else if (m[3] !== undefined) {
+      push('num', m[3]);
+    } else if (m[4] !== undefined) {
       const word = m[4];
       const next = code[idx + word.length];
       if (KEYWORDS.has(word)) push('kw', word);
       else if (next === '(') push('fn', word);
-      else if (/^[A-Z][A-Za-z0-9]*$/.test(word) && word.length > 1) push('type', word);
+      else if (word.length > 1 && TYPE_WORD_RE.test(word)) push('type', word);
       else push('txt', word);
     }
     last = idx + m[0].length;
   }
   if (last < code.length) push('txt', code.slice(last));
+
+  if (canCache) {
+    if (highlightCache.size >= MAX_HIGHLIGHT_CACHE) {
+      const oldest = highlightCache.keys().next().value;
+      if (oldest !== undefined) highlightCache.delete(oldest);
+    }
+    highlightCache.set(code, out);
+  }
   return out;
 }
 

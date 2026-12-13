@@ -53,18 +53,20 @@ const KERNEL_OS_SPECS: Record<
 
 const WAVE_DELAYS = [0, 0.14, 0.28, 0.08, 0.36, 0.18, 0.42, 0.1, 0.24, 0.32, 0.06, 0.2] as const;
 
-export function EngineeringBentoGrid({ t }: Props) {
+export const EngineeringBentoGrid = React.memo(function EngineeringBentoGrid({ t }: Props) {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
   const isPl = locale === 'pl';
 
   const gridRef = useRef<HTMLDivElement>(null);
+  const waveContainerRef = useRef<HTMLDivElement>(null);
   const cardRefs = useRef<Array<HTMLDivElement | null>>([null, null, null, null]);
   const cachedRectsRef = useRef<Array<DOMRect | null>>([null, null, null, null]);
   const rectsDirtyRef = useRef(true);
   const rafRef = useRef<number>(0);
   const pointerPosRef = useRef<{ x: number; y: number } | null>(null);
-  const [inView, setInView] = useState(true);
+  const inViewRef = useRef(true);
+  const reducedMotionRef = useRef(false);
 
   const [kernelOs, setKernelOs] = useState<KernelOsId>('windows');
   const [raceSeed, setRaceSeed] = useState(1);
@@ -79,6 +81,13 @@ export function EngineeringBentoGrid({ t }: Props) {
   }, []);
 
   useEffect(() => {
+    const mqReduce = window.matchMedia('(prefers-reduced-motion: reduce)');
+    reducedMotionRef.current = mqReduce.matches;
+    const onReduceChange = () => {
+      reducedMotionRef.current = mqReduce.matches;
+    };
+    mqReduce.addEventListener('change', onReduceChange);
+
     const markDirty = () => {
       rectsDirtyRef.current = true;
     };
@@ -90,7 +99,12 @@ export function EngineeringBentoGrid({ t }: Props) {
       io = new IntersectionObserver(
         (entries) => {
           for (const entry of entries) {
-            setInView(entry.isIntersecting);
+            inViewRef.current = entry.isIntersecting;
+            const waveEl = waveContainerRef.current;
+            if (waveEl) {
+              if (entry.isIntersecting) waveEl.removeAttribute('data-paused');
+              else waveEl.setAttribute('data-paused', 'true');
+            }
           }
         },
         { rootMargin: '150px 0px' }
@@ -101,6 +115,7 @@ export function EngineeringBentoGrid({ t }: Props) {
     window.addEventListener('scroll', markDirty, { passive: true });
     window.addEventListener('resize', markDirty, { passive: true });
     return () => {
+      mqReduce.removeEventListener('change', onReduceChange);
       if (rafRef.current) cancelAnimationFrame(rafRef.current);
       ro.disconnect();
       io?.disconnect();
@@ -112,7 +127,7 @@ export function EngineeringBentoGrid({ t }: Props) {
   const flushSpotlight = useCallback(() => {
     rafRef.current = 0;
     const pos = pointerPosRef.current;
-    if (!pos) return;
+    if (!pos || !inViewRef.current || document.hidden || reducedMotionRef.current) return;
 
     if (rectsDirtyRef.current) {
       measureRects();
@@ -134,7 +149,7 @@ export function EngineeringBentoGrid({ t }: Props) {
 
   const handleGridPointerMove = useCallback(
     (e: React.PointerEvent<HTMLDivElement>) => {
-      if (e.pointerType === 'touch') return;
+      if (e.pointerType === 'touch' || !inViewRef.current || reducedMotionRef.current) return;
       pointerPosRef.current = { x: e.clientX, y: e.clientY };
       if (!rafRef.current) {
         rafRef.current = requestAnimationFrame(flushSpotlight);
@@ -447,7 +462,7 @@ export function EngineeringBentoGrid({ t }: Props) {
                   <span className="text-sky-300">16kHz PCM</span>
                 </div>
                 <div
-                  data-paused={!inView ? 'true' : undefined}
+                  ref={waveContainerRef}
                   className="flex items-center gap-1.5 h-8 px-2.5 py-1.5 rounded-xl bg-white/[0.02] border border-white/[0.06]"
                 >
                   {WAVE_DELAYS.map((delay, i) => (
@@ -593,5 +608,5 @@ export function EngineeringBentoGrid({ t }: Props) {
       </div>
     </section>
   );
-}
+});
 export default EngineeringBentoGrid;

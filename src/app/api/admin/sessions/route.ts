@@ -9,8 +9,10 @@ export async function GET(req: NextRequest) {
   if (authError) return authError;
 
 
-  const sessions = await getAllSessions();
-  const users = await getAllUsers();
+  const [sessions, users] = await Promise.all([
+    getAllSessions(),
+    getAllUsers({ includeHeavyFields: false }),
+  ]);
   const usersMap = new Map(users.map(u => [u.id, u]));
 
   const enriched = sessions.map(s => ({

@@ -1,6 +1,8 @@
 import type { Metadata } from 'next';
 import React, { Suspense } from 'react';
 import { PricingClient } from '@/components/ui/PricingClient';
+import { resolveServerLocale } from '@/components/ui/ServerLocaleProvider';
+import { getPricingTranslations } from '@/lib/pricingI18n';
 import { BILLING_PLANS, FREE_TIER_QUOTAS } from '@/lib/billing/plans';
 
 export const metadata: Metadata = {
@@ -12,10 +14,18 @@ export const metadata: Metadata = {
   },
 };
 
-export default function PricingPage() {
+export default async function PricingPage() {
+  const { locale } = await resolveServerLocale();
+  const initialTranslations = getPricingTranslations(locale);
+
   return (
     <Suspense fallback={<div className="min-h-screen bg-[#050507]" />}>
-      <PricingClient initialPlans={BILLING_PLANS} initialFreeQuotas={FREE_TIER_QUOTAS} />
+      <PricingClient
+        initialPlans={BILLING_PLANS}
+        initialFreeQuotas={FREE_TIER_QUOTAS}
+        initialLocale={locale}
+        initialTranslations={initialTranslations}
+      />
     </Suspense>
   );
 }

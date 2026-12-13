@@ -1,14 +1,19 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect } from "react";
 import { usePathname } from "next/navigation";
-import { Toaster } from "sonner";
 import {
   getTheme,
   subscribeThemeSync,
   syncThemeDom,
 } from "@/components/singularity/theme";
 import { useTheme } from "@/components/singularity/useTheme";
+
+const SonnerToaster = dynamic(
+  () => import("sonner").then((m) => m.Toaster),
+  { ssr: false }
+);
 
 export function ThemedToaster() {
   const pathname = usePathname();
@@ -21,10 +26,12 @@ export function ThemedToaster() {
 
   useEffect(() => {
     syncThemeDom(getTheme());
+    const raf = window.requestAnimationFrame(() => syncThemeDom(getTheme()));
+    return () => window.cancelAnimationFrame(raf);
   }, [pathname]);
 
   return (
-    <Toaster
+    <SonnerToaster
       theme={theme}
       position="bottom-right"
       closeButton

@@ -54,20 +54,67 @@ const SHORT_FOLLOW_UP_RE =
 const TECH_TOPIC_RE =
   /(?:^|[\s.,!?])(react|next\.?js|node\.?js|typescript|javascript|python|rust|go|golang|java|c\+\+|sql|postgres|postgresql|mysql|mongodb|redis|kafka|rabbitmq|docker|kubernetes|k8s|nginx|fastapi|django|celery|pydantic|mvcc|vacuum|wal|gil|mro|dunder|orm|nosql|terraform|helm|prometheus|grafana|aws|gcp|azure|ci\/cd|git|linux|rest|graphql|grpc|websocket|http|tcp|udp|dns|tls|jwt|oauth|cors|csrf|xss|ssr|csr|isr|dom|virtual dom|event loop|promise|async|thread|process|mutex|deadlock|garbage collect|memory leak|index|b-tree|acid|cap|sharding|replication|partition|load balanc|rate limit|cache|microservice|monolith|solid|oop|fp|big o|hash map|binary tree|code|індекс|потік|процес|пам'ят|памʼят|кеш|транзакц|база даних|архітектур|алгоритм|складність|код|мінуси|плюси|замикан|ідемпотент|индекс|поток|процесс|памят|кэш|блокировк|очеред|микросервис|контейнер|замыкан|идемпотент|транзакц|база данных|базы данных|архитектур|алгоритм|сложност|минусы|плюсы)(?:$|[\s.,!?])/i;
 
+const WS_RE = /\s+/g;
+const WS_SPLIT_RE = /\s+/;
+const EDGE_PUNCT_RE = /^[.,!?;:()[\]{}"'`~–—]+|[.,!?;:()[\]{}"'`~–—]+$/g;
+const PUNCT_TO_SPACE_RE = /[.,!?;:()[\]{}"'`~–—]+/g;
+const SENTENCE_SPLIT_RE = /(?<=[.?!])\s+/;
+const TRAILING_PUNCT_RE = /[.?!;:]$/;
+
+const normWord = (w: string): string => w.toLowerCase().replace(EDGE_PUNCT_RE, '');
+
+const normClean = (s: string): string =>
+  s
+    .toLowerCase()
+    .replace(PUNCT_TO_SPACE_RE, ' ')
+    .replace(WS_RE, ' ')
+    .trim();
+
+const MAX_INTENT_CACHE = 64;
+const dedupCache = new Map<string, string>();
+const intentEvalCache = new Map<string, IntentEvaluation>();
+
+function intentLruGet<V>(cache: Map<string, V>, key: string): V | undefined {
+  const val = cache.get(key);
+  if (val !== undefined) {
+    cache.delete(key);
+    cache.set(key, val);
+  }
+  return val;
+}
+
+function intentLruSet<V>(cache: Map<string, V>, key: string, val: V): void {
+  if (cache.has(key)) {
+    cache.delete(key);
+  } else if (cache.size >= MAX_INTENT_CACHE) {
+    const oldest = cache.keys().next().value;
+    if (oldest !== undefined) cache.delete(oldest);
+  }
+  cache.set(key, val);
+}
+
 /**
  * Deduplicates repeated STT loops (e.g. "how does how does", "can you explain can you explain")
  * within a single transcript or across joined segments.
  */
 export function deduplicateSttTranscript(raw: string): string {
-  const collapsed = (raw || '').replace(/\s+/g, ' ').trim();
+  const collapsed = (raw || '').replace(WS_RE, ' ').trim();
   if (!collapsed) return '';
 
+  const canCache = collapsed.length <= 1024;
+  if (canCache) {
+    const cached = intentLruGet(dedupCache, collapsed);
+    if (cached !== undefined) return cached;
+  }
+
   const tokens = collapsed.split(' ');
-  if (tokens.length < 2) return collapsed;
+  if (tokens.length < 2) {
+    if (canCache) intentLruSet(dedupCache, collapsed, collapsed);
+    return collapsed;
+  }
 
-  const normWord = (w: string) =>
-    w.toLowerCase().replace(/^[.,!?;:()[\]{}"'`~–—]+|[.,!?;:()[\]{}"'`~–—]+$/g, '');
-
+  // Pre-normalize tokens once instead of inside every k-window comparison
+  const normTokens = tokens.map(normWord);
   const out: string[] = [];
   let i = 0;
   while (i < tokens.length) {
@@ -76,8 +123,8 @@ export function deduplicateSttTranscript(raw: string): string {
     for (let k = maxWindow; k >= 1; k--) {
       let match = true;
       for (let j = 0; j < k; j++) {
-        const a = normWord(tokens[i + j]);
-        const b = normWord(tokens[i + k + j]);
+        const a = normTokens[i + j];
+        const b = normTokens[i + k + j];
         if (!a || a !== b) {
           match = false;
           break;
@@ -91,7 +138,7 @@ export function deduplicateSttTranscript(raw: string): string {
         while (nextIdx + k <= tokens.length) {
           let repeatMatch = true;
           for (let j = 0; j < k; j++) {
-            if (normWord(tokens[i + j]) !== normWord(tokens[nextIdx + j])) {
+            if (normTokens[i + j] !== normTokens[nextIdx + j]) {
               repeatMatch = false;
               break;
             }
@@ -113,7 +160,9 @@ export function deduplicateSttTranscript(raw: string): string {
     }
   }
 
-  return out.join(' ').trim();
+  const res = out.join(' ').trim();
+  if (canCache) intentLruSet(dedupCache, collapsed, res);
+  return res;
 }
 
 /**
@@ -125,13 +174,6 @@ export function accumulateUtteranceSegments(segments: string[], incoming?: strin
     .map((s) => deduplicateSttTranscript(s))
     .filter(Boolean);
   if (all.length === 0) return '';
-
-  const normClean = (s: string) =>
-    s
-      .toLowerCase()
-      .replace(/[.,!?;:()[\]{}"'`~–—]+/g, ' ')
-      .replace(/\s+/g, ' ')
-      .trim();
 
   let acc = all[0];
   for (let idx = 1; idx < all.length; idx++) {
@@ -147,8 +189,8 @@ export function accumulateUtteranceSegments(segments: string[], incoming?: strin
       continue;
     }
 
-    const accWords = acc.split(/\s+/);
-    const nextWords = next.split(/\s+/);
+    const accWords = acc.split(WS_SPLIT_RE);
+    const nextWords = next.split(WS_SPLIT_RE);
     const maxOverlap = Math.min(6, accWords.length, nextWords.length);
     let overlap = 0;
     for (let k = maxOverlap; k >= 1; k--) {
@@ -200,125 +242,141 @@ export function evaluateSpeechIntent(
     };
   }
 
-  const words = text.split(' ').filter(Boolean);
-  const wordCount = words.length;
-
-  // 1. Pure noise, greeting, or background webinar chatter check
-  if (NOISE_OR_GREETING_RE.test(text) || WEBINAR_CHATTER_RE.test(text)) {
-    return {
-      decision: 'IGNORE_NOISE',
-      score: -10,
-      normalizedQuestion: '',
-      reason: WEBINAR_CHATTER_RE.test(text) ? 'webinar_chatter' : 'greeting_or_noise',
-      recommendedWaitMs: 2000,
-      guardrailToken: '<<<IGNORE>>>',
-    };
+  // Quantize silenceMs on threshold (only >=350 vs <350 alters behavior in Case B) for high cache hit rate
+  const silenceBucket = silenceMs >= 350 ? '1' : '0';
+  const canCache = text.length <= 1024 && contextWindowText.length <= 1024;
+  const cacheKey = canCache ? `${silenceBucket}\0${contextWindowText}\0${text}` : '';
+  if (canCache) {
+    const cached = intentLruGet(intentEvalCache, cacheKey);
+    if (cached !== undefined) return cached;
   }
 
-  const sentences = text.split(/(?<=[.?!])\s+/).filter(Boolean);
-  const hasQuestionMark = text.includes('?');
-  const endsWithQuestionMark = text.endsWith('?');
-  const hasQuestionOpener = sentences.some(
-    (s) => QUESTION_OPENER_RE.test(s) && !PREMISE_SETUP_RE.test(s.split(',')[0] || s)
-  ) || QUESTION_OPENER_RE.test(text);
-  const hasQuestionAnywhere = QUESTION_ANYWHERE_RE.test(text);
-  const isShortFollowUp = SHORT_FOLLOW_UP_RE.test(text);
-  const hasTechKeyword = TECH_TOPIC_RE.test(text);
-  const isStorytelling = STORYTELLING_FIRST_PERSON_RE.test(text);
-  const isPremiseSetup = PREMISE_SETUP_RE.test(text);
-  const isDeclarative =
-    DECLARATIVE_NON_QUESTION_RE.test(text) &&
-    !sentences.some((s) => s.includes('?') || QUESTION_OPENER_RE.test(s) || QUESTION_ANYWHERE_RE.test(s));
-  const hasDeclarativeSubjectOrVerb = DECLARATIVE_SUBJECT_OR_VERB_RE.test(text);
-  const endsWithDanglingWord = DANGLING_ENDING_RE.test(text);
+  const computeEval = (): IntentEvaluation => {
+    const words = text.split(' ').filter(Boolean);
+    const wordCount = words.length;
 
-  // Strict dangling clause guardrail: buffer any segment ending on a dangling conjunction/preposition
-  if (endsWithDanglingWord && !endsWithQuestionMark) {
+    // 1. Pure noise, greeting, or background webinar chatter check
+    const isWebinar = WEBINAR_CHATTER_RE.test(text);
+    if (isWebinar || NOISE_OR_GREETING_RE.test(text)) {
+      return {
+        decision: 'IGNORE_NOISE',
+        score: -10,
+        normalizedQuestion: '',
+        reason: isWebinar ? 'webinar_chatter' : 'greeting_or_noise',
+        recommendedWaitMs: 2000,
+        guardrailToken: '<<<IGNORE>>>',
+      };
+    }
+
+    const sentences = text.split(SENTENCE_SPLIT_RE).filter(Boolean);
+    const hasQuestionMark = text.includes('?');
+    const endsWithQuestionMark = text.endsWith('?');
+    const hasQuestionOpener =
+      sentences.some((s) => QUESTION_OPENER_RE.test(s) && !PREMISE_SETUP_RE.test(s.split(',')[0] || s)) ||
+      QUESTION_OPENER_RE.test(text);
+    const hasQuestionAnywhere = QUESTION_ANYWHERE_RE.test(text);
+    const isShortFollowUp = SHORT_FOLLOW_UP_RE.test(text);
+    const hasTechKeyword = TECH_TOPIC_RE.test(text);
+    const isStorytelling = STORYTELLING_FIRST_PERSON_RE.test(text);
+    const isPremiseSetup = PREMISE_SETUP_RE.test(text);
+    const isDeclarative =
+      DECLARATIVE_NON_QUESTION_RE.test(text) &&
+      !sentences.some((s) => s.includes('?') || QUESTION_OPENER_RE.test(s) || QUESTION_ANYWHERE_RE.test(s));
+    const hasDeclarativeSubjectOrVerb = DECLARATIVE_SUBJECT_OR_VERB_RE.test(text);
+    const endsWithDanglingWord = DANGLING_ENDING_RE.test(text);
+
+    // Strict dangling clause guardrail: buffer any segment ending on a dangling conjunction/preposition
+    if (endsWithDanglingWord && !endsWithQuestionMark) {
+      return {
+        decision: 'WAIT_FOR_COMPLETION',
+        score: -25,
+        normalizedQuestion: text,
+        reason: 'dangling_clause',
+        recommendedWaitMs: 1200,
+      };
+    }
+
+    // Non-question declarative remarks or open setup premises (no question clause yet) -> buffer as context
+    if (isDeclarative && !hasQuestionMark && !hasQuestionAnywhere) {
+      return {
+        decision: 'WAIT_FOR_COMPLETION',
+        score: -15,
+        normalizedQuestion: text,
+        reason: isPremiseSetup ? 'premise_setup' : 'declarative_statement',
+        recommendedWaitMs: 1600,
+      };
+    }
+
+    let score = 0;
+    if (hasQuestionMark) score += 55;
+    if (hasQuestionOpener) score += 50;
+    if (hasQuestionAnywhere) score += 45;
+    if (isShortFollowUp) score += 55;
+    if (hasTechKeyword) score += 25;
+    if (wordCount >= 4 && wordCount <= 45) score += 10;
+
+    // Penalties for pure company monologue
+    if (isStorytelling && !hasQuestionMark && !hasQuestionOpener && !hasQuestionAnywhere) score -= 50;
+    if (wordCount < 2 && !hasTechKeyword && !isShortFollowUp) score -= 40;
+
+    // Case A: Clear question, short follow-up, or explicit technical prompt -> FIRE!
+    if (
+      score >= 45 ||
+      isShortFollowUp ||
+      (hasQuestionMark && wordCount >= 2) ||
+      (hasQuestionOpener && wordCount >= 2 && !endsWithDanglingWord) ||
+      (hasTechKeyword && !endsWithDanglingWord && (hasQuestionOpener || hasQuestionAnywhere || hasQuestionMark))
+    ) {
+      const extracted = extractFocusedQuestion(text, contextWindowText);
+      return {
+        decision: 'TRIGGER_NOW',
+        score,
+        normalizedQuestion: extracted,
+        reason: 'verified_question',
+        recommendedWaitMs: 0,
+      };
+    }
+
+    // Case B: Pure bare standalone tech concept spoken after silence >= 350ms
+    // (e.g. "PostgreSQL MVCC vacuum", NOT "У нас React і TypeScript" or "Ми використовуємо Redis")
+    if (
+      hasTechKeyword &&
+      wordCount >= 2 &&
+      wordCount <= 5 &&
+      !isStorytelling &&
+      !isDeclarative &&
+      !hasDeclarativeSubjectOrVerb &&
+      !endsWithDanglingWord &&
+      silenceMs >= 350
+    ) {
+      return {
+        decision: 'TRIGGER_NOW',
+        score: score + 25,
+        normalizedQuestion: text,
+        reason: 'standalone_tech_topic',
+        recommendedWaitMs: 0,
+      };
+    }
+
+    // Case C: Storytelling monologue or mid-sentence pause -> DO NOT CALL GEMINI YET! Wait & accumulate.
     return {
       decision: 'WAIT_FOR_COMPLETION',
-      score: -25,
-      normalizedQuestion: text,
-      reason: 'dangling_clause',
-      recommendedWaitMs: 1200,
-    };
-  }
-
-  // Non-question declarative remarks or open setup premises (no question clause yet) -> buffer as context
-  if (isDeclarative && !hasQuestionMark && !hasQuestionAnywhere) {
-    return {
-      decision: 'WAIT_FOR_COMPLETION',
-      score: -15,
-      normalizedQuestion: text,
-      reason: isPremiseSetup ? 'premise_setup' : 'declarative_statement',
-      recommendedWaitMs: 1600,
-    };
-  }
-
-  let score = 0;
-  if (hasQuestionMark) score += 55;
-  if (hasQuestionOpener) score += 50;
-  if (hasQuestionAnywhere) score += 45;
-  if (isShortFollowUp) score += 55;
-  if (hasTechKeyword) score += 25;
-  if (wordCount >= 4 && wordCount <= 45) score += 10;
-
-  // Penalties for pure company monologue
-  if (isStorytelling && !hasQuestionMark && !hasQuestionOpener && !hasQuestionAnywhere) score -= 50;
-  if (wordCount < 2 && !hasTechKeyword && !isShortFollowUp) score -= 40;
-
-  // Case A: Clear question, short follow-up, or explicit technical prompt -> FIRE!
-  if (
-    score >= 45 ||
-    isShortFollowUp ||
-    (hasQuestionMark && wordCount >= 2) ||
-    (hasQuestionOpener && wordCount >= 2 && !endsWithDanglingWord) ||
-    (hasTechKeyword && !endsWithDanglingWord && (hasQuestionOpener || hasQuestionAnywhere || hasQuestionMark))
-  ) {
-    const extracted = extractFocusedQuestion(text, contextWindowText);
-    return {
-      decision: 'TRIGGER_NOW',
       score,
-      normalizedQuestion: extracted,
-      reason: 'verified_question',
-      recommendedWaitMs: 0,
-    };
-  }
-
-  // Case B: Pure bare standalone tech concept spoken after silence >= 350ms
-  // (e.g. "PostgreSQL MVCC vacuum", NOT "У нас React і TypeScript" or "Ми використовуємо Redis")
-  if (
-    hasTechKeyword &&
-    wordCount >= 2 &&
-    wordCount <= 5 &&
-    !isStorytelling &&
-    !isDeclarative &&
-    !hasDeclarativeSubjectOrVerb &&
-    !endsWithDanglingWord &&
-    silenceMs >= 350
-  ) {
-    return {
-      decision: 'TRIGGER_NOW',
-      score: score + 25,
       normalizedQuestion: text,
-      reason: 'standalone_tech_topic',
-      recommendedWaitMs: 0,
+      reason: isStorytelling
+        ? 'interviewer_storytelling'
+        : isPremiseSetup
+        ? 'premise_setup'
+        : endsWithDanglingWord
+        ? 'dangling_clause'
+        : 'no_question_intent_yet',
+      recommendedWaitMs: endsWithDanglingWord ? 1200 : 1600,
     };
-  }
-
-  // Case C: Storytelling monologue or mid-sentence pause -> DO NOT CALL GEMINI YET! Wait & accumulate.
-  return {
-    decision: 'WAIT_FOR_COMPLETION',
-    score,
-    normalizedQuestion: text,
-    reason: isStorytelling
-      ? 'interviewer_storytelling'
-      : isPremiseSetup
-      ? 'premise_setup'
-      : endsWithDanglingWord
-      ? 'dangling_clause'
-      : 'no_question_intent_yet',
-    recommendedWaitMs: endsWithDanglingWord ? 1200 : 1600,
   };
+
+  const result = computeEval();
+  if (canCache) intentLruSet(intentEvalCache, cacheKey, result);
+  return result;
 }
 
 /**
@@ -335,11 +393,11 @@ export function extractFocusedQuestion(latestChunk: string, rollingContext = '')
   }
 
   const combined = cleanRolling
-    ? `${/[.?!;:]$/.test(cleanRolling) ? cleanRolling : `${cleanRolling}.`} ${cleanLatest}`
-        .replace(/\s+/g, ' ')
+    ? `${TRAILING_PUNCT_RE.test(cleanRolling) ? cleanRolling : `${cleanRolling}.`} ${cleanLatest}`
+        .replace(WS_RE, ' ')
         .trim()
     : cleanLatest;
-  const sentences = combined.split(/(?<=[.?!])\s+/).filter(Boolean);
+  const sentences = combined.split(SENTENCE_SPLIT_RE).filter(Boolean);
   if (sentences.length <= 2) {
     if (cleanRolling && sentences.length === 2 && PREMISE_SETUP_RE.test(sentences[0])) {
       return `${sentences[0]} ${cleanLatest}`.trim();

@@ -12,6 +12,12 @@ const TECH_TERMS_REGEX =
 const TECH_TERMS_TEST =
   /\b(PostgreSQL|MySQL|Redis|Kafka|RabbitMQ|Docker|Kubernetes|K8s|FastAPI|Django|React|Next\.js|Node\.js|TypeScript|Python|Golang|Rust|GraphQL|gRPC|REST|WebSockets?|SSE|Microservices|Prisma|CI\/CD|AWS|GCP|Azure|Nginx|Linux|ACID|CAP|OAuth|JWT|Tailwind)\b/i;
 
+const BOLD_PILLAR_RE = /^\s*(?:[•\-\*]\s*)?\*\*([^*]+)\*\*:?\s*(.*)$/;
+const DASH_PILLAR_RE = /^([^-—]{3,35})\s*[-—]\s*(.*)$/;
+const COLON_ANCHOR_PREFIX_RE = /^[•\-\*]\s*/;
+const BOLD_OPEN_RE = /^\*\*/;
+const BOLD_CLOSE_RE = /\*\*$/;
+
 export function highlightTech(text: string): React.ReactNode[] {
   const cleaned = stripRawMarkdownAsterisks(cleanStreamText(text));
   if (!cleaned) return [];
@@ -21,8 +27,8 @@ export function highlightTech(text: string): React.ReactNode[] {
   const parts: React.ReactNode[] = [];
   let last = 0;
   let m: RegExpExecArray | null;
-  const re = new RegExp(TECH_TERMS_REGEX.source, 'gi');
-  while ((m = re.exec(cleaned))) {
+  TECH_TERMS_REGEX.lastIndex = 0;
+  while ((m = TECH_TERMS_REGEX.exec(cleaned))) {
     if (m.index > last) parts.push(cleaned.slice(last, m.index));
     parts.push(
       <span key={m.index} className="text-white font-semibold underline decoration-white/25 underline-offset-4">
@@ -89,7 +95,7 @@ export function renderBilingualPhrase(text: string, isBilingualMode = false): Re
 export function formatPillarAnchor(text: string, isBilingualMode = false): React.ReactNode {
   const buffered = cleanStreamText(text);
   // Check for bold anchor pattern: **Anchor**: rest
-  const boldMatch = buffered.match(/^\s*(?:[•\-\*]\s*)?\*\*([^*]+)\*\*:?\s*(.*)$/);
+  const boldMatch = buffered.match(BOLD_PILLAR_RE);
   if (boldMatch) {
     const [, anchor, rest] = boldMatch;
     return (
@@ -103,7 +109,11 @@ export function formatPillarAnchor(text: string, isBilingualMode = false): React
   }
   const colonIdx = buffered.indexOf(':');
   if (colonIdx > 0 && colonIdx <= 45) {
-    const anchor = buffered.slice(0, colonIdx).replace(/^[•\-\*]\s*/, '').replace(/^\*\*/, '').replace(/\*\*$/, '');
+    const anchor = buffered
+      .slice(0, colonIdx)
+      .replace(COLON_ANCHOR_PREFIX_RE, '')
+      .replace(BOLD_OPEN_RE, '')
+      .replace(BOLD_CLOSE_RE, '');
     const rest = buffered.slice(colonIdx + 1);
     return (
       <>
@@ -114,7 +124,7 @@ export function formatPillarAnchor(text: string, isBilingualMode = false): React
       </>
     );
   }
-  const dashMatch = buffered.match(/^([^-—]{3,35})\s*[-—]\s*(.*)$/);
+  const dashMatch = buffered.match(DASH_PILLAR_RE);
   if (dashMatch) {
     return (
       <>

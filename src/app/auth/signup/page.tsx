@@ -14,12 +14,12 @@ import {
   SlidersHorizontal,
 } from 'lucide-react';
 import { toast } from 'sonner';
-import { ROLE_PRESETS } from '@/components/CandidateProfileModal';
+import { ROLE_PRESETS } from '@/lib/candidateProfile';
 import { GhostDetectiveLogo } from '@/components/ui/GhostDetectiveLogo';
 import { LangDropdown } from '@/components/ui/LangDropdown';
 import { MonochromeStripesCanvas } from '@/components/ui/MonochromeStripesCanvas';
 import { useLocale } from '@/contexts/LocaleContext';
-import { getAuthTranslations } from '@/lib/authI18n';
+import { AUTH_EN_TRANSLATIONS, type AuthSignupTranslations } from '@/lib/authEn';
 import {
   sanitizeRelativePath,
   sanitizeDesktopRedirectUri,
@@ -92,7 +92,21 @@ async function fetchDesktopExchangeCode(): Promise<string | null> {
 export default function SignupPage() {
   const router = useRouter();
   const { locale } = useLocale();
-  const t = getAuthTranslations(locale).signup;
+  const [t, setT] = useState<AuthSignupTranslations>(AUTH_EN_TRANSLATIONS.signup);
+
+  useEffect(() => {
+    if (locale === 'en') {
+      setT(AUTH_EN_TRANSLATIONS.signup);
+      return;
+    }
+    let cancelled = false;
+    void import('@/lib/authI18n').then((m) => {
+      if (!cancelled) setT(m.getAuthTranslations(locale).signup);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [locale]);
   const isUa = locale === 'ua';
   const isPl = locale === 'pl';
 

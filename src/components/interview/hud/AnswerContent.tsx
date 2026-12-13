@@ -1,6 +1,6 @@
 'use client';
 
-import React from 'react';
+import React, { useMemo } from 'react';
 import {
   Check,
   ChevronDown,
@@ -76,7 +76,106 @@ const CopyButton = ({ active, onClick, title }: { active: boolean; onClick: () =
   </button>
 );
 
-export const AnswerContent: React.FC<AnswerContentProps> = ({
+const CodeLineRow = React.memo(function CodeLineRow({
+  qaId,
+  idx,
+  lineText,
+  explanation,
+  onExplainLine,
+}: {
+  qaId: string;
+  idx: number;
+  lineText: string;
+  explanation?: string;
+  onExplainLine: (qaId: string, lineIdx: number, lineText: string) => void;
+}) {
+  const tokens = useMemo(() => highlightCode(lineText), [lineText]);
+  return (
+    <div className="group">
+      <div
+        onClick={() => onExplainLine(qaId, idx, lineText)}
+        title="Пояснити рядок"
+        className="flex cursor-pointer items-start gap-3 rounded px-1.5 py-0.5 transition-colors hover:bg-white/[0.06]"
+      >
+        <span className="w-6 shrink-0 select-none text-right text-xs tabular-nums text-zinc-600 group-hover:text-sky-300">
+          {idx + 1}
+        </span>
+        <span className="flex-1 whitespace-pre">
+          {tokens.length > 0
+            ? tokens.map((t, j) => (
+                <span key={j} className={TOKEN_CLASS[t.kind]}>
+                  {t.value}
+                </span>
+              ))
+            : ' '}
+        </span>
+      </div>
+      {explanation && (
+        <div className="my-1.5 ml-9 mr-2 rounded-xl border border-sky-400/25 bg-sky-400/[0.07] p-2.5 font-sans text-xs leading-relaxed text-zinc-100">
+          <span className="mr-1.5 inline-flex items-center gap-1 font-mono text-[11px] font-bold uppercase text-sky-300">
+            <Zap className="h-3 w-3" /> Пояснення
+          </span>
+          {explanation}
+        </div>
+      )}
+    </div>
+  );
+});
+
+const CodeBlockCard = React.memo(function CodeBlockCard({
+  qaId,
+  blockIdx,
+  lang,
+  code,
+  lineExplanations,
+  copied,
+  onCopy,
+  onExplainLine,
+}: {
+  qaId: string;
+  blockIdx: number;
+  lang: string;
+  code: string;
+  lineExplanations?: Record<number, string>;
+  copied: boolean;
+  onCopy: (text: string, id: string) => void;
+  onExplainLine: (qaId: string, lineIdx: number, lineText: string) => void;
+}) {
+  const lines = useMemo(() => code.split('\n'), [code]);
+  return (
+    <div className="overflow-hidden rounded-xl border border-white/10 bg-[#07080a]">
+      <div className="flex items-center justify-between border-b border-white/[0.08] bg-white/[0.03] px-3 py-1.5">
+        <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
+          {lang || 'code'} · клік на рядок — пояснення
+        </span>
+        <button
+          type="button"
+          onClick={() => onCopy(code, `code-${blockIdx}`)}
+          className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.12]"
+        >
+          {copied ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
+          {copied ? 'Скопійовано' : 'Копіювати'}
+        </button>
+      </div>
+      <pre className="custom-scrollbar max-h-[420px] overflow-auto p-3 font-mono text-[13px] leading-relaxed text-zinc-100">
+        <code>
+          {lines.map((lineText, idx) => (
+            <CodeLineRow
+              key={idx}
+              qaId={qaId}
+              idx={idx}
+              lineText={lineText}
+              explanation={lineExplanations?.[idx]}
+              onExplainLine={onExplainLine}
+            />
+          ))}
+        </code>
+      </pre>
+    </div>
+  );
+});
+
+export const AnswerContent: React.FC<AnswerContentProps> = React.memo(({
   qa,
   mainAnswer,
   hints,
@@ -94,8 +193,8 @@ export const AnswerContent: React.FC<AnswerContentProps> = ({
 }) => {
   const doneCount = qa.completedPillarIndices?.length ?? 0;
   const showDeep = Boolean(deepDive || patchSlot === 'deep_dive');
-  const deepBlocks = deepDive ? parseBlocks(deepDive) : [];
-  const copyPayload = (deepDive && extractCode(deepDive)) || deepDive;
+  const deepBlocks = useMemo(() => (deepDive ? parseBlocks(deepDive) : []), [deepDive]);
+  const copyPayload = useMemo(() => (deepDive && extractCode(deepDive)) || deepDive, [deepDive]);
   const hasTrap = Boolean(qa.followUpTrap && (qa.followUpTrap.question || qa.followUpTrap.answer));
   const isError =
     qa.codeSnippet?.includes('Повторити запит') ||
@@ -207,61 +306,18 @@ export const AnswerContent: React.FC<AnswerContentProps> = ({
           {deepBlocks.length > 0 ? (
             deepBlocks.map((block, bIdx) => {
               if (block.type === 'code') {
-                const lines = block.code.split('\n');
                 return (
-                  <div key={bIdx} className="overflow-hidden rounded-xl border border-white/10 bg-[#07080a]">
-                    <div className="flex items-center justify-between border-b border-white/[0.08] bg-white/[0.03] px-3 py-1.5">
-                      <span className="text-[11px] font-mono uppercase tracking-wider text-zinc-400">
-                        {block.lang || 'code'} · клік на рядок — пояснення
-                      </span>
-                      <button
-                        type="button"
-                        onClick={() => onCopy(block.code, `code-${bIdx}`)}
-                        className="inline-flex items-center gap-1 rounded-md border border-white/10 bg-white/[0.05] px-2 py-0.5 text-[11px] font-medium text-zinc-200 transition-colors hover:bg-white/[0.12]"
-                      >
-                        {copiedId === `code-${bIdx}` ? <Check className="h-3 w-3 text-emerald-400" /> : <Copy className="h-3 w-3" />}
-                        {copiedId === `code-${bIdx}` ? 'Скопійовано' : 'Копіювати'}
-                      </button>
-                    </div>
-                    <pre className="custom-scrollbar max-h-[420px] overflow-auto p-3 font-mono text-[13px] leading-relaxed text-zinc-100">
-                      <code>
-                        {lines.map((lineText, idx) => {
-                          const explanation = qa.lineExplanations?.[idx];
-                          const tokens = highlightCode(lineText);
-                          return (
-                            <div key={idx} className="group">
-                              <div
-                                onClick={() => onExplainLine(qa.id, idx, lineText)}
-                                title="Пояснити рядок"
-                                className="flex cursor-pointer items-start gap-3 rounded px-1.5 py-0.5 transition-colors hover:bg-white/[0.06]"
-                              >
-                                <span className="w-6 shrink-0 select-none text-right text-xs tabular-nums text-zinc-600 group-hover:text-sky-300">
-                                  {idx + 1}
-                                </span>
-                                <span className="flex-1 whitespace-pre">
-                                  {tokens.length > 0
-                                    ? tokens.map((t, j) => (
-                                        <span key={j} className={TOKEN_CLASS[t.kind]}>
-                                          {t.value}
-                                        </span>
-                                      ))
-                                    : ' '}
-                                </span>
-                              </div>
-                              {explanation && (
-                                <div className="my-1.5 ml-9 mr-2 rounded-xl border border-sky-400/25 bg-sky-400/[0.07] p-2.5 font-sans text-xs leading-relaxed text-zinc-100">
-                                  <span className="mr-1.5 inline-flex items-center gap-1 font-mono text-[11px] font-bold uppercase text-sky-300">
-                                    <Zap className="h-3 w-3" /> Пояснення
-                                  </span>
-                                  {explanation}
-                                </div>
-                              )}
-                            </div>
-                          );
-                        })}
-                      </code>
-                    </pre>
-                  </div>
+                  <CodeBlockCard
+                    key={bIdx}
+                    qaId={qa.id}
+                    blockIdx={bIdx}
+                    lang={block.lang}
+                    code={block.code}
+                    lineExplanations={qa.lineExplanations}
+                    copied={copiedId === `code-${bIdx}`}
+                    onCopy={onCopy}
+                    onExplainLine={onExplainLine}
+                  />
                 );
               }
               if (block.type === 'li') {
@@ -375,4 +431,6 @@ export const AnswerContent: React.FC<AnswerContentProps> = ({
       )}
     </div>
   );
-};
+});
+
+AnswerContent.displayName = 'AnswerContent';

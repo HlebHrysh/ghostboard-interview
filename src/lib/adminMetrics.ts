@@ -285,78 +285,120 @@ export async function getAdminMetrics(
     timeSeriesMap.set(key, { signups: 0, activeUsers: 0, questionsCount: 0 });
   }
 
+  // Kick off live presence and payment history queries immediately in parallel with DB aggregations
+  const livePresencePromise = getLiveActivePresence();
+  const paymentsPromise = getAllPayments();
+
   const isPostgres = Boolean(process.env.DATABASE_URL);
   let loadedFromPostgres = false;
 
   if (isPostgres) {
     try {
-      totalUsers = await adminPrisma.user.count();
+      const dayAgo = new Date(now - ONE_DAY_MS);
+      const thirtyDaysAgo = new Date(now - 30 * ONE_DAY_MS);
+      const todayStart = new Date();
+      todayStart.setUTCHours(0, 0, 0, 0);
+      const yesterdayStart = new Date(todayStart.getTime() - ONE_DAY_MS);
+      const prevWindowStart = new Date(startTimestamp - (endTimestamp - startTimestamp));
 
-      // Counts by plan
-      const planGroups = await adminPrisma.user.groupBy({
-        by: ['plan'],
-        _count: { id: true },
-      });
+      const [
+        planGroups,
+        activeUsersLast24h,
+        historyUsersLast24h,
+        activeUsersLast30d,
+        historyUsersLast30d,
+        historyAgg,
+        latencyRows,
+        signupsRaw,
+        historyDailyRaw,
+        signupsTodayCount,
+        signupsYesterdayCount,
+        previousWindowCount,
+        currentWindowCount,
+      ] = await Promise.all([
+        adminPrisma.user.groupBy({
+          by: ['plan'],
+          _count: { id: true },
+        }),
+        adminPrisma.user.count({
+          where: {
+            OR: [{ lastActiveAt: { gte: dayAgo } }, { createdAt: { gte: dayAgo } }],
+          },
+        }),
+        adminPrisma.history.findMany({
+          where: { timestamp: { gte: BigInt(now - ONE_DAY_MS) } },
+          select: { userId: true },
+          distinct: ['userId'],
+        }),
+        adminPrisma.user.count({
+          where: {
+            OR: [{ lastActiveAt: { gte: thirtyDaysAgo } }, { createdAt: { gte: thirtyDaysAgo } }],
+          },
+        }),
+        adminPrisma.history.findMany({
+          where: { timestamp: { gte: BigInt(now - 30 * ONE_DAY_MS) } },
+          select: { userId: true },
+          distinct: ['userId'],
+        }),
+        adminPrisma.history.aggregate({
+          _sum: {
+            questionsCount: true,
+            durationSec: true,
+          },
+        }),
+        adminPrisma.history.findMany({
+          take: 250,
+          orderBy: { timestamp: 'desc' },
+          select: { items: true },
+        }),
+        adminPrisma.$queryRaw<Array<{ day: Date; count: number }>>`
+          SELECT date_trunc('day', "createdAt") AS day, count(*)::int AS count
+          FROM "User"
+          WHERE "createdAt" >= ${startDateObj} AND "createdAt" <= ${endDateObj}
+          GROUP BY day
+          ORDER BY day ASC;
+        `,
+        adminPrisma.$queryRaw<Array<{ day: Date; active_users: number; questions: number }>>`
+          SELECT date_trunc('day', to_timestamp(timestamp / 1000)) AS day,
+                 count(DISTINCT "userId")::int AS active_users,
+                 coalesce(sum("questionsCount"), 0)::int AS questions
+          FROM "History"
+          WHERE to_timestamp(timestamp / 1000) >= ${startDateObj} AND to_timestamp(timestamp / 1000) <= ${endDateObj}
+          GROUP BY day
+          ORDER BY day ASC;
+        `,
+        adminPrisma.user.count({
+          where: { createdAt: { gte: todayStart } },
+        }),
+        adminPrisma.user.count({
+          where: { createdAt: { gte: yesterdayStart, lt: todayStart } },
+        }),
+        adminPrisma.user.count({
+          where: { createdAt: { gte: prevWindowStart, lt: startDateObj } },
+        }),
+        adminPrisma.user.count({
+          where: { createdAt: { gte: startDateObj, lte: endDateObj } },
+        }),
+      ]);
+
       for (const group of planGroups) {
         const plan = (group.plan || 'free').toLowerCase();
-        if (plan === 'pro') proUsers = group._count.id;
-        else if (plan === 'lifetime') lifetimeUsers = group._count.id;
-        else freeUsers += group._count.id;
+        const count = group._count.id;
+        totalUsers += count;
+        if (plan === 'pro') proUsers = count;
+        else if (plan === 'lifetime') lifetimeUsers = count;
+        else freeUsers += count;
       }
 
-      // DAU: Users active in the last 24h (strictly measured, zero artificial floor)
-      const dayAgo = new Date(now - ONE_DAY_MS);
-      const activeUsersLast24h = await adminPrisma.user.count({
-        where: {
-          OR: [{ lastActiveAt: { gte: dayAgo } }, { createdAt: { gte: dayAgo } }],
-        },
-      });
-      const historyUsersLast24h = await adminPrisma.history.findMany({
-        where: { timestamp: { gte: BigInt(now - ONE_DAY_MS) } },
-        select: { userId: true },
-        distinct: ['userId'],
-      });
       dau = Math.max(activeUsersLast24h, historyUsersLast24h.length);
-
-      // MAU: Users active in the last 30d
-      const thirtyDaysAgo = new Date(now - 30 * ONE_DAY_MS);
-      const activeUsersLast30d = await adminPrisma.user.count({
-        where: {
-          OR: [{ lastActiveAt: { gte: thirtyDaysAgo } }, { createdAt: { gte: thirtyDaysAgo } }],
-        },
-      });
-      const historyUsersLast30d = await adminPrisma.history.findMany({
-        where: { timestamp: { gte: BigInt(now - 30 * ONE_DAY_MS) } },
-        select: { userId: true },
-        distinct: ['userId'],
-      });
       mau = Math.max(activeUsersLast30d, historyUsersLast30d.length, dau);
-
-      // Question aggregates
-      const historyAgg = await adminPrisma.history.aggregate({
-        _sum: {
-          questionsCount: true,
-          durationSec: true,
-        },
-      });
       totalQuestionsCount = historyAgg._sum.questionsCount || 0;
       totalAudioDurationSec = historyAgg._sum.durationSec || 0;
-
-      // Sample recent sessions for measured TTFT latency percentiles
-      latencySessions = await adminPrisma.history.findMany({
-        take: 250,
-        orderBy: { timestamp: 'desc' },
-        select: { items: true },
-      });
-
-      // SQL Aggregations: Signups grouped by day
-      const signupsRaw: Array<{ day: Date; count: number }> = await adminPrisma.$queryRaw`
-        SELECT date_trunc('day', "createdAt") AS day, count(*)::int AS count
-        FROM "User"
-        WHERE "createdAt" >= ${startDateObj} AND "createdAt" <= ${endDateObj}
-        GROUP BY day
-        ORDER BY day ASC;
-      `;
+      latencySessions = latencyRows;
+      signupsToday = signupsTodayCount;
+      signupsYesterday = signupsYesterdayCount;
+      previousWindowUsers = previousWindowCount;
+      currentWindowUsers = currentWindowCount;
 
       for (const row of signupsRaw) {
         const key = new Date(row.day).toISOString().slice(0, 10);
@@ -368,18 +410,6 @@ export async function getAdminMetrics(
         existing.signups = row.count;
         timeSeriesMap.set(key, existing);
       }
-
-      // SQL Aggregations: Active users & questions grouped by day from History
-      const historyDailyRaw: Array<{ day: Date; active_users: number; questions: number }> =
-        await adminPrisma.$queryRaw`
-        SELECT date_trunc('day', to_timestamp(timestamp / 1000)) AS day,
-               count(DISTINCT "userId")::int AS active_users,
-               coalesce(sum("questionsCount"), 0)::int AS questions
-        FROM "History"
-        WHERE to_timestamp(timestamp / 1000) >= ${startDateObj} AND to_timestamp(timestamp / 1000) <= ${endDateObj}
-        GROUP BY day
-        ORDER BY day ASC;
-      `;
 
       for (const row of historyDailyRaw) {
         const key = new Date(row.day).toISOString().slice(0, 10);
@@ -393,27 +423,6 @@ export async function getAdminMetrics(
         timeSeriesMap.set(key, existing);
       }
 
-      // Signups today & yesterday
-      const todayStart = new Date();
-      todayStart.setUTCHours(0, 0, 0, 0);
-      const yesterdayStart = new Date(todayStart.getTime() - ONE_DAY_MS);
-
-      signupsToday = await adminPrisma.user.count({
-        where: { createdAt: { gte: todayStart } },
-      });
-      signupsYesterday = await adminPrisma.user.count({
-        where: { createdAt: { gte: yesterdayStart, lt: todayStart } },
-      });
-
-      // Previous vs current period signups for real growth delta
-      const prevWindowStart = new Date(startTimestamp - (endTimestamp - startTimestamp));
-      previousWindowUsers = await adminPrisma.user.count({
-        where: { createdAt: { gte: prevWindowStart, lt: startDateObj } },
-      });
-      currentWindowUsers = await adminPrisma.user.count({
-        where: { createdAt: { gte: startDateObj, lte: endDateObj } },
-      });
-
       loadedFromPostgres = true;
     } catch {
       loadedFromPostgres = false;
@@ -422,8 +431,10 @@ export async function getAdminMetrics(
 
   // Fallback for environments using the in-memory store (or unpopulated Postgres in dev/tests)
   if (!loadedFromPostgres || totalUsers === 0) {
-    const allUsers = await getAllUsers();
-    const allSessions = await getAllSessions();
+    const [allUsers, allSessions] = await Promise.all([
+      getAllUsers({ includeHeavyFields: false }),
+      getAllSessions(),
+    ]);
     latencySessions = allSessions;
 
     totalUsers = allUsers.length;
@@ -493,12 +504,9 @@ export async function getAdminMetrics(
     mau = mauSet.size;
   }
 
-  // 5. Live Presence
-  const livePresence = await getLiveActivePresence();
+  // 5. Live Presence & 6. Verified Payments (awaited from parallel start above)
+  const [livePresence, payments] = await Promise.all([livePresencePromise, paymentsPromise]);
   const liveActiveNow = livePresence.totalLive;
-
-  // 6. Verified Payments & Revenue (Zero double-counting, strictly from settled Payment rows)
-  const payments = await getAllPayments();
   const { totalRevenueCents, mrrCents } = calculateVerifiedRevenueMetrics(payments);
 
   // 7. Conversions & Ratios
@@ -593,11 +601,7 @@ export async function getAdminMetrics(
     } catch {}
   }
 
-  // Cache in memory fallback (bounded to 100 entries)
-  if (memCache.size >= 100) {
-    const oldestKey = memCache.keys().next().value;
-    if (oldestKey) memCache.delete(oldestKey);
-  }
+  // Cache in memory fallback (already bounded by BoundedCache(128))
   memCache.set(cacheKey, {
     data: response,
     expiresAt: now + CACHE_TTL_SECONDS * 1000,

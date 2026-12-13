@@ -31,6 +31,7 @@ model User {
 
   @@index([createdAt])
   @@index([lastActiveAt])
+  @@index([stripeCustomerId])
 }
 
 model Session {
@@ -58,6 +59,7 @@ model History {
   publicSlug     String? @unique
 
   @@index([userId])
+  @@index([userId, timestamp])
   @@index([publicSlug])
   @@index([timestamp])
 }
@@ -82,6 +84,8 @@ model Payment {
   createdAt       DateTime  @default(now())
 
   @@index([userId])
+  @@index([userId, createdAt])
+  @@index([status, createdAt])
   @@index([createdAt])
   @@index([invoiceId])
   @@index([paymentIntentId])

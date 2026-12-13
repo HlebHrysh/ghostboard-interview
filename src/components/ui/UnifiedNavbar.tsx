@@ -3,7 +3,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import Link from 'next/link';
 import { usePathname } from 'next/navigation';
-import { motion, AnimatePresence, useReducedMotion } from 'framer-motion';
 import { GhostDetectiveLogo } from './GhostDetectiveLogo';
 import { ThemeToggle } from './ThemeToggle';
 import { LangDropdown } from './LangDropdown';
@@ -15,8 +14,6 @@ interface UnifiedNavbarProps {
   showLinks?: boolean;
 }
 
-const APPLE_SPRING = { type: 'spring' as const, stiffness: 350, damping: 28, mass: 0.6 };
-
 function pickNavUi<T>(locale: string, copy: { en: T; ua: T; pl: T }): T {
   if (locale === 'ua') return copy.ua;
   if (locale === 'pl') return copy.pl;
@@ -27,7 +24,6 @@ export const UnifiedNavbar: React.FC<UnifiedNavbarProps> = ({ showLinks = true }
   const pathname = usePathname();
   const { locale, t } = useLocale();
   const isHome = pathname === '/' || pathname === '/landing';
-  const prefersReducedMotion = useReducedMotion();
 
   const ui = pickNavUi(locale, {
     en: {
@@ -220,84 +216,78 @@ export const UnifiedNavbar: React.FC<UnifiedNavbarProps> = ({ showLinks = true }
         </div>
 
         {/* Mobile Drawer Dropdown: Full Site Route Switching */}
-        <AnimatePresence>
-          {showLinks && mobileMenuOpen && (
-            <motion.div
-              id="gb-mobile-nav"
-              initial={prefersReducedMotion ? { opacity: 1 } : { opacity: 0, y: -8 }}
-              animate={{ opacity: 1, y: 0 }}
-              exit={prefersReducedMotion ? { opacity: 0 } : { opacity: 0, y: -6 }}
-              transition={prefersReducedMotion ? { duration: 0.01 } : APPLE_SPRING}
-              className="lg:hidden pt-3 pb-4 border-t border-[var(--gb-border-subtle)] max-h-[calc(100dvh-3.5rem)] overflow-y-auto overscroll-contain"
-            >
-              <ul className="flex flex-col gap-1.5 text-sm">
-                {mobileLinks.map((link) => {
-                  const isActive = pathname === link.href || (link.href !== '/' && pathname.startsWith(link.href));
-                  return (
-                    <li key={link.href}>
-                      <Link
-                        href={link.href}
-                        aria-current={isActive ? 'page' : undefined}
-                        onClick={() => setMobileMenuOpen(false)}
-                        className={`min-h-[44px] px-3.5 py-2.5 rounded-xl border transition-colors flex items-center justify-between cursor-pointer ${
-                          isActive
-                            ? 'bg-white/[0.09] border-[var(--gb-border-highlight)] text-white font-semibold'
-                            : 'bg-white/[0.02] border-[var(--gb-border-subtle)] text-zinc-300 hover:text-white hover:border-[var(--gb-border-highlight)]'
-                        }`}
-                      >
-                        <span className="flex items-center gap-2">
-                          {isActive && (
-                            <span className="w-1.5 h-1.5 rounded-full bg-[#00d294] shrink-0" aria-hidden="true" />
-                          )}
-                          <span>{link.label}</span>
-                        </span>
-                        <ArrowRight className="w-3.5 h-3.5 opacity-60" aria-hidden="true" />
-                      </Link>
-                    </li>
-                  );
-                })}
-              </ul>
+        {showLinks && mobileMenuOpen && (
+          <div
+            id="gb-mobile-nav"
+            className="lg:hidden pt-3 pb-4 border-t border-[var(--gb-border-subtle)] max-h-[calc(100dvh-3.5rem)] overflow-y-auto overscroll-contain animate-in fade-in slide-in-from-top-2 duration-150 motion-reduce:animate-none"
+          >
+            <ul className="flex flex-col gap-1.5 text-sm">
+              {mobileLinks.map((link) => {
+                const isActive = pathname === link.href || (link.href !== '/' && pathname.startsWith(link.href));
+                return (
+                  <li key={link.href}>
+                    <Link
+                      href={link.href}
+                      aria-current={isActive ? 'page' : undefined}
+                      onClick={() => setMobileMenuOpen(false)}
+                      className={`min-h-[44px] px-3.5 py-2.5 rounded-xl border transition-colors flex items-center justify-between cursor-pointer ${
+                        isActive
+                          ? 'bg-white/[0.09] border-[var(--gb-border-highlight)] text-white font-semibold'
+                          : 'bg-white/[0.02] border-[var(--gb-border-subtle)] text-zinc-300 hover:text-white hover:border-[var(--gb-border-highlight)]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2">
+                        {isActive && (
+                          <span className="w-1.5 h-1.5 rounded-full bg-[#00d294] shrink-0" aria-hidden="true" />
+                        )}
+                        <span>{link.label}</span>
+                      </span>
+                      <ArrowRight className="w-3.5 h-3.5 opacity-60" aria-hidden="true" />
+                    </Link>
+                  </li>
+                );
+              })}
+            </ul>
 
-              <div className="grid grid-cols-2 gap-2 pt-3 mt-3 border-t border-[var(--gb-border-subtle)]">
+            <div className="grid grid-cols-2 gap-2 pt-3 mt-3 border-t border-[var(--gb-border-subtle)]">
+              <Link
+                href="/interview?modal=soundcheck"
+                onClick={() => setMobileMenuOpen(false)}
+                className="gb-apple-pill min-h-[44px] px-3 py-2.5 rounded-xl text-zinc-200 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Volume2 className="w-3.5 h-3.5 text-[#00d294]" aria-hidden="true" />
+                <span>{ui.soundCheck}</span>
+              </Link>
+              <Link
+                href={currentUser ? '/profile' : '/auth/login'}
+                onClick={() => setMobileMenuOpen(false)}
+                className="gb-apple-pill min-h-[44px] px-3 py-2.5 rounded-xl text-zinc-200 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <User className="w-3.5 h-3.5 text-zinc-300" aria-hidden="true" />
+                <span>{currentUser ? ui.profileShort : t.nav.signIn}</span>
+              </Link>
+            </div>
+
+            {!currentUser && (
+              <div className="pt-3 mt-3 border-t border-[var(--gb-border-subtle)] flex items-center justify-between px-1 text-xs font-mono">
                 <Link
-                  href="/interview?modal=soundcheck"
+                  href="/privacy"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="gb-apple-pill min-h-[44px] px-3 py-2.5 rounded-xl text-zinc-200 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center text-zinc-400 hover:text-white cursor-pointer"
                 >
-                  <Volume2 className="w-3.5 h-3.5 text-[#00d294]" aria-hidden="true" />
-                  <span>{ui.soundCheck}</span>
+                  {ui.privacy}
                 </Link>
                 <Link
-                  href={currentUser ? '/profile' : '/auth/login'}
+                  href="/auth/signup"
                   onClick={() => setMobileMenuOpen(false)}
-                  className="gb-apple-pill min-h-[44px] px-3 py-2.5 rounded-xl text-zinc-200 text-xs flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="min-h-[40px] inline-flex items-center text-white hover:text-zinc-200 font-semibold cursor-pointer"
                 >
-                  <User className="w-3.5 h-3.5 text-zinc-300" aria-hidden="true" />
-                  <span>{currentUser ? ui.profileShort : t.nav.signIn}</span>
+                  {t.nav.signUp} →
                 </Link>
               </div>
-
-              {!currentUser && (
-                <div className="pt-3 mt-3 border-t border-[var(--gb-border-subtle)] flex items-center justify-between px-1 text-xs font-mono">
-                  <Link
-                    href="/privacy"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="min-h-[40px] inline-flex items-center text-zinc-400 hover:text-white cursor-pointer"
-                  >
-                    {ui.privacy}
-                  </Link>
-                  <Link
-                    href="/auth/signup"
-                    onClick={() => setMobileMenuOpen(false)}
-                    className="min-h-[40px] inline-flex items-center text-white hover:text-zinc-200 font-semibold cursor-pointer"
-                  >
-                    {t.nav.signUp} →
-                  </Link>
-                </div>
-              )}
-            </motion.div>
-          )}
-        </AnimatePresence>
+            )}
+          </div>
+        )}
       </nav>
     </header>
   );

@@ -12,62 +12,79 @@ interface ScrambleTextProps {
   as?: React.ElementType;
 }
 
-export const ScrambleText: React.FC<ScrambleTextProps> = ({
+export const ScrambleText: React.FC<ScrambleTextProps> = React.memo(function ScrambleText({
   text,
   className = '',
   speed = 25,
   scrambleDuration = 400,
   as: Component = 'span',
-}) => {
+}) {
   const [displayText, setDisplayText] = useState(text);
-  const animRef = useRef<NodeJS.Timeout | null>(null);
+  const rafRef = useRef<number>(0);
 
   useEffect(() => {
-    // Check for reduced motion preference
-    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setDisplayText(text);
-      return;
+    if (!text) {
+      rafRef.current = window.requestAnimationFrame(() => setDisplayText(''));
+      return () => {
+        if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
+      };
     }
 
-    if (!text) {
-      setDisplayText('');
-      return;
+    if (typeof window !== 'undefined' && window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      rafRef.current = window.requestAnimationFrame(() => setDisplayText(text));
+      return () => {
+        if (rafRef.current) window.cancelAnimationFrame(rafRef.current);
+      };
     }
 
     const chars = Array.from(text);
+    const len = chars.length;
+    const out = new Array<string>(len);
     const totalSteps = Math.max(10, Math.floor(scrambleDuration / speed));
     let currentStep = 0;
+    let lastTick = performance.now();
 
-    if (animRef.current) clearInterval(animRef.current);
-
-    animRef.current = setInterval(() => {
+    const frame = (now: number) => {
+      if (document.hidden) {
+        rafRef.current = window.requestAnimationFrame(frame);
+        return;
+      }
+      if (now - lastTick < speed) {
+        rafRef.current = window.requestAnimationFrame(frame);
+        return;
+      }
+      lastTick = now;
       currentStep++;
-      const progress = currentStep / totalSteps;
-      const revealedCount = Math.floor(progress * chars.length);
+      const revealedCount = Math.floor((currentStep / totalSteps) * len);
 
-      const scrambled = chars
-        .map((char, idx) => {
-          if (char === ' ' || char === '\n' || char === '\t') return char;
-          if (idx < revealedCount) {
-            return char;
-          }
-          return GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
-        })
-        .join('');
-
-      setDisplayText(scrambled);
+      for (let i = 0; i < len; i++) {
+        const ch = chars[i];
+        if (ch === ' ' || ch === '\n' || ch === '\t' || i < revealedCount) {
+          out[i] = ch;
+        } else {
+          out[i] = GLYPHS[Math.floor(Math.random() * GLYPHS.length)];
+        }
+      }
 
       if (currentStep >= totalSteps) {
-        if (animRef.current) clearInterval(animRef.current);
+        rafRef.current = 0;
         setDisplayText(text);
+        return;
       }
-    }, speed);
+
+      setDisplayText(out.join(''));
+      rafRef.current = window.requestAnimationFrame(frame);
+    };
+
+    rafRef.current = window.requestAnimationFrame(frame);
 
     return () => {
-      if (animRef.current) clearInterval(animRef.current);
+      if (rafRef.current) {
+        window.cancelAnimationFrame(rafRef.current);
+        rafRef.current = 0;
+      }
     };
   }, [text, speed, scrambleDuration]);
 
   return <Component className={className}>{displayText}</Component>;
-};
+});

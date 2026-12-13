@@ -159,15 +159,16 @@ export interface CachedSessionRecord {
 const gSessions = globalThis as unknown as {
   __ghostboardSessionsLoaded?: boolean;
 };
+let dataDirReady = false;
 
 /**
- * Ensures data directory exists for atomic JSON persistence
+ * Asynchronously ensures data directory exists for atomic JSON persistence
  */
-function ensureDataDir(): void {
+async function ensureDataDirAsync(): Promise<void> {
+  if (dataDirReady) return;
   try {
-    if (!fs.existsSync(DATA_DIR)) {
-      fs.mkdirSync(DATA_DIR, { recursive: true });
-    }
+    await fs.promises.mkdir(DATA_DIR, { recursive: true });
+    dataDirReady = true;
   } catch {}
 }
 
@@ -183,10 +184,14 @@ export async function loadUsersFromDisk(
   g.__ghostboardUsersLoaded = true;
 
   try {
-    ensureDataDir();
-    if (!fs.existsSync(USERS_FILE)) return;
-
-    const content = await fs.promises.readFile(USERS_FILE, 'utf8');
+    await ensureDataDirAsync();
+    let content = '';
+    try {
+      content = await fs.promises.readFile(USERS_FILE, 'utf8');
+    } catch (readErr) {
+      if ((readErr as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+      throw readErr;
+    }
     if (!content.trim()) return;
 
     const users: CachedUser[] = JSON.parse(content);
@@ -225,9 +230,14 @@ export async function loadSessionsFromDisk(
   gSessions.__ghostboardSessionsLoaded = true;
 
   try {
-    ensureDataDir();
-    if (!fs.existsSync(SESSIONS_FILE)) return;
-    const content = await fs.promises.readFile(SESSIONS_FILE, 'utf8');
+    await ensureDataDirAsync();
+    let content = '';
+    try {
+      content = await fs.promises.readFile(SESSIONS_FILE, 'utf8');
+    } catch (readErr) {
+      if ((readErr as NodeJS.ErrnoException)?.code === 'ENOENT') return;
+      throw readErr;
+    }
     if (!content.trim()) return;
 
     const now = new Date();
@@ -260,7 +270,7 @@ export function scheduleSessionsDiskFlush(
     saveSessionsTimeout = null;
     void (async () => {
       try {
-        ensureDataDir();
+        await ensureDataDirAsync();
         const now = new Date();
         const active = Array.from(sourceMap.values()).filter((s) => s.expiresAt > now);
         const tempFile = `${SESSIONS_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
@@ -283,7 +293,7 @@ export function scheduleSessionsDiskFlush(
 export async function flushUsersToDisk(): Promise<void> {
   if (isDiskPersistenceDisabled()) return;
   try {
-    ensureDataDir();
+    await ensureDataDirAsync();
     const users = Array.from(userCacheById.values()).map((entry) => entry.user);
     const tempFile = `${USERS_FILE}.${crypto.randomBytes(6).toString('hex')}.tmp`;
     await fs.promises.writeFile(tempFile, JSON.stringify(users, null, 2), { encoding: 'utf8', mode: 0o600 });

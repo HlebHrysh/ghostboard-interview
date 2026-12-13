@@ -72,7 +72,7 @@ interface TrackStagePanelProps {
   onResetLocalFile: (track: DemoVideoTrackId) => void;
 }
 
-function InteractiveChapterStage({
+const InteractiveChapterStage = React.memo(function InteractiveChapterStage({
   track,
   chapterIndex,
   chapter,
@@ -699,9 +699,9 @@ function InteractiveChapterStage({
       </div>
     </div>
   );
-}
+});
 
-function TrackStagePanel({
+const TrackStagePanel = React.memo(function TrackStagePanel({
   track,
   config,
   ui,
@@ -725,6 +725,7 @@ function TrackStagePanel({
   const stageRef = useRef<HTMLDivElement>(null);
   const videoRef = useRef<HTMLVideoElement>(null);
   const fileInputRef = useRef<HTMLInputElement>(null);
+  const copyTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const [isDraggingOver, setIsDraggingOver] = useState(false);
   const [isPlaying, setIsPlaying] = useState(false);
@@ -734,13 +735,58 @@ function TrackStagePanel({
   const [rateIndex, setRateIndex] = useState(0);
   const [copiedPath, setCopiedPath] = useState(false);
   const [activeChapterId, setActiveChapterId] = useState(chapters[0]?.id ?? '');
+  const activeChapterIdRef = useRef(activeChapterId);
   const [videoLoadFailed, setVideoLoadFailed] = useState(false);
+
+  useEffect(() => {
+    activeChapterIdRef.current = activeChapterId;
+  }, [activeChapterId]);
+
+  useEffect(() => {
+    return () => {
+      if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    };
+  }, []);
 
   const activeChapterIdx = Math.max(
     0,
     chapters.findIndex((c) => c.id === activeChapterId)
   );
   const activeChapter = chapters[activeChapterIdx] || chapters[0];
+
+  // Pause video cleanly when scrolled offscreen or when tab is hidden
+  useEffect(() => {
+    const stage = stageRef.current;
+    if (!stage) return;
+
+    const pauseIfPlaying = () => {
+      const video = videoRef.current;
+      if (video && !video.paused) {
+        video.pause();
+        setIsPlaying(false);
+      }
+    };
+
+    const onVis = () => {
+      if (document.hidden) pauseIfPlaying();
+    };
+    document.addEventListener('visibilitychange', onVis);
+
+    let io: IntersectionObserver | null = null;
+    if (typeof IntersectionObserver !== 'undefined') {
+      io = new IntersectionObserver((entries) => {
+        for (const entry of entries) {
+          if (!entry.isIntersecting) pauseIfPlaying();
+        }
+      });
+      io.observe(stage);
+    }
+
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      io?.disconnect();
+    };
+  }, []);
 
   useEffect(() => {
     const video = videoRef.current;
@@ -859,7 +905,8 @@ function TrackStagePanel({
     if (typeof navigator === 'undefined' || !navigator.clipboard) return;
     navigator.clipboard.writeText(config.dropInPath).catch(() => {});
     setCopiedPath(true);
-    setTimeout(() => setCopiedPath(false), 2000);
+    if (copyTimerRef.current) clearTimeout(copyTimerRef.current);
+    copyTimerRef.current = setTimeout(() => setCopiedPath(false), 2000);
   }, [config.dropInPath]);
 
   const handleDrop = useCallback(
@@ -1008,8 +1055,14 @@ function TrackStagePanel({
               onTimeUpdate={(e) => {
                 const t = e.currentTarget.currentTime;
                 setCurrentTime(t);
-                const matched = [...chapters].reverse().find((c) => t >= c.seconds);
-                if (matched) setActiveChapterId(matched.id);
+                for (let i = chapters.length - 1; i >= 0; i--) {
+                  if (t >= chapters[i].seconds) {
+                    if (chapters[i].id !== activeChapterIdRef.current) {
+                      setActiveChapterId(chapters[i].id);
+                    }
+                    break;
+                  }
+                }
               }}
               onLoadedMetadata={(e) => {
                 setDuration(e.currentTarget.duration || 0);
@@ -1216,19 +1269,20 @@ function TrackStagePanel({
       </div>
     </div>
   );
-}
+});
 
 interface ServerVideoAvailability {
   src: string | null;
   poster: string | null;
 }
 
-export function ProductVideoShowcase() {
+export const ProductVideoShowcase = React.memo(function ProductVideoShowcase() {
   const { locale } = useLocale();
   const isUa = locale === 'ua';
   const isPl = locale === 'pl';
   const { ui, chapterLocale } = getDemoVideoCopy(locale);
 
+  const sectionRef = useRef<HTMLElement>(null);
   const [activeTrack, setActiveTrack] = useState<DemoVideoTrackId>('desktop');
   const [viewMode, setViewMode] = useState<ShowcaseViewMode>('interactive');
   const [isDevTester, setIsDevTester] = useState(false);
@@ -1260,15 +1314,20 @@ export function ProductVideoShowcase() {
     if (process.env.NODE_ENV === 'development' && typeof window !== 'undefined') {
       const params = new URLSearchParams(window.location.search);
       if (params.has('debug') || params.has('preview')) {
-        setIsDevTester(true);
+        const raf = window.requestAnimationFrame(() => setIsDevTester(true));
+        return () => window.cancelAnimationFrame(raf);
       }
     }
   }, []);
 
+  // Defer /api/demo-videos fetch until section is near viewport
   useEffect(() => {
     let cancelled = false;
+    let started = false;
 
     async function loadDemoAvailability() {
+      if (started || cancelled) return;
+      started = true;
       try {
         const res = await fetch('/api/demo-videos', { cache: 'no-store' });
         if (!res.ok) return;
@@ -1289,6 +1348,27 @@ export function ProductVideoShowcase() {
       } catch {
         // Ignore transient network errors
       }
+    }
+
+    const section = sectionRef.current;
+    if (section && typeof IntersectionObserver !== 'undefined') {
+      const io = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            if (entry.isIntersecting) {
+              io.disconnect();
+              void loadDemoAvailability();
+              break;
+            }
+          }
+        },
+        { rootMargin: '400px 0px' }
+      );
+      io.observe(section);
+      return () => {
+        cancelled = true;
+        io.disconnect();
+      };
     }
 
     void loadDemoAvailability();
@@ -1359,6 +1439,7 @@ export function ProductVideoShowcase() {
 
   return (
     <section
+      ref={sectionRef}
       id="demo-video"
       className="relative py-16 sm:py-24 px-4 sm:px-6 border-t border-white/[0.06] scroll-mt-24"
     >
@@ -1498,5 +1579,5 @@ export function ProductVideoShowcase() {
       </div>
     </section>
   );
-}
+});
 export default ProductVideoShowcase;

@@ -11,6 +11,7 @@ import {
 import { extractSessionToken, resolveEffectivePlan } from '@/lib/devGuard';
 import { can, FREE_TRIAL_QUESTIONS } from '@/lib/plans';
 import { getSessionSecret } from '@/lib/server/session';
+import { getOrCreateGlobalBoundedCache } from '@/lib/boundedCache';
 import { logger } from '@/lib/logger';
 import { generateArenaEvaluationFallback, normalizeEvaluationResult } from './evaluationHelper';
 
@@ -27,9 +28,13 @@ interface ArenaLedgerRound {
   };
 }
 
-const arenaLedger = ((
-  globalThis as unknown as { __ghostboardArenaLedger?: Map<string, ArenaLedgerRound[]> }
-).__ghostboardArenaLedger ??= new Map<string, ArenaLedgerRound[]>());
+const arenaLedger = getOrCreateGlobalBoundedCache<string, ArenaLedgerRound[]>(
+  '__ghostboardArenaLedger',
+  {
+    maxEntries: 2000,
+    ttlMs: 4 * 60 * 60 * 1000,
+  }
+);
 
 function clampScore(n: unknown, fallback = 75): number {
   if (typeof n !== 'number' || !Number.isFinite(n)) return fallback;
@@ -134,14 +139,17 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Forbidden origin' }, { status: 403 });
     }
 
-    const rateLimit = await checkRateLimit(req, 20, 60000, 'arena_session');
+    const token = extractSessionToken(req);
+
+    const [rateLimit, user, body] = await Promise.all([
+      checkRateLimit(req, 20, 60000, 'arena_session'),
+      token ? getSessionUser(token) : Promise.resolve(null),
+      req.json().catch(() => ({})),
+    ]);
+
     if (!rateLimit.allowed) {
       return NextResponse.json({ error: 'Забагато запитів. Будь ласка, зачекайте хвилину.' }, { status: 429 });
     }
-
-    const token = extractSessionToken(req);
-
-    const user = token ? await getSessionUser(token) : null;
 
     if (!user) {
       return NextResponse.json(
@@ -175,7 +183,6 @@ export async function POST(req: NextRequest) {
       );
     }
 
-    const body = await req.json();
     const { action, language = 'uk' } = body;
     const targetDirective = LANG_DIRECTIVES[language] || LANG_DIRECTIVES['en'];
 
@@ -266,6 +273,7 @@ Return ONLY a valid JSON object matching this schema:
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.5 },
         timeoutMs: 3500,
+        signal: req.signal,
       });
 
       if (res.ok && res.text) {
@@ -337,6 +345,7 @@ Return ONLY a valid JSON object matching this schema:
         contents: [{ parts: [{ text: prompt }] }],
         generationConfig: { responseMimeType: 'application/json', temperature: 0.6 },
         timeoutMs: 3500,
+        signal: req.signal,
       });
 
       if (res.ok && res.text) {
@@ -461,6 +470,7 @@ Return ONLY valid JSON matching this schema:
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
           timeoutMs: 3800,
+          signal: req.signal,
         });
 
         if (res.ok && res.text) {
@@ -545,6 +555,7 @@ Return ONLY valid JSON:
           contents: [{ parts: [{ text: prompt }] }],
           generationConfig: { responseMimeType: 'application/json', temperature: 0.2 },
           timeoutMs: 4500,
+          signal: req.signal,
         });
 
         if (res.ok && res.text) {
@@ -684,6 +695,7 @@ ${targetDirective}`;
           contents: [{ parts: [{ text: promptSummary }] }],
           generationConfig: { temperature: 0.4 },
           timeoutMs: 3500,
+          signal: req.signal,
         });
         if (sumRes.ok && sumRes.text) {
           summaryFeedback = sumRes.text.trim();

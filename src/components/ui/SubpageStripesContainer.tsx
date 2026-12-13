@@ -1,6 +1,8 @@
 "use client";
 
-import React, { useEffect, useRef } from "react";
+import React, { useEffect, useMemo, useRef } from "react";
+import { usePathname } from "next/navigation";
+import { isCopilotPerformanceRoute } from "@/components/ui/GhostFx";
 
 export type SubpagePattern = "horizon" | "blueprint" | "spine" | "telemetry" | "fracture" | "dots";
 
@@ -25,13 +27,15 @@ export function SubpageStripesContainer({
 }: SubpageStripesContainerProps) {
   const linesRef = useRef<HTMLDivElement>(null);
   const coneRef = useRef<HTMLDivElement>(null);
+  const pathname = usePathname();
+  const isCopilot = isCopilotPerformanceRoute(pathname);
   const usesCursorMask = pattern === "horizon" || pattern === "blueprint";
   const maskHalf = pattern === "horizon" ? MASK_HALF_HORIZON : MASK_HALF_BLUEPRINT;
 
   useEffect(() => {
     const linesEl = linesRef.current;
     const coneEl = coneRef.current;
-    if ((!linesEl && !coneEl) || !interactive) return;
+    if ((!linesEl && !coneEl) || !interactive || isCopilot) return;
 
     const mqReduce = window.matchMedia("(prefers-reduced-motion: reduce)");
     const coarse = window.matchMedia("(pointer: coarse)").matches;
@@ -48,6 +52,7 @@ export function SubpageStripesContainer({
 
     const flush = () => {
       rafId = 0;
+      if (document.hidden) return;
       if (Math.abs(lastX - committedX) < 2 && Math.abs(lastY - committedY) < 2) {
         return;
       }
@@ -74,7 +79,7 @@ export function SubpageStripesContainer({
     };
 
     const handlePointerMove = (e: PointerEvent) => {
-      if (e.pointerType === "touch") return;
+      if (e.pointerType === "touch" || document.hidden) return;
       lastX = e.clientX;
       lastY = e.clientY;
       if (!rafId) {
@@ -107,9 +112,9 @@ export function SubpageStripesContainer({
       window.removeEventListener("pointermove", handlePointerMove);
       mqReduce.removeEventListener("change", handleReduceChange);
     };
-  }, [interactive, usesCursorMask, maskHalf]);
+  }, [interactive, isCopilot, usesCursorMask, maskHalf]);
 
-  const getBackgroundStyle = (): React.CSSProperties => {
+  const backgroundStyle = useMemo((): React.CSSProperties => {
     switch (pattern) {
       case "horizon":
         return {
@@ -181,7 +186,7 @@ export function SubpageStripesContainer({
           WebkitMaskPosition: "calc(50vw - 700px) calc(28vh - 700px)",
         };
     }
-  };
+  }, [pattern]);
 
   return (
     <div
@@ -192,7 +197,7 @@ export function SubpageStripesContainer({
         ref={linesRef}
         aria-hidden="true"
         className="sg-lines pointer-events-none fixed inset-0 z-0 opacity-80 transition-opacity duration-500"
-        style={getBackgroundStyle()}
+        style={backgroundStyle}
       />
 
       {/* GPU-composited Iridescent Prism specular pointer light cone (0ms paint, translate3d only) */}

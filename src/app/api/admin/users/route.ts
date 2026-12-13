@@ -74,15 +74,23 @@ export async function GET(req: NextRequest) {
           skip: (page - 1) * limit,
           take: limit,
           orderBy,
-          include: {
+          select: {
+            id: true,
+            email: true,
+            name: true,
+            plan: true,
+            role: true,
+            trialQuestionsUsed: true,
+            stripeCustomerId: true,
+            resumeContext: true,
+            isBanned: true,
+            lastActiveAt: true,
+            createdAt: true,
             _count: {
               select: { history: true, sessions: true },
             },
-            history: {
-              select: { durationSec: true, questionsCount: true },
-            },
             sessions: {
-              select: { deviceType: true, expiresAt: true, createdAt: true },
+              select: { deviceType: true },
               take: 5,
             },
           },
@@ -90,11 +98,28 @@ export async function GET(req: NextRequest) {
         prisma.user.count({ where }),
       ]);
 
+      const userIds = users.map((u) => u.id);
+      const historyStatsByUser = new Map<string, { durationSec: number; questionsCount: number }>();
+      if (userIds.length > 0) {
+        const grouped = await prisma.history.groupBy({
+          by: ['userId'],
+          where: { userId: { in: userIds } },
+          _sum: { durationSec: true, questionsCount: true },
+        });
+        for (const g of grouped) {
+          historyStatsByUser.set(g.userId, {
+            durationSec: g._sum.durationSec || 0,
+            questionsCount: g._sum.questionsCount || 0,
+          });
+        }
+      }
+
       const now = Date.now();
       const enrichedUsers = users.map((u) => {
         const liveInfo = liveUserMap.get(u.id);
-        const totalDuration = u.history.reduce((sum, h) => sum + (h.durationSec || 0), 0);
-        const totalQuestions = u.history.reduce((sum, h) => sum + (h.questionsCount || 0), 0);
+        const histStats = historyStatsByUser.get(u.id);
+        const totalDuration = histStats?.durationSec || 0;
+        const totalQuestions = histStats?.questionsCount || 0;
         const lastActiveTime = u.lastActiveAt ? new Date(u.lastActiveAt).getTime() : new Date(u.createdAt).getTime();
         const isIdle = now - lastActiveTime > 7 * 24 * 60 * 60 * 1000;
 
@@ -147,8 +172,10 @@ export async function GET(req: NextRequest) {
   }
 
   // In-Memory Fallback
-  const allUsers = await getAllUsers();
-  const allSessions = await getAllSessions();
+  const [allUsers, allSessions] = await Promise.all([
+    getAllUsers({ includeHeavyFields: false }),
+    getAllSessions({ includeItems: false }),
+  ]);
 
   let filtered = allUsers.map((user) => {
     const userSessions = allSessions.filter((s) => s.userId === user.id);

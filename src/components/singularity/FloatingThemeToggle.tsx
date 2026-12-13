@@ -1,9 +1,14 @@
 "use client";
 
+import dynamic from "next/dynamic";
 import { useEffect, useState } from "react";
 import { usePathname } from "next/navigation";
 import { isCopilotPerformanceRoute } from "@/components/ui/GhostFx";
-import { ThemeToggle } from "@/components/ui/ThemeToggle";
+
+const ThemeToggle = dynamic(
+  () => import("@/components/ui/ThemeToggle").then((m) => m.ThemeToggle),
+  { ssr: false }
+);
 
 /** Always-reachable theme switch (pages without a navbar: auth, cabinet, HUD). */
 export function FloatingThemeToggle() {
@@ -14,7 +19,6 @@ export function FloatingThemeToggle() {
   useEffect(() => {
     if (skipRoute) return;
     const sync = () => setHasNavbar(Boolean(document.querySelector("nav")));
-    sync();
     const raf = window.requestAnimationFrame(sync);
     return () => window.cancelAnimationFrame(raf);
   }, [pathname, skipRoute]);

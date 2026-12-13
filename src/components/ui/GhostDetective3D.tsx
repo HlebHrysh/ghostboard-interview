@@ -155,6 +155,9 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
   const rectDirtyRef = useRef(true);
   const isVisibleRef = useRef(true);
   const reducedMotionRef = useRef(false);
+  const webglFailedRef = useRef(false);
+  const pointerRafRef = useRef<number>(0);
+  const pendingPointerRef = useRef<{ x: number; y: number } | null>(null);
   const reactionSeqRef = useRef(0);
   const fallbackReactionIdxRef = useRef(0);
   const reactionTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -164,6 +167,10 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
   const [webglUnavailable, setWebglUnavailable] = useState(false);
   const [reducedMotion, setReducedMotion] = useState(false);
   const [activeReaction, setActiveReaction] = useState<ActiveReactionState | null>(null);
+
+  useEffect(() => {
+    webglFailedRef.current = webglFailed;
+  }, [webglFailed]);
 
   // 2.5D fallback motion values (updated directly without React re-renders)
   const fallbackX = useMotionValue(0);
@@ -202,7 +209,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
     return () => mq.removeEventListener('change', onChange);
   }, []);
 
-  // Lazy-load Three.js GhostSceneEngine client-side + observers
+  // Lazy-load Three.js GhostSceneEngine client-side only when near/in viewport + observers
   useEffect(() => {
     const container = containerRef.current;
     const canvas = canvasRef.current;
@@ -215,6 +222,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
     }
 
     let cancelled = false;
+    let engineStarted = false;
     let resizeObserver: ResizeObserver | null = null;
     let intersectionObserver: IntersectionObserver | null = null;
 
@@ -222,21 +230,63 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
       rectDirtyRef.current = true;
     };
 
+    const startEngine = () => {
+      if (engineStarted || cancelled) return;
+      engineStarted = true;
+      import('./ghost3d/GhostSceneEngine')
+        .then(({ createGhostScene }) => {
+          if (cancelled || !canvasRef.current || !containerRef.current) return;
+          try {
+            const controller = createGhostScene(canvasRef.current, {
+              reducedMotion: reducedMotionRef.current,
+              callbacks: {
+                onReady: () => {
+                  if (!cancelled) {
+                    setWebglFailed(false);
+                    setIsReady(true);
+                  }
+                },
+                onReaction: (reaction) => {
+                  if (!cancelled) showReactionFeedback(reaction);
+                },
+                onContextLost: () => {
+                  if (!cancelled) {
+                    setWebglFailed(true);
+                    setIsReady(false);
+                  }
+                },
+              },
+            });
+
+            controllerRef.current = controller;
+
+            const rect = containerRef.current.getBoundingClientRect();
+            rectRef.current = rect;
+            rectDirtyRef.current = false;
+            if (rect.width > 0 && rect.height > 0) {
+              controller.resize(rect.width, rect.height);
+            }
+            controller.setVisible(isVisibleRef.current);
+            controller.setReducedMotion(reducedMotionRef.current);
+          } catch {
+            if (!cancelled) {
+              setWebglFailed(true);
+              setWebglUnavailable(true);
+              setIsReady(false);
+            }
+          }
+        })
+        .catch(() => {
+          if (!cancelled) {
+            setWebglFailed(true);
+            setWebglUnavailable(true);
+            setIsReady(false);
+          }
+        });
+    };
+
     window.addEventListener('scroll', markRectDirty, { passive: true });
     window.addEventListener('resize', markRectDirty, { passive: true });
-
-    if (typeof IntersectionObserver !== 'undefined') {
-      intersectionObserver = new IntersectionObserver(
-        (entries) => {
-          for (const entry of entries) {
-            isVisibleRef.current = entry.isIntersecting;
-            controllerRef.current?.setVisible(entry.isIntersecting);
-          }
-        },
-        { rootMargin: '120px 0px' }
-      );
-      intersectionObserver.observe(container);
-    }
 
     if (typeof ResizeObserver !== 'undefined') {
       resizeObserver = new ResizeObserver((entries) => {
@@ -251,56 +301,23 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
       resizeObserver.observe(container);
     }
 
-    import('./ghost3d/GhostSceneEngine')
-      .then(({ createGhostScene }) => {
-        if (cancelled || !canvasRef.current || !containerRef.current) return;
-        try {
-          const controller = createGhostScene(canvasRef.current, {
-            reducedMotion: reducedMotionRef.current,
-            callbacks: {
-              onReady: () => {
-                if (!cancelled) {
-                  setWebglFailed(false);
-                  setIsReady(true);
-                }
-              },
-              onReaction: (reaction) => {
-                if (!cancelled) showReactionFeedback(reaction);
-              },
-              onContextLost: () => {
-                if (!cancelled) {
-                  setWebglFailed(true);
-                  setIsReady(false);
-                }
-              },
-            },
-          });
-
-          controllerRef.current = controller;
-
-          const rect = containerRef.current.getBoundingClientRect();
-          rectRef.current = rect;
-          rectDirtyRef.current = false;
-          if (rect.width > 0 && rect.height > 0) {
-            controller.resize(rect.width, rect.height);
+    if (typeof IntersectionObserver !== 'undefined') {
+      intersectionObserver = new IntersectionObserver(
+        (entries) => {
+          for (const entry of entries) {
+            isVisibleRef.current = entry.isIntersecting;
+            controllerRef.current?.setVisible(entry.isIntersecting);
+            if (entry.isIntersecting) {
+              startEngine();
+            }
           }
-          controller.setVisible(isVisibleRef.current);
-          controller.setReducedMotion(reducedMotionRef.current);
-        } catch {
-          if (!cancelled) {
-            setWebglFailed(true);
-            setWebglUnavailable(true);
-            setIsReady(false);
-          }
-        }
-      })
-      .catch(() => {
-        if (!cancelled) {
-          setWebglFailed(true);
-          setWebglUnavailable(true);
-          setIsReady(false);
-        }
-      });
+        },
+        { rootMargin: '160px 0px' }
+      );
+      intersectionObserver.observe(container);
+    } else {
+      startEngine();
+    }
 
     return () => {
       cancelled = true;
@@ -317,7 +334,7 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
     };
   }, [showReactionFeedback]);
 
-  // Global passive pointer tracking (zero React re-renders)
+  // Global passive pointer tracking coalesced through single RAF frame gate (zero React re-renders)
   useEffect(() => {
     if (typeof window === 'undefined') return;
 
@@ -330,9 +347,11 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
       spot.style.setProperty('--my', `${my}%`);
     };
 
-    const handlePointerMove = (e: PointerEvent) => {
+    const flushPointerMove = () => {
+      pointerRafRef.current = 0;
+      const pos = pendingPointerRef.current;
       const container = containerRef.current;
-      if (!container) return;
+      if (!pos || !container || !isVisibleRef.current || document.hidden) return;
 
       if (rectDirtyRef.current || !rectRef.current) {
         rectRef.current = container.getBoundingClientRect();
@@ -345,10 +364,10 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
       const cx = rect.left + rect.width * 0.5;
       const cy = rect.top + rect.height * 0.5;
       const inside =
-        e.clientX >= rect.left &&
-        e.clientX <= rect.right &&
-        e.clientY >= rect.top &&
-        e.clientY <= rect.bottom;
+        pos.x >= rect.left &&
+        pos.x <= rect.right &&
+        pos.y >= rect.top &&
+        pos.y <= rect.bottom;
 
       const halfW = inside
         ? rect.width * 0.5
@@ -357,24 +376,39 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
         ? rect.height * 0.5
         : Math.max(rect.height, window.innerHeight * 0.65) * 0.5;
 
-      const nx = clamp((e.clientX - cx) / halfW, -1, 1);
-      const ny = clamp(-((e.clientY - cy) / halfH), -1, 1);
+      const nx = clamp((pos.x - cx) / halfW, -1, 1);
+      const ny = clamp(-((pos.y - cy) / halfH), -1, 1);
 
       controllerRef.current?.setPointer(nx, ny, inside);
       updateSpotlight(nx, ny);
 
-      if (!reducedMotionRef.current) {
+      if (webglFailedRef.current && !reducedMotionRef.current) {
         fallbackX.set(nx);
         fallbackY.set(ny);
       }
     };
 
+    const handlePointerMove = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' || !isVisibleRef.current || document.hidden) return;
+      pendingPointerRef.current = { x: e.clientX, y: e.clientY };
+      if (!pointerRafRef.current) {
+        pointerRafRef.current = window.requestAnimationFrame(flushPointerMove);
+      }
+    };
+
     const resetPointer = () => {
+      pendingPointerRef.current = null;
+      if (pointerRafRef.current) {
+        window.cancelAnimationFrame(pointerRafRef.current);
+        pointerRafRef.current = 0;
+      }
       controllerRef.current?.setPointer(0, 0, false);
       controllerRef.current?.setHovering(false);
       updateSpotlight(0, 0);
-      fallbackX.set(0);
-      fallbackY.set(0);
+      if (webglFailedRef.current) {
+        fallbackX.set(0);
+        fallbackY.set(0);
+      }
     };
 
     window.addEventListener('pointermove', handlePointerMove, { passive: true });
@@ -382,6 +416,10 @@ export function GhostDetective3D({ className }: { className?: string } = {}) {
     document.addEventListener('mouseleave', resetPointer);
 
     return () => {
+      if (pointerRafRef.current) {
+        window.cancelAnimationFrame(pointerRafRef.current);
+        pointerRafRef.current = 0;
+      }
       window.removeEventListener('pointermove', handlePointerMove);
       window.removeEventListener('blur', resetPointer);
       document.removeEventListener('mouseleave', resetPointer);
